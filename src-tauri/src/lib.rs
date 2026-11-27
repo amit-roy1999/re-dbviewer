@@ -502,16 +502,6 @@ fn read_clipboard() -> Result<String, String> {
 }
 
 #[tauri::command]
-fn import_table_csv(
-    state: State<'_, AppState>,
-    table: String,
-    csv: String,
-    mode: String,
-) -> Result<u64, String> {
-    state.session.import_table_csv(&table, &csv, &mode)
-}
-
-#[tauri::command]
 fn run_sql_script(
     state: State<'_, AppState>,
     sql: String,
@@ -612,7 +602,6 @@ pub fn run() {
             generate_fake_data,
             export_table_csv,
             export_table_sql,
-            import_table_csv,
             run_sql_script,
             read_text_file,
             read_bytes_file,

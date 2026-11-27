@@ -96,7 +96,6 @@ import {
 } from "@/lib/bookmarks";
 import { formatCellDisplay } from "@/lib/cellFormat";
 import { buildFkPeekSql } from "@/lib/fkNavigate";
-import { jsonToInserts } from "@/lib/importJson";
 import { TableEditor } from "@/components/TableEditor";
 import { ContextHelpPanel } from "@/components/ContextHelpPanel";
 import {
@@ -146,6 +145,7 @@ import {
 } from "@/lib/backupSchedule";
 import { suggestSql } from "@/lib/aiSqlAssist";
 import { csvFromResult } from "@/lib/csvFromResult";
+import { ImportDataDialog } from "@/components/ImportDataDialog";
 import { ExportDataDialog, type ExportSource } from "@/components/ExportDataDialog";
 import type { ExportFormatId } from "@/lib/exportData";
 import {
@@ -514,6 +514,7 @@ export default function Workspace({
     "run" | "explain" | "script" | null
   >(null);
   const [details, setDetails] = useState<TableDetails | null>(null);
+  const [importDlg, setImportDlg] = useState<{ table: string | null } | null>(null);
   const [exportDlg, setExportDlg] = useState<{
     source: ExportSource;
     initialFormat?: ExportFormatId;
@@ -2475,85 +2476,6 @@ export default function Workspace({
     return invoke<QueryResult>("run_sql", { sql });
   }
 
-  async function importCsv(mode: "append" | "replace") {
-    const tab = tabs.find((t) => t.id === active);
-    if (tab?.kind !== "data") return;
-    if (mode === "replace") {
-      if (!connection.permissions.allowDelete) {
-        setError("DELETE is disabled for this connection (needed for replace)");
-        return;
-      }
-      if (
-        !(await askNative(
-          `Replace ALL rows in ${tab.table} with the CSV contents?`,
-          "Import CSV (replace)",
-        ))
-      ) {
-        return;
-      }
-    }
-    const path = await open({
-      multiple: false,
-      filters: [{ name: "CSV", extensions: ["csv"] }],
-    });
-    if (typeof path !== "string") return;
-    setBusy(true);
-    setError("");
-    setStatus("");
-    try {
-      const csv = await invoke<string>("read_text_file", { path });
-      const n = await invoke<number>("import_table_csv", {
-        table: tab.table,
-        csv,
-        mode,
-      });
-      done(`Imported ${n} row(s) (${mode})`);
-      await loadTable(tab.table, 0, tab.filters, tab.sort);
-      await loadDetails(tab.table);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function importJson() {
-    const tab = tabs.find((t) => t.id === active);
-    if (tab?.kind !== "data") return;
-    if (!connection.permissions.allowInsert) {
-      setError("INSERT is disabled for this connection");
-      return;
-    }
-    const path = await open({
-      multiple: false,
-      filters: [{ name: "JSON", extensions: ["json"] }],
-    });
-    if (typeof path !== "string") return;
-    setBusy(true);
-    setError("");
-    setStatus("");
-    try {
-      const text = await invoke<string>("read_text_file", { path });
-      const cols = (details?.columns ?? (await fetchDetails(tab.table)).columns).map(
-        (c) => c.name,
-      );
-      const r = jsonToInserts(tab.table, text, engine, cols);
-      for (const stmt of r.statements) {
-        await invoke("run_sql", { sql: stmt });
-      }
-      done(
-        `Imported ${r.rows} row(s) from JSON` +
-          (r.ignoredKeys.length ? ` (ignored keys: ${r.ignoredKeys.join(", ")})` : ""),
-      );
-      await loadTable(tab.table, 0, tab.filters, tab.sort);
-      await loadDetails(tab.table);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   function copyViewToSql() {
     const tab = tabs.find((t) => t.id === active);
     if (tab?.kind !== "data") return;
@@ -2829,38 +2751,6 @@ export default function Workspace({
       setActive(id);
     } catch (e) {
       setError(String(e));
-    }
-  }
-
-  async function importCsvIntoTable(table: string) {
-    if (!connection.permissions.allowInsert) {
-      setError("INSERT is disabled for this connection");
-      return;
-    }
-    const path = await open({
-      multiple: false,
-      filters: [{ name: "CSV", extensions: ["csv"] }],
-    });
-    if (typeof path !== "string") return;
-    setBusy(true);
-    setError("");
-    setStatus("");
-    try {
-      const csv = await invoke<string>("read_text_file", { path });
-      const n = await invoke<number>("import_table_csv", {
-        table,
-        csv,
-        mode: "append",
-      });
-      done(`Imported ${n} row(s) into ${table}`);
-      const tab = tabs.find((t) => t.id === `data:${table}`);
-      if (tab?.kind === "data" && active === tab.id) {
-        await loadTable(tab.table, tab.offset, tab.filters, tab.sort);
-      }
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
     }
   }
 
@@ -3872,6 +3762,12 @@ export default function Workspace({
                   <DropdownMenuItem onSelect={() => setTemplatesOpen(true)}>
                     New table from template…
                   </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={!connection.permissions.allowInsert}
+                    onSelect={() => setImportDlg({ table: null })}
+                  >
+                    Import file as new table…
+                  </DropdownMenuItem>
                   <DropdownMenuItem onSelect={openNewView}>
                     New view
                   </DropdownMenuItem>
@@ -4091,9 +3987,9 @@ export default function Workspace({
                                     !connection.permissions.allowInsert ||
                                     isView
                                   }
-                                  onSelect={() => void importCsvIntoTable(full)}
+                                  onSelect={() => setImportDlg({ table: full })}
                                 >
-                                  Import from File…
+                                  Import data…
                                 </DropdownMenuItem>
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem
@@ -5822,18 +5718,14 @@ export default function Workspace({
                   </DropdownMenuSubContent>
                 </DropdownMenuSub>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => void importCsv("append")}>
-                  Import CSV (append)
-                </DropdownMenuItem>
                 <DropdownMenuItem
-                  variant="destructive"
-                  disabled={!connection.permissions.allowDelete}
-                  onClick={() => void importCsv("replace")}
+                  disabled={!connection.permissions.allowInsert}
+                  onClick={() => {
+                    const t = tabs.find((x) => x.id === active);
+                    if (t?.kind === "data") setImportDlg({ table: t.table });
+                  }}
                 >
-                  Import CSV (replace all rows)…
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => void importJson()}>
-                  Import JSON (array of objects)
+                  Import data…
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   onClick={() => {
@@ -5927,6 +5819,31 @@ export default function Workspace({
             : undefined
         }
         onExported={({ path, rows }) => setStatus(`Exported ${rows} rows → ${path}`)}
+      />
+      <ImportDataDialog
+        open={importDlg !== null}
+        onClose={() => setImportDlg(null)}
+        engine={engine}
+        connectionId={connection.id}
+        table={importDlg?.table ?? null}
+        tables={Object.keys(tableKinds).filter((t) => tableKinds[t] !== "view")}
+        permissions={connection.permissions}
+        safeMode={!!connection.config.safeMode}
+        confirmDestructive={loadPreferences().confirmDestructive}
+        txActive={txActive}
+        runSql={(sql) => invoke<QueryResult>("run_sql", { sql })}
+        describe={fetchDetails}
+        confirm={askNative}
+        onImported={({ table, rows, created }) => {
+          setStatus(`Imported ${rows} rows into ${table}`);
+          markRan(connection.id);
+          if (created) void loadSchema();
+          const tab = tabs.find((t) => t.id === `data:${table}`);
+          if (tab?.kind === "data" && active === tab.id) {
+            void loadTable(tab.table, 0, tab.filters, tab.sort);
+            void loadDetails(tab.table);
+          }
+        }}
       />
       <DumpTablesDialog
         open={dumpOpen}

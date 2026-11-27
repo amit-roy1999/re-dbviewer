@@ -7,12 +7,10 @@ use super::engines::{mongo, mssql, mysql, postgres, redis, sqlite};
 use super::permissions::{assert_sql_allowed, Permissions};
 use super::tunnel::{maybe_tunnel, Tunnel};
 use super::transfer::{
-    parse_csv, rows_to_csv, rows_to_inserts, split_sql_statements, synthesize_create,
+    rows_to_csv, rows_to_inserts, split_sql_statements, synthesize_create,
     EXPORT_CHUNK, EXPORT_ROW_CAP, IMPORT_BYTES_CAP,
 };
-use super::types::{
-    quote_ident, quote_ident_mysql, QueryResult, SchemaNode, TableDetails, TableFilter, TableSort,
-};
+use super::types::{QueryResult, SchemaNode, TableDetails, TableFilter, TableSort};
 
 enum LiveDb {
     Sqlite(rusqlite::Connection),
@@ -342,82 +340,6 @@ impl SessionState {
                 out.push_str(&rows_to_inserts(table, &data, mysql_style)?);
             }
             Ok(out)
-        })
-    }
-
-    pub fn import_table_csv(
-        &self,
-        table: &str,
-        csv: &str,
-        mode: &str,
-    ) -> Result<u64, String> {
-        if csv.len() > IMPORT_BYTES_CAP {
-            return Err("CSV exceeds 50MB limit".into());
-        }
-        let replace = match mode {
-            "append" => false,
-            "replace" => true,
-            other => return Err(format!("unknown import mode: {other}")),
-        };
-        let (header, rows) = parse_csv(csv)?;
-        self.with_mut(|conn, db| {
-            if replace {
-                assert_sql_allowed(&conn.permissions, &format!("DELETE FROM {table}"))?;
-            }
-            assert_sql_allowed(
-                &conn.permissions,
-                &format!("INSERT INTO {table} DEFAULT VALUES"),
-            )?;
-
-            let details = describe_table_inner(db, table)?;
-            let known: Vec<&str> = details.columns.iter().map(|c| c.name.as_str()).collect();
-            for h in &header {
-                if !known.iter().any(|k| *k == h) {
-                    return Err(format!("unknown column in CSV: {h}"));
-                }
-            }
-
-            let mysql_style = matches!(db, LiveDb::Mysql(_));
-            let q = if mysql_style {
-                quote_ident_mysql
-            } else {
-                quote_ident
-            };
-            let safe = q(table)?;
-            let cols = header
-                .iter()
-                .map(|c| q(c))
-                .collect::<Result<Vec<_>, _>>()?
-                .join(", ");
-
-            if replace {
-                run_sql_inner(db, &format!("DELETE FROM {safe}"))?;
-            }
-
-            let mut inserted = 0u64;
-            for row in rows {
-                if row.iter().all(|c| c.is_none()) {
-                    continue;
-                }
-                let mut vals = Vec::with_capacity(header.len());
-                for i in 0..header.len() {
-                    match row.get(i).and_then(|c| c.as_ref()) {
-                        None => vals.push("NULL".to_string()),
-                        Some(s) => vals.push(format!("'{}'", s.replace('\'', "''"))),
-                    }
-                }
-                // pad short rows
-                while vals.len() < header.len() {
-                    vals.push("NULL".into());
-                }
-                let sql = format!(
-                    "INSERT INTO {safe} ({cols}) VALUES ({})",
-                    vals.join(", ")
-                );
-                run_sql_inner(db, &sql)?;
-                inserted += 1;
-            }
-            Ok(inserted)
         })
     }
 
@@ -1182,33 +1104,9 @@ mod tests {
         assert!(ddl.to_uppercase().contains("CREATE TABLE"));
         assert!(ddl.contains("INSERT INTO"));
 
-        let n = session
-            .import_table_csv(
-                "users",
-                "id,email\n2,grace@example.com\n",
-                "append",
-            )
-            .unwrap();
-        assert_eq!(n, 1);
-
         let preview = session.preview_table("users", 10, 0, &[], None).unwrap();
-        assert_eq!(preview.rows.len(), 2);
+        assert_eq!(preview.rows.len(), 1);
 
-        session.close().unwrap();
-        session
-            .open(fake_conn(
-                "sqlite",
-                ConnectionConfig::sqlite_path(path.to_string_lossy()),
-                Permissions {
-                    allow_insert: false,
-                    ..Permissions::default()
-                },
-            ))
-            .unwrap();
-        let err = session
-            .import_table_csv("users", "id,email\n3,x@y.com\n", "append")
-            .unwrap_err();
-        assert!(err.to_lowercase().contains("insert"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1986,46 +1884,5 @@ mod tests {
         let sql = session.export_table_sql("users", true, true, &[], None).unwrap();
         assert!(sql.to_uppercase().contains("CREATE TABLE"));
         assert!(sql.contains("INSERT INTO"));
-
-        // append a disposable row then replace back? keep seed intact: append unique email
-        let n = session
-            .import_table_csv(
-                "users",
-                "email,name\nio_smoke@example.com,IO Smoke\n",
-                "append",
-            )
-            .unwrap();
-        assert_eq!(n, 1);
-
-        session
-            .run_sql_script_on(None, "DELETE FROM users WHERE email = 'io_smoke@example.com'")
-            .unwrap();
-
-        session
-            .open(fake_conn(
-                "mysql",
-                ConnectionConfig {
-                    host: Some("127.0.0.1".into()),
-                    port: Some(3306),
-                    user: Some("root".into()),
-                    password: Some("redev".into()),
-                    database: Some("re_dbviewer".into()),
-                    ..Default::default()
-                },
-                Permissions {
-                    allow_insert: false,
-                    ..Permissions::default()
-                },
-            ))
-            .unwrap();
-        // re-open overwrites — need close first? open replaces
-        let err = session
-            .import_table_csv(
-                "users",
-                "email,name\nblocked@example.com,Nope\n",
-                "append",
-            )
-            .unwrap_err();
-        assert!(err.to_lowercase().contains("insert"));
     }
 }

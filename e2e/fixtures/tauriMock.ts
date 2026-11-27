@@ -352,6 +352,8 @@ export function tauriInitScriptSource(): string {
           return "";
         case "read_text_file":
           return "id,name\\n1,Ada\\n";
+        case "read_bytes_file":
+          return new TextEncoder().encode("id,name\\n3,Linus\\n4,Ken\\n").buffer;
         case "read_diagnostics":
           return "re-dbviewer diagnostics\\nversion=e2e\\n";
         case "list_schema":
@@ -422,8 +424,6 @@ export function tauriInitScriptSource(): string {
         }
         case "export_table_csv":
           return "id,name\\n1,Ada\\n";
-        case "import_table_csv":
-          return 2;
         case "generate_fake_data":
           return { inserted: 10, sqlPreview: "INSERT ..." };
         case "test_connection":

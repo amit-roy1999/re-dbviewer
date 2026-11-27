@@ -79,16 +79,11 @@ test("⋯ Export data opens the export dialog", async ({ page }) => {
   await expect(page.getByTestId("export-data-dialog")).toBeVisible();
 });
 
-test("⋯ Import from File appends CSV", async ({ page }) => {
+test("⋯ Import data opens the import wizard", async ({ page }) => {
   await openDemoWorkspace(page);
-  await clearInvokes(page);
   await openTableMenu(page, "users");
-  await page.getByRole("menuitem", { name: "Import from File…" }).click();
-  await expect(page.getByTestId("workspace-status")).toContainText(/Imported/i);
-  const invokes = await lastInvokes(page);
-  const imp = invokes.find((i) => i.cmd === "import_table_csv");
-  expect(imp).toBeTruthy();
-  expect(imp?.args?.mode).toBe("append");
+  await page.getByRole("menuitem", { name: "Import data…" }).click();
+  await expect(page.getByTestId("import-dialog")).toBeVisible();
 });
 
 test("⋯ Drop cancel does not run DROP", async ({ page }) => {

@@ -117,7 +117,7 @@ URL and form fields stay in sync when you edit either.
 | Permission | Allows |
 |------------|--------|
 | SELECT | Read queries, schema browse, table preview, exports |
-| INSERT | Insert rows, CSV import append |
+| INSERT | Insert rows, data import (upsert also needs UPDATE; empty-first needs DELETE) |
 | UPDATE | Inline cell edits |
 | DELETE | Delete rows; CSV replace (when offered) |
 | DDL | Create / alter / drop and other DDL |
@@ -148,7 +148,7 @@ Click the **connection name** in the sidebar to switch between **Objects** and *
 
 - **Click** a table to open its data.
 - **Wrench** (or double-click) opens **Structure**.
-- **⋯** (or right-click) opens Beekeeper-style table actions: **View Data**, **View Structure**, **Edit table/view**, **Export data…** (whole table; see [Export data](#export-data)), **Import from File…** (CSV append), **Copy Name**, **Hide** (session-only; **Show N hidden** in the Entities header restores them), **SQL: Create** / **SQL: Select Top** (new query tab), **Rename…** / **Drop…** / **Truncate…**, **Duplicate…** (`CREATE TABLE … AS SELECT *` / MSSQL `SELECT * INTO`), **View ERD** (Tools → EER).
+- **⋯** (or right-click) opens Beekeeper-style table actions: **View Data**, **View Structure**, **Edit table/view**, **Export data…** (whole table; see [Export data](#export-data)), **Import data…** (see [Import data](#import-data)), **Copy Name**, **Hide** (session-only; **Show N hidden** in the Entities header restores them), **SQL: Create** / **SQL: Select Top** (new query tab), **Rename…** / **Drop…** / **Truncate…**, **Duplicate…** (`CREATE TABLE … AS SELECT *` / MSSQL `SELECT * INTO`), **View ERD** (Tools → EER).
 - Long names truncate; wrench and `⋯` sit after the name (with a small gap) and appear on row hover (stay visible while the `⋯` menu is open).
 - Refresh / create / dump actions are also in the **Entities** header icons (and File / View menus where applicable).
 
@@ -229,7 +229,7 @@ One statement at a time for permission checks; use **Import SQL file** for multi
 - **New trigger…** (MySQL / MariaDB only, **+** menu): name, BEFORE / AFTER, INSERT / UPDATE / DELETE, table and body → `CREATE TRIGGER … FOR EACH ROW` (a body with several statements is wrapped in `BEGIN … END`).
 - **Schema inspector** (database icon / View menu): lists tables with row counts — catalog estimates (≈) on MySQL / MariaDB / PostgreSQL, exact `COUNT(*)` for the first 40 tables on SQLite / SQL Server. Click a row to open the table.
 - **New table from template** / **New event** (MySQL / MariaDB only) are in the **+** menu. Templates are a name plus column-defs JSON, stored locally; events take name, schedule (`EVERY 1 DAY`) and body.
-- **Dump / restore** — File → **Dump Selected Tables…** / **Restore SQL File…** opens a wizard with Dump and Restore tabs, a table checklist, and a **progress bar**. Dump writes schema (± data) for ticked tables into one `.sql` file; Restore runs statements one-by-one (stops on first error). File → **Dump Schema SQL…** still dumps every table without the checklist. Gear → **Import CSV (replace all rows)** deletes existing rows first (needs DELETE).
+- **Dump / restore** — File → **Dump Selected Tables…** / **Restore SQL File…** opens a wizard with Dump and Restore tabs, a table checklist, and a **progress bar**. Dump writes schema (± data) for ticked tables into one `.sql` file; Restore runs statements one-by-one (stops on first error). File → **Dump Schema SQL…** still dumps every table without the checklist. The Import data wizard's **Empty the table first** option deletes existing rows before importing (needs DELETE).
 
 ---
 
@@ -301,7 +301,7 @@ Click a column header: ascending → descending → unsorted.
 |--------|----------|
 | Export data… | Opens the Export data dialog with the applied filters / sort and visible columns |
 | Hide columns | Toggle column visibility in the grid |
-| Import CSV (append / replace all rows) | Append into the table, or delete existing rows first (confirmation; needs DELETE) |
+| Import data… | Open the Import data wizard for the open table (see [Import data](#import-data)) |
 | Import SQL file | Run a `.sql` script statement-by-statement |
 | Copy view to SQL | Builds the current `SELECT` (filters, AND/OR, sort, limit/offset) and opens it in the **Query** tab |
 
@@ -335,11 +335,29 @@ Metadata comes from the engine (`describe_table` / native DDL where available). 
 | Format | Direction | Notes |
 |--------|-----------|--------|
 | Many | Export | **Export data** dialog (see below) |
-| CSV | Import | Header row = column names; append into open table |
-| JSON | Import | Gear → Import JSON: array of objects; keys matched to columns (case-insensitive), unknown keys ignored |
+| CSV / TSV / JSON / JSON Lines / Excel | Import | **Import data** wizard (see below) |
 | SQL | Import | Multi-statement file; each statement checked against permissions |
 
-Large files: imports over ~50MB are rejected. 
+### Import data
+
+A three-step wizard (**Source → Mapping → Review & import**) that loads a file into an existing table or a new one. It is for SQLite, PostgreSQL, MySQL/MariaDB and SQL Server; MongoDB keeps its own import dialog and Redis has no import.
+
+**Open it from:** the sidebar table **⋯** menu → **Import data…** (that table is preselected); the data-tab gear → **Import data…** (the open table); or the **+** next to Entities → **Import file as new table…**. Needs INSERT permission (the items are disabled without it).
+
+1. **Source** — **Browse…** to a file (max 50 MB). Supported: CSV, TSV, JSON (array of objects), JSON Lines / NDJSON, Excel `.xlsx` (pick the sheet). The format comes from the extension. For text files the delimiter (`,` `;` tab `|`), quote character and whether the first row is a header are detected, and a byte-order mark selects UTF-8 / UTF-16; you can override all of these, and pick another encoding (for example windows-1252 when characters look garbled). The preview shows the first 20 rows; parse warnings (short or long rows, renamed duplicate headers) are listed. Parsing shows progress and can be cancelled. Files over 1,000,000 rows are not supported.
+2. **Mapping** — choose **Existing table** or **New table** (name it). Source columns are auto-matched to target columns (case-insensitive, spaces and case normalized); set any column to **Skip**. Two sources cannot map to one target. Options: *Empty → NULL*, *Trim*, *"NULL" / `\N` → NULL*.
+   - **New table:** the table is created with `CREATE TABLE`; column types are inferred from the data (integer / bigint, decimal, float, boolean, date, datetime, text) and are editable. Tick **Key** columns to make a primary key. A DDL preview is shown on the next step. Needs DDL permission.
+   - **On conflict:** *Insert* (a duplicate key is an error), *Skip duplicates*, or *Upsert* (update on the key). Skip and upsert need a primary key or unique index (choose the key). Duplicate keys inside the file are collapsed first (last row wins for upsert, first for skip) and reported. Upsert needs UPDATE permission; skip also needs UPDATE on MySQL. On MySQL, duplicates are matched on any unique key, not only the chosen one. On SQL Server upsert uses `MERGE` (needs INSERT and UPDATE) and a batch holds at most 1,000 rows.
+   - **Transaction:** *All or nothing* (any failure rolls everything back) or *Commit each batch, skip bad rows* (a failing batch is retried row by row; failed rows are reported). Inside your own open transaction the wizard never begins, commits or rolls back; use the toolbar.
+   - **Empty the table first** deletes all rows before importing (needs DELETE; it is inside the transaction in all-or-nothing mode).
+3. **Review & import** — shows row counts, mapped / skipped columns and up to the first 50 problem rows (a non-numeric value in a number column, text longer than `varchar(n)`, NULL into NOT NULL). With *All or nothing*, problems block the import; with *Commit each batch* they are skipped. **Dry run** runs the import inside a transaction and rolls it back (not available for a new table; MySQL tables that are not InnoDB cannot be rolled back). **Import** shows real progress (rows done / total) and **Cancel** stops after the current batch and rolls back in all-or-nothing mode. **Download error rows (CSV)** saves the failed source rows plus an `_error` column. When done the data tab refreshes and a toast reports imported / skipped / failed counts.
+
+**Safe mode:** with Safe mode or **Preferences → Confirm destructive** on (or *Empty the table first*), one confirmation is shown before any write. The backend checks permissions again for every statement.
+
+**Limits:** the file is parsed in memory (50 MB, 1,000,000 rows); numbers with thousands separators or decimal commas are not converted and are reported for numeric columns; SQL Server identity columns are not handled automatically (unmap them or the database reports an error); exotic types (arrays, enums, geometry) rely on the database accepting the text form. Values are written as batched multi-row `INSERT` statements (500 rows by default, reduced for very wide rows).
+
+Permission checker fixes that affect imports: a value containing `;` inside a string no longer counts as a second statement; `INSERT … ON CONFLICT DO UPDATE` / `ON DUPLICATE KEY UPDATE` now needs UPDATE as well as INSERT; `MERGE` needs INSERT and UPDATE.
+
 ### Export data
 
 Open it from: the sidebar table **⋯** menu → **Export data…** (whole table, no filters); the data-tab gear → **Export data…** (applied filters / sort, hidden columns unchecked); the query toolbar download menu → **Export data…** or File → Export Result… (the current statement, or the selected statement of a script). It needs SELECT permission.
