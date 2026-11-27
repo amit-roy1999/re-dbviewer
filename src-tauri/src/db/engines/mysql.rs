@@ -280,6 +280,20 @@ pub async fn create_sql(conn: &mut mysql_async::Conn, table: &str) -> Result<Str
     .ok_or_else(|| format!("no CREATE SQL for table {table}"))
 }
 
+/// COM_STMT_PREPARE then close (never executes). `Some(message)` = server rejected the statement;
+/// ER_UNSUPPORTED_PS (1295) means "cannot be prepared", treated as no result.
+pub async fn check_sql(conn: &mut mysql_async::Conn, sql: &str) -> Result<Option<String>, String> {
+    match conn.prep(sql).await {
+        Ok(stmt) => {
+            let _ = conn.close(stmt).await;
+            Ok(None)
+        }
+        Err(mysql_async::Error::Server(e)) if e.code == 1295 => Ok(None),
+        Err(e @ mysql_async::Error::Server(_)) => Ok(Some(e.to_string())),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 pub async fn run_sql(conn: &mut mysql_async::Conn, sql: &str) -> Result<QueryResult, String> {
     if is_result_query(sql) {
         let mut result = conn.query_iter(sql).await.map_err(|e| e.to_string())?;

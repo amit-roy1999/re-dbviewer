@@ -68,6 +68,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { deleteStoredSqlTabs } from "@/lib/queryTabsStore";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 
 const ENGINE_ICONS: Record<Engine, LucideIcon> = {
@@ -423,6 +424,7 @@ export default function Home({ onOpen }: Props) {
     setError("");
     try {
       await invoke("delete_connection", { id });
+      deleteStoredSqlTabs(id);
       setStatus("Connection deleted.");
       await reload();
     } catch (e) {

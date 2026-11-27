@@ -16,7 +16,7 @@ pub use secrets as keyring_store;
 pub use engines::mongo;
 pub use engines::redis;
 pub use permissions::{assert_op_allowed, OpKind, Permissions};
-pub use session::{test_engine, SessionState};
+pub use session::{test_engine, SessionState, SqlCheck};
 pub use types::{
     QueryResult, SchemaNode, TableDetails, TableFilter, TableSort,
 };

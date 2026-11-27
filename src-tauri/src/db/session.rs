@@ -21,6 +21,15 @@ enum LiveDb {
     Redis(redis::RedisConn),
 }
 
+const CHECK_SQL_MAX_CHARS: usize = 20_000;
+
+/// A server-side syntax/semantic error found by `check_sql`; message may end in
+/// ` (at character N)` (PostgreSQL) or ` (at offset N)` (SQLite).
+#[derive(serde::Serialize)]
+pub struct SqlCheck {
+    pub message: String,
+}
+
 const NOT_SQL: &str = "this operation needs a SQL connection";
 
 /// What a `mongo_*` command needs: a cheap client clone so the session lock is not held
@@ -195,6 +204,29 @@ impl SessionState {
         result
     }
 
+    /// Like `with_target`, but returns `Ok(None)` instead of waiting when the session is busy.
+    fn try_with_target<T>(
+        &self,
+        id: Option<&str>,
+        f: impl FnOnce(&SavedConnection, &mut LiveDb) -> Result<T, String>,
+    ) -> Result<Option<T>, String> {
+        let key = self.resolve_key(id)?;
+        let arc = self
+            .sessions
+            .lock()
+            .map_err(|e| e.to_string())?
+            .get(&key)
+            .cloned()
+            .ok_or_else(|| format!("connection {key} is not open"))?;
+        let mut session = match arc.try_lock() {
+            Ok(s) => s,
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(None),
+            Err(e) => return Err(e.to_string()),
+        };
+        let OpenSession { connection, db, .. } = &mut *session;
+        f(connection, db).map(Some)
+    }
+
     fn with_mut<T>(
         &self,
         f: impl FnOnce(&SavedConnection, &mut LiveDb) -> Result<T, String>,
@@ -242,6 +274,31 @@ impl SessionState {
             assert_sql_allowed(&conn.permissions, trimmed)?;
             run_sql_inner(db, trimmed)
         })
+    }
+
+    /// Parse-only syntax check; never executes `sql`. `Ok(None)` = fine, or skipped (busy session,
+    /// unsupported engine, empty / too long / multi-statement text, no read permission).
+    pub fn check_sql_on(&self, id: Option<&str>, sql: &str) -> Result<Option<SqlCheck>, String> {
+        let trimmed = sql.trim();
+        if trimmed.is_empty()
+            || trimmed.chars().count() > CHECK_SQL_MAX_CHARS
+            || split_sql_statements(trimmed).len() != 1
+        {
+            return Ok(None);
+        }
+        let msg = self.try_with_target(id, |conn, db| {
+            if !conn.permissions.allow_select {
+                return Ok(None);
+            }
+            match db {
+                LiveDb::Sqlite(c) => Ok(sqlite::check_sql(c, trimmed)),
+                LiveDb::Postgres(c) => block_on(postgres::check_sql(c, trimmed)),
+                LiveDb::Mysql(c) => block_on(mysql::check_sql(c, trimmed)),
+                LiveDb::Mssql(_) => Ok(None),
+                LiveDb::Mongo(_) | LiveDb::Redis(_) => Err(NOT_SQL.into()),
+            }
+        })?;
+        Ok(msg.flatten().map(|message| SqlCheck { message }))
     }
 
     /// Best-effort cancel of the in-flight query on `id` (or active). Safe to call from
@@ -1019,6 +1076,40 @@ mod tests {
             config,
             permissions: perms,
         }
+    }
+
+    #[test]
+    fn sqlite_check_sql_never_executes() {
+        let dir = std::env::temp_dir().join(format!("re-dbviewer-check-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.sqlite");
+        {
+            let c = rusqlite::Connection::open(&path).unwrap();
+            c.execute_batch("CREATE TABLE t(x INTEGER); INSERT INTO t VALUES (1);").unwrap();
+        }
+        let session = SessionState::new();
+        session
+            .open(fake_conn(
+                "sqlite",
+                ConnectionConfig::sqlite_path(path.to_string_lossy()),
+                Permissions::default(),
+            ))
+            .unwrap();
+
+        let bad = session.check_sql_on(None, "SELECT * FORM t").unwrap().unwrap();
+        assert!(bad.message.contains("(at offset 9)"), "{}", bad.message);
+        assert!(session.check_sql_on(None, "SELECT 1").unwrap().is_none());
+        assert!(session.check_sql_on(None, "DELETE FROM t").unwrap().is_none());
+        let n = session.run_sql_on(None, "SELECT count(*) FROM t").unwrap();
+        assert_eq!(n.rows[0][0], serde_json::json!(1));
+
+        // busy session: hold the lock, check must return immediately with None
+        let arc = session.sessions.lock().unwrap().get("test").cloned().unwrap();
+        let _guard = arc.lock().unwrap();
+        assert!(session.check_sql_on(None, "SELECT * FORM t").unwrap().is_none());
+        drop(_guard);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

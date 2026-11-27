@@ -10,6 +10,12 @@ import type {
 export const runSql = (sql: string, connectionId?: string | null) =>
   invoke<QueryResult>("run_sql", { sql, connectionId: connectionId ?? null });
 
+export type SqlCheck = { message: string };
+
+/** Parse-only check, never executes. null = fine or skipped (busy, unsupported, multi-statement). */
+export const checkSql = (sql: string, connectionId?: string | null) =>
+  invoke<SqlCheck | null>("check_sql", { sql, connectionId: connectionId ?? null });
+
 export const runScript = (sql: string, connectionId?: string | null) =>
   invoke<number>("run_sql_script", { sql, connectionId: connectionId ?? null });
 

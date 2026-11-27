@@ -1,3 +1,4 @@
+use tokio_postgres::error::ErrorPosition;
 use tokio_postgres::types::{FromSql, Type};
 use tokio_postgres::{NoTls, Row};
 
@@ -326,6 +327,32 @@ async fn run_query_params(
     })
 }
 
+/// Appends ` (at character N)` (1-based character index) when the server reported a position.
+fn with_pg_position(msg: String, pos: Option<u32>) -> String {
+    match pos {
+        Some(n) => format!("{msg} (at character {n})"),
+        None => msg,
+    }
+}
+
+/// `e.to_string()` plus the server's original-query error position, if any.
+fn pg_err(e: tokio_postgres::Error) -> String {
+    let pos = e.as_db_error().and_then(|d| match d.position() {
+        Some(ErrorPosition::Original(n)) => Some(*n),
+        _ => None,
+    });
+    with_pg_position(e.to_string(), pos)
+}
+
+/// Parse/describe only (never executes). `Some(message)` = server rejected the statement.
+pub async fn check_sql(client: &tokio_postgres::Client, sql: &str) -> Result<Option<String>, String> {
+    match client.prepare(sql).await {
+        Ok(_) => Ok(None),
+        Err(e) if e.as_db_error().is_some() => Ok(Some(pg_err(e))),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 pub async fn run_sql(
     client: &tokio_postgres::Client,
     sql: &str,
@@ -336,7 +363,7 @@ pub async fn run_sql(
         let n = client
             .execute(sql, &[])
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(pg_err)?;
         Ok(QueryResult {
             columns: vec!["rows_affected".into()],
             rows: vec![vec![serde_json::json!(n)]],
@@ -346,10 +373,10 @@ pub async fn run_sql(
 }
 
 async fn run_query(client: &tokio_postgres::Client, sql: &str) -> Result<QueryResult, String> {
-    let rows = client.query(sql, &[]).await.map_err(|e| e.to_string())?;
+    let rows = client.query(sql, &[]).await.map_err(pg_err)?;
     if rows.is_empty() {
         // still need columns — describe via prepare
-        let stmt = client.prepare(sql).await.map_err(|e| e.to_string())?;
+        let stmt = client.prepare(sql).await.map_err(pg_err)?;
         let columns = stmt
             .columns()
             .iter()
@@ -668,5 +695,16 @@ mod value_tests {
         let mut t = 3_600_000_000i64.to_be_bytes().to_vec();
         t.extend_from_slice(&(-7200i32).to_be_bytes());
         assert_eq!(timetz_to_string(&t).unwrap(), "01:00:00+02");
+    }
+}
+
+#[cfg(test)]
+mod check_tests {
+    use super::with_pg_position;
+
+    #[test]
+    fn position_suffix() {
+        assert_eq!(with_pg_position("ERROR: x".into(), Some(10)), "ERROR: x (at character 10)");
+        assert_eq!(with_pg_position("ERROR: x".into(), None), "ERROR: x");
     }
 }

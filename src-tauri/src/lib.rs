@@ -435,6 +435,16 @@ fn run_sql(
     state.session.run_sql_on(connection_id.as_deref(), &sql)
 }
 
+/// Parse-only syntax check (never executes). `None` = fine or skipped.
+#[tauri::command]
+fn check_sql(
+    state: State<'_, AppState>,
+    sql: String,
+    connection_id: Option<String>,
+) -> Result<Option<db::SqlCheck>, String> {
+    state.session.check_sql_on(connection_id.as_deref(), &sql)
+}
+
 /// Best-effort cancel of the in-flight query (SQLite interrupt / KILL QUERY / pg_cancel_backend).
 #[tauri::command]
 fn cancel_query(
@@ -598,6 +608,7 @@ pub fn run() {
             describe_table,
             preview_table,
             run_sql,
+            check_sql,
             cancel_query,
             generate_fake_data,
             export_table_csv,
