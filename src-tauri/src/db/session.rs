@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use super::app_store::SavedConnection;
 use super::config::ConnectionConfig;
-use super::engines::{mssql, mysql, postgres, sqlite};
+use super::engines::{mongo, mssql, mysql, postgres, redis, sqlite};
 use super::permissions::{assert_sql_allowed, Permissions};
 use super::tunnel::{maybe_tunnel, Tunnel};
 use super::transfer::{
@@ -19,6 +19,24 @@ enum LiveDb {
     Postgres(tokio_postgres::Client),
     Mysql(mysql_async::Conn),
     Mssql(mssql::MssqlClient),
+    Mongo(mongo::MongoConn),
+    Redis(redis::RedisConn),
+}
+
+const NOT_SQL: &str = "this operation needs a SQL connection";
+
+/// What a `mongo_*` command needs: a cheap client clone so the session lock is not held
+/// across network calls.
+pub struct MongoHandle {
+    pub key: String,
+    pub client: mongodb::Client,
+    pub default_db: String,
+    pub permissions: Permissions,
+}
+
+pub struct RedisHandle {
+    pub conn: redis::RedisConn,
+    pub permissions: Permissions,
 }
 
 struct OpenSession {
@@ -37,6 +55,8 @@ enum CancelToken {
         backend_id: u32,
         config: ConnectionConfig,
     },
+    /// MongoDB ops carry `comment: tag`; cancel finds them via currentOp and runs killOp.
+    Mongo { client: mongodb::Client, tag: String },
 }
 
 /// Several open connections keyed by saved-connection id; one is "active" and is what
@@ -190,6 +210,7 @@ impl SessionState {
             LiveDb::Postgres(c) => block_on(postgres::list_schema(c)),
             LiveDb::Mysql(c) => block_on(mysql::list_schema(c)),
             LiveDb::Mssql(c) => block_on(mssql::list_schema(c)),
+            LiveDb::Mongo(_) | LiveDb::Redis(_) => Err(NOT_SQL.into()),
         })
     }
 
@@ -257,6 +278,11 @@ impl SessionState {
                 drop(running);
                 cancel_via_side_connection(&engine, backend_id, &config)
             }
+            CancelToken::Mongo { client, tag } => {
+                let (client, tag) = (client.clone(), tag.clone());
+                drop(running);
+                block_on(mongo::kill_tagged(&client, &tag))
+            }
         }
     }
 
@@ -306,6 +332,7 @@ impl SessionState {
                         let details = describe_table_inner(db, table)?;
                         synthesize_create(table, &details, false)?
                     }
+                    LiveDb::Mongo(_) | LiveDb::Redis(_) => return Err(NOT_SQL.into()),
                 };
                 out.push_str(ddl.trim_end_matches(';'));
                 out.push_str(";\n\n");
@@ -682,6 +709,48 @@ impl SessionState {
         Ok(ran)
     }
 
+    pub fn mongo_handle(&self, id: Option<&str>) -> Result<MongoHandle, String> {
+        let key = self.resolve_key(id)?;
+        self.with_target(Some(&key), |conn, db| match db {
+            LiveDb::Mongo(m) => Ok(MongoHandle {
+                key: key.clone(),
+                client: m.client.clone(),
+                default_db: m.default_db.clone(),
+                permissions: conn.permissions.clone(),
+            }),
+            _ => Err("not a MongoDB connection".into()),
+        })
+    }
+
+    /// Registers a cancellable MongoDB op and returns the comment tag to attach to it.
+    pub fn mongo_begin(&self, h: &MongoHandle) -> Result<String, String> {
+        let tag = format!("redbv:{}", uuid::Uuid::new_v4());
+        self.running.lock().map_err(|e| e.to_string())?.insert(
+            h.key.clone(),
+            CancelToken::Mongo {
+                client: h.client.clone(),
+                tag: tag.clone(),
+            },
+        );
+        Ok(tag)
+    }
+
+    pub fn mongo_end(&self, h: &MongoHandle) {
+        if let Ok(mut running) = self.running.lock() {
+            running.remove(&h.key);
+        }
+    }
+
+    pub fn redis_handle(&self, id: Option<&str>) -> Result<RedisHandle, String> {
+        self.with_target(id, |conn, db| match db {
+            LiveDb::Redis(r) => Ok(RedisHandle {
+                conn: r.clone(),
+                permissions: conn.permissions.clone(),
+            }),
+            _ => Err("not a Redis connection".into()),
+        })
+    }
+
     fn fetch_all(
         &self,
         table: &str,
@@ -701,6 +770,7 @@ fn describe_table_inner(db: &mut LiveDb, table: &str) -> Result<TableDetails, St
         LiveDb::Postgres(c) => block_on(postgres::describe_table(c, table)),
         LiveDb::Mysql(c) => block_on(mysql::describe_table(c, table)),
         LiveDb::Mssql(c) => block_on(mssql::describe_table(c, table)),
+        LiveDb::Mongo(_) | LiveDb::Redis(_) => Err(NOT_SQL.into()),
     }
 }
 
@@ -852,6 +922,7 @@ fn preview_table_inner(
         }
         LiveDb::Mysql(c) => block_on(mysql::preview_table(c, table, limit, offset, filters, sort)),
         LiveDb::Mssql(c) => block_on(mssql::preview_table(c, table, limit, offset, filters, sort)),
+        LiveDb::Mongo(_) | LiveDb::Redis(_) => Err(NOT_SQL.into()),
     }
 }
 
@@ -861,6 +932,7 @@ fn run_sql_inner(db: &mut LiveDb, sql: &str) -> Result<QueryResult, String> {
         LiveDb::Postgres(c) => block_on(postgres::run_sql(c, sql)),
         LiveDb::Mysql(c) => block_on(mysql::run_sql(c, sql)),
         LiveDb::Mssql(c) => block_on(mssql::run_sql(c, sql)),
+        LiveDb::Mongo(_) | LiveDb::Redis(_) => Err(NOT_SQL.into()),
     }
 }
 
@@ -904,6 +976,7 @@ fn begin_cancel_token(
                 config: connection.config.clone(),
             })
         }
+        LiveDb::Mongo(_) | LiveDb::Redis(_) => Err(NOT_SQL.into()),
     }
 }
 
@@ -984,6 +1057,8 @@ fn open_engine(engine: &str, config: &ConnectionConfig) -> Result<LiveDb, String
         "postgres" => Ok(LiveDb::Postgres(block_on(postgres::open(config))?)),
         "mysql" | "mariadb" => Ok(LiveDb::Mysql(block_on(mysql::open(config))?)),
         "mssql" => Ok(LiveDb::Mssql(block_on(mssql::connect(config))?)),
+        "mongodb" => Ok(LiveDb::Mongo(block_on(mongo::connect(config))?)),
+        "redis" => Ok(LiveDb::Redis(block_on(redis::connect(config))?)),
         other => Err(format!("unsupported engine: {other}")),
     }
 }
@@ -996,6 +1071,8 @@ pub fn test_engine(engine: &str, config: &ConnectionConfig) -> Result<String, St
         "postgres" => block_on(postgres::test(config)),
         "mysql" | "mariadb" => block_on(mysql::test(config)),
         "mssql" => block_on(mssql::test(config)),
+        "mongodb" => block_on(mongo::test(config)),
+        "redis" => block_on(redis::test(config)),
         other => Err(format!("unsupported engine: {other}")),
     }
 }

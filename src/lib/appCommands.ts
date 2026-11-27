@@ -3,8 +3,13 @@ import { adminSupported } from "@/lib/adminSql";
 import type { ToolId } from "@/components/tools/ToolsHost";
 import type { WorkspaceActions } from "@/lib/workspaceActions";
 import { UI_ZOOM_STEP } from "@/lib/preferences";
+import { engineFamily, isSqlEngine } from "@/lib/engineCaps";
 
-export type CommandWhen = "always" | "connected" | "adminEngine";
+/**
+ * `sql`: connected to a SQL engine only. `document`: connected to MongoDB only.
+ * `adminEngine`: connected engine has an Administration workbench.
+ */
+export type CommandWhen = "always" | "connected" | "sql" | "document" | "adminEngine";
 
 /** Table/view from the front connection schema (for palette search). */
 export type CommandTableEntry = {
@@ -60,7 +65,7 @@ export function buildAppCommands(): AppCommand[] {
       id: "file.open-sql",
       title: "Open SQL…",
       group: "File",
-      when: "connected",
+      when: "sql",
       keywords: ["file", "import"],
       run: (c) => c.actions?.openSqlFile(),
     }),
@@ -68,7 +73,7 @@ export function buildAppCommands(): AppCommand[] {
       id: "file.save-sql",
       title: "Save SQL",
       group: "File",
-      when: "connected",
+      when: "sql",
       keywords: ["file"],
       run: (c) => c.actions?.saveSqlFile(),
     }),
@@ -76,7 +81,7 @@ export function buildAppCommands(): AppCommand[] {
       id: "file.save-sql-as",
       title: "Save SQL As…",
       group: "File",
-      when: "connected",
+      when: "sql",
       keywords: ["file"],
       run: (c) => c.actions?.saveSqlFileAs(),
     }),
@@ -92,7 +97,7 @@ export function buildAppCommands(): AppCommand[] {
       id: "file.dump-schema",
       title: "Dump Schema SQL…",
       group: "File",
-      when: "connected",
+      when: "sql",
       keywords: ["backup", "export", "ddl"],
       run: (c) => c.actions?.dumpSchema(false),
     }),
@@ -100,7 +105,7 @@ export function buildAppCommands(): AppCommand[] {
       id: "file.dump-tables",
       title: "Dump Selected Tables…",
       group: "File",
-      when: "connected",
+      when: "sql",
       keywords: ["backup", "export"],
       run: (c) => c.actions?.dumpTables(),
     }),
@@ -108,7 +113,7 @@ export function buildAppCommands(): AppCommand[] {
       id: "file.restore",
       title: "Restore SQL File…",
       group: "File",
-      when: "connected",
+      when: "sql",
       keywords: ["import", "sql"],
       run: (c) => c.actions?.restoreSql(),
     }),
@@ -149,7 +154,7 @@ export function buildAppCommands(): AppCommand[] {
       id: "edit.format",
       title: "Format SQL",
       group: "Edit",
-      when: "connected",
+      when: "sql",
       keywords: ["pretty", "indent"],
       run: (c) => c.actions?.formatSql(),
     }),
@@ -158,7 +163,7 @@ export function buildAppCommands(): AppCommand[] {
       id: "query.script",
       title: "Run Script",
       group: "Query",
-      when: "connected",
+      when: "sql",
       keywords: ["execute", "all"],
       run: (c) => c.actions?.runScript(),
     }),
@@ -174,7 +179,7 @@ export function buildAppCommands(): AppCommand[] {
       id: "query.begin",
       title: "Begin Transaction",
       group: "Query",
-      when: "connected",
+      when: "sql",
       keywords: ["tx", "transaction"],
       run: (c) => c.actions?.beginTx(),
     }),
@@ -182,7 +187,7 @@ export function buildAppCommands(): AppCommand[] {
       id: "query.commit",
       title: "Commit Transaction",
       group: "Query",
-      when: "connected",
+      when: "sql",
       keywords: ["tx"],
       run: (c) => c.actions?.commitTx(),
     }),
@@ -190,7 +195,7 @@ export function buildAppCommands(): AppCommand[] {
       id: "query.rollback",
       title: "Rollback Transaction",
       group: "Query",
-      when: "connected",
+      when: "sql",
       keywords: ["tx"],
       run: (c) => c.actions?.rollbackTx(),
     }),
@@ -207,7 +212,7 @@ export function buildAppCommands(): AppCommand[] {
       id: "view.snippets",
       title: "Toggle Snippets",
       group: "View",
-      when: "connected",
+      when: "sql",
       keywords: ["panel", "bookmark"],
       run: (c) => c.actions?.toggleSnippets(),
     }),
@@ -215,7 +220,7 @@ export function buildAppCommands(): AppCommand[] {
       id: "view.help",
       title: "Toggle Context Help",
       group: "View",
-      when: "connected",
+      when: "sql",
       keywords: ["panel", "docs"],
       run: (c) => c.actions?.toggleHelp(),
     }),
@@ -231,7 +236,7 @@ export function buildAppCommands(): AppCommand[] {
       id: "view.inspect",
       title: "Inspect Table…",
       group: "View",
-      when: "connected",
+      when: "sql",
       keywords: ["structure"],
       run: (c) => c.actions?.inspectTable(),
     }),
@@ -239,7 +244,7 @@ export function buildAppCommands(): AppCommand[] {
       id: "view.schema-inspector",
       title: "Schema Inspector…",
       group: "View",
-      when: "connected",
+      when: "sql",
       keywords: ["tables", "counts"],
       run: (c) => c.actions?.schemaInspector(),
     }),
@@ -304,7 +309,7 @@ export function buildAppCommands(): AppCommand[] {
       id: "tools.eer",
       title: "EER Diagram…",
       group: "Tools",
-      when: "connected",
+      when: "sql",
       keywords: ["erd", "relations", "diagram"],
       run: (c) => c.setTool("eer"),
     }),
@@ -312,7 +317,7 @@ export function buildAppCommands(): AppCommand[] {
       id: "tools.compare",
       title: "Schema Compare…",
       group: "Tools",
-      when: "connected",
+      when: "sql",
       keywords: ["diff"],
       run: (c) => c.setTool("compare"),
     }),
@@ -320,7 +325,7 @@ export function buildAppCommands(): AppCommand[] {
       id: "tools.data-compare",
       title: "Data Compare…",
       group: "Tools",
-      when: "connected",
+      when: "sql",
       keywords: ["row", "diff", "data", "compare"],
       run: (c) => c.setTool("dataCompare"),
     }),
@@ -328,7 +333,7 @@ export function buildAppCommands(): AppCommand[] {
       id: "tools.schema-sync",
       title: "Schema Sync…",
       group: "Tools",
-      when: "connected",
+      when: "sql",
       keywords: ["sync", "push", "missing"],
       run: (c) => c.setTool("schemaSync"),
     }),
@@ -336,7 +341,7 @@ export function buildAppCommands(): AppCommand[] {
       id: "tools.migrate",
       title: "Migration Wizard…",
       group: "Tools",
-      when: "connected",
+      when: "sql",
       keywords: ["copy", "transfer"],
       run: (c) => c.setTool("migrate"),
     }),
@@ -344,7 +349,7 @@ export function buildAppCommands(): AppCommand[] {
       id: "tools.fake-data",
       title: "Fake Data Factory…",
       group: "Tools",
-      when: "connected",
+      when: "sql",
       keywords: ["seed", "generate"],
       run: (c) => c.setTool("fakeData"),
     }),
@@ -352,7 +357,7 @@ export function buildAppCommands(): AppCommand[] {
       id: "tools.visualize",
       title: "Visualize Data…",
       group: "Tools",
-      when: "connected",
+      when: "sql",
       keywords: ["chart", "graph", "vega", "plot", "bar", "line"],
       run: (c) => c.setTool("visualize"),
     }),
@@ -360,7 +365,7 @@ export function buildAppCommands(): AppCommand[] {
       id: "tools.vqb",
       title: "Visual Query Builder…",
       group: "Tools",
-      when: "connected",
+      when: "sql",
       keywords: ["join", "visual", "query", "builder", "relations"],
       run: (c) => c.setTool("vqb"),
     }),
@@ -368,7 +373,7 @@ export function buildAppCommands(): AppCommand[] {
       id: "tools.pivot",
       title: "Pivot / Crosstab…",
       group: "Tools",
-      when: "connected",
+      when: "sql",
       keywords: ["pivot", "crosstab", "matrix"],
       run: (c) => c.setTool("pivot"),
     }),
@@ -376,7 +381,7 @@ export function buildAppCommands(): AppCommand[] {
       id: "tools.notebook",
       title: "Query Notebook…",
       group: "Tools",
-      when: "connected",
+      when: "sql",
       keywords: ["notebook", "cells", "multi"],
       run: (c) => c.setTool("notebook"),
     }),
@@ -384,15 +389,31 @@ export function buildAppCommands(): AppCommand[] {
       id: "tools.ai-sql",
       title: "AI SQL assist…",
       group: "Tools",
-      when: "connected",
+      when: "sql",
       keywords: ["ai", "assist", "generate", "suggest"],
       run: (c) => c.actions?.aiSqlAssist?.(),
+    }),
+    cmd({
+      id: "mongo.aggregation",
+      title: "Aggregation Pipeline Builder…",
+      group: "Tools",
+      when: "document",
+      keywords: ["mongo", "pipeline", "aggregate", "stages", "$match", "$group"],
+      run: (c) => c.actions?.openAggregation?.(),
+    }),
+    cmd({
+      id: "mongo.import-export",
+      title: "Import / Export Collection…",
+      group: "File",
+      when: "document",
+      keywords: ["mongo", "json", "ndjson", "csv", "import", "export"],
+      run: (c) => c.actions?.importExport?.(),
     }),
     cmd({
       id: "file.git-add-sql",
       title: "Git: copy add for SQL file",
       group: "File",
-      when: "connected",
+      when: "sql",
       keywords: ["git", "stage", "commit"],
       run: (c) => c.actions?.copyGitAddForSql?.(),
     }),
@@ -405,7 +426,7 @@ export function buildAppCommands(): AppCommand[] {
           id: `admin.${item.id}`,
           title: `Administration: ${item.label}`,
           group: "Administration",
-          when: "adminEngine",
+          when: "sql",
           keywords: [
             "admin",
             group.label.toLowerCase(),
@@ -446,9 +467,21 @@ export function buildTableCommands(tables: CommandTableEntry[]): AppCommand[] {
 
 export function commandAvailable(cmd: AppCommand, ctx: CommandContext): boolean {
   if (cmd.when === "always") return true;
-  if (cmd.when === "connected") return ctx.connected;
+  if (!ctx.connected) return false;
+  if (cmd.when === "connected") return true;
+  if (cmd.when === "sql") {
+    if (!isSqlEngine(ctx.engine)) return false;
+    // Workbench admin views exist only for engines adminSql supports.
+    return cmd.id.startsWith("admin.")
+      ? !!ctx.engine && adminSupported(ctx.engine)
+      : true;
+  }
+  if (cmd.when === "document") return engineFamily(ctx.engine) === "document";
   if (cmd.when === "adminEngine") {
-    return ctx.connected && !!ctx.engine && adminSupported(ctx.engine);
+    return (
+      !!ctx.engine &&
+      (adminSupported(ctx.engine) || engineFamily(ctx.engine) !== "sql")
+    );
   }
   return false;
 }

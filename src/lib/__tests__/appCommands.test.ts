@@ -86,4 +86,20 @@ describe("appCommands", () => {
     expect(hits.some((x) => x.id === "table.demo.users")).toBe(true);
     expect(hits.find((x) => x.id === "table.demo.users")?.group).toBe("Tables");
   });
+
+  it("hides SQL-only commands for MongoDB and shows Mongo ones", () => {
+    const all = buildAppCommands();
+    const byId = (id: string) => all.find((c) => c.id === id)!;
+    const mongo = ctx({ connected: true, engine: "mongodb" });
+    const mysql = ctx({ connected: true, engine: "mysql" });
+    for (const id of ["file.dump-schema", "query.begin", "edit.format", "tools.eer", "tools.vqb", "admin.serverStatus"]) {
+      expect(commandAvailable(byId(id), mongo)).toBe(false);
+      expect(commandAvailable(byId(id), mysql)).toBe(true);
+    }
+    for (const id of ["file.new-query", "query.stop", "tools.admin", "mongo.aggregation", "mongo.import-export"]) {
+      expect(commandAvailable(byId(id), mongo)).toBe(true);
+    }
+    expect(commandAvailable(byId("mongo.aggregation"), mysql)).toBe(false);
+    expect(commandAvailable(byId("mongo.aggregation"), ctx())).toBe(false);
+  });
 });

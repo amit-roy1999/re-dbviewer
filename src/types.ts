@@ -1,4 +1,11 @@
-export type Engine = "sqlite" | "postgres" | "mysql" | "mariadb" | "mssql";
+export type Engine =
+  | "sqlite"
+  | "postgres"
+  | "mysql"
+  | "mariadb"
+  | "mssql"
+  | "mongodb"
+  | "redis";
 
 export type ConnectionConfig = {
   path?: string | null;
@@ -26,6 +33,18 @@ export type ConnectionConfig = {
   safeMode?: boolean;
   /** Prefer keys from ssh-agent (BatchMode; key must already be loaded). */
   sshUseAgent?: boolean;
+  /** MongoDB: credentials database (default admin). */
+  authSource?: string | null;
+  /** MongoDB: replica set name. */
+  replicaSet?: string | null;
+  /** MongoDB: mongodb+srv:// DNS seed list (Atlas). */
+  srv?: boolean;
+  /** MongoDB / Redis: accept invalid TLS certificates. */
+  tlsAllowInvalid?: boolean;
+  /** MongoDB: single host, no replica set discovery. */
+  directConnection?: boolean;
+  /** Redis: logical database index. */
+  dbIndex?: number | null;
 };
 
 export type VaultStatus = {

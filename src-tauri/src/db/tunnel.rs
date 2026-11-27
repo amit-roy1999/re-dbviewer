@@ -27,11 +27,12 @@ pub fn maybe_tunnel(
     if engine == "sqlite" {
         return Ok((config.clone(), None));
     }
-    let default_port = match engine {
-        "postgres" => 5432,
-        "mssql" => 1433,
-        _ => 3306,
-    };
+    if engine == "mongodb" && config.srv {
+        return Err(
+            "SSH tunnel cannot be used with mongodb+srv (SRV resolves to several hosts); use a host:port connection instead".into(),
+        );
+    }
+    let default_port = default_port(engine);
     let remote_host = config.host_or("127.0.0.1").to_string();
     let remote_port = config.port.unwrap_or(default_port);
     let local_port = TcpListener::bind("127.0.0.1:0")
@@ -104,5 +105,55 @@ pub fn maybe_tunnel(
     cfg.host = Some("127.0.0.1".into());
     cfg.port = Some(local_port);
     cfg.socket_path = None;
+    // Replica set discovery would redirect to the remote member hostnames.
+    if engine == "mongodb" {
+        cfg.direct_connection = true;
+    }
     Ok((cfg, Some(Tunnel { child })))
+}
+
+pub fn default_port(engine: &str) -> u16 {
+    match engine {
+        "postgres" => 5432,
+        "mssql" => 1433,
+        "mongodb" => 27017,
+        "redis" => 6379,
+        _ => 3306,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_ports() {
+        assert_eq!(default_port("mongodb"), 27017);
+        assert_eq!(default_port("redis"), 6379);
+        assert_eq!(default_port("postgres"), 5432);
+        assert_eq!(default_port("mariadb"), 3306);
+    }
+
+    #[test]
+    fn srv_rejects_tunnel() {
+        let cfg = ConnectionConfig {
+            ssh_host: Some("bastion".into()),
+            srv: true,
+            ..Default::default()
+        };
+        let err = maybe_tunnel("mongodb", &cfg).err().unwrap();
+        assert!(err.contains("mongodb+srv"));
+    }
+
+    #[test]
+    fn no_ssh_host_passthrough() {
+        let cfg = ConnectionConfig {
+            host: Some("db".into()),
+            srv: true,
+            ..Default::default()
+        };
+        let (out, t) = maybe_tunnel("mongodb", &cfg).unwrap();
+        assert!(t.is_none());
+        assert_eq!(out.host.as_deref(), Some("db"));
+    }
 }

@@ -1,5 +1,5 @@
 import { test, expect } from "./fixtures";
-import { DEMO_CONNECTION, RESTRICTED_CONNECTION } from "./fixtures/tauriMock";
+import { DEMO_CONNECTION, MONGO_CONNECTION, RESTRICTED_CONNECTION } from "./fixtures/tauriMock";
 import { setE2eFlags } from "./helpers";
 
 test("home loads and opens new connection dialog", async ({ page }) => {
@@ -8,7 +8,16 @@ test("home loads and opens new connection dialog", async ({ page }) => {
   await page.getByTestId("btn-new-connection").click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await expect(page.getByText("New connection")).toBeVisible();
-  await expect(page.getByText("SQLite", { exact: true }).first()).toBeVisible();
+  await expect(page.getByTestId("conn-engine")).toHaveValue("sqlite");
+  await expect(page.getByTestId("conn-engine").locator("option")).toHaveText([
+    "SQLite",
+    "PostgreSQL",
+    "MySQL",
+    "MariaDB",
+    "SQL Server",
+    "MongoDB",
+    "Redis",
+  ]);
 });
 
 test("lists demo and restricted connections", async ({ page }) => {
@@ -20,21 +29,24 @@ test("lists demo and restricted connections", async ({ page }) => {
     page.getByTestId(`connection-card-${RESTRICTED_CONNECTION.id}`),
   ).toBeVisible();
   await expect(page.getByText("restricted").first()).toBeVisible();
+  await expect(page.getByTestId(`connection-card-${MONGO_CONNECTION.id}`)).toBeVisible();
 });
 
 test("test connection from new dialog succeeds", async ({ page }) => {
   await page.goto("/");
   await page.getByTestId("btn-new-connection").click();
-  await page.getByRole("dialog").getByRole("button", { name: "Test" }).click();
-  await expect(page.getByText("ok").first()).toBeVisible();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Test" }).click();
+  await expect(dialog.getByRole("status")).toContainText("ok");
 });
 
 test("test connection failure shows error", async ({ page }) => {
   await page.goto("/");
   await setE2eFlags(page, { failTestConnection: true });
   await page.getByTestId("btn-new-connection").click();
-  await page.getByRole("dialog").getByRole("button", { name: "Test" }).click();
-  await expect(page.getByText(/e2e: test failed/i).first()).toBeVisible();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Test" }).click();
+  await expect(dialog.getByRole("alert")).toContainText(/e2e: test failed/i);
 });
 
 test("save new MySQL connection then list it", async ({ page }) => {
@@ -42,7 +54,7 @@ test("save new MySQL connection then list it", async ({ page }) => {
   await page.getByTestId("btn-new-connection").click();
   const dialog = page.getByRole("dialog");
   await dialog.locator("#conn-name").fill("E2E Saved");
-  await dialog.getByRole("button", { name: "MySQL", exact: true }).click();
+  await dialog.getByTestId("conn-engine").selectOption("mysql");
   await dialog.getByPlaceholder("127.0.0.1").fill("127.0.0.1");
   await expect(dialog.getByTestId("store-password-checkbox")).toBeChecked();
   await dialog.getByRole("button", { name: "Save" }).click();
@@ -55,7 +67,7 @@ test("Store in Vault can be unchecked before save", async ({ page }) => {
   await page.getByTestId("btn-new-connection").click();
   const dialog = page.getByRole("dialog");
   await dialog.locator("#conn-name").fill("No Persist PW");
-  await dialog.getByRole("button", { name: "MySQL", exact: true }).click();
+  await dialog.getByTestId("conn-engine").selectOption("mysql");
   const store = dialog.getByTestId("store-password-checkbox");
   await expect(store).toBeChecked();
   await store.uncheck();

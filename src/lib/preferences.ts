@@ -13,6 +13,8 @@ export type AppPreferences = {
   aiAssistLocal: boolean;
   /** Hours between dump reminders for the open connection (0 = off). */
   backupIntervalHours: number;
+  /** MongoDB `maxTimeMS` for queries, in seconds (0 = no limit). */
+  queryTimeoutSec: number;
 };
 
 const KEY = "re-dbviewer:preferences";
@@ -27,6 +29,7 @@ export const DEFAULT_PREFS: AppPreferences = {
   uiZoom: 100,
   aiAssistLocal: false,
   backupIntervalHours: 0,
+  queryTimeoutSec: 60,
 };
 
 export const UI_ZOOM_MIN = 50;

@@ -1,5 +1,8 @@
-mod db;
+#[doc(hidden)]
+pub mod db;
 mod diagnostics;
+mod mongo_cmds;
+mod redis_cmds;
 
 use db::{
     fake_data::{FakeDataPlan, FakeDataResult},
@@ -11,9 +14,9 @@ use db::{
 use std::sync::Mutex;
 use tauri::{Manager, State};
 
-struct AppState {
+pub(crate) struct AppState {
     store: Mutex<AppStore>,
-    session: SessionState,
+    pub(crate) session: SessionState,
 }
 
 /// Fill `config.password` from keyring or unlocked vault.
@@ -658,7 +661,51 @@ pub fn run() {
             write_clipboard,
             read_clipboard,
             append_log,
-            read_diagnostics
+            read_diagnostics,
+            mongo_cmds::mongo_ping,
+            mongo_cmds::mongo_default_db,
+            mongo_cmds::mongo_list_databases,
+            mongo_cmds::mongo_list_collections,
+            mongo_cmds::mongo_find,
+            mongo_cmds::mongo_insert,
+            mongo_cmds::mongo_update_one,
+            mongo_cmds::mongo_delete,
+            mongo_cmds::mongo_count,
+            mongo_cmds::mongo_command,
+            mongo_cmds::mongo_run_command,
+            mongo_cmds::mongo_aggregate,
+            mongo_cmds::mongo_explain,
+            mongo_cmds::mongo_sample_schema,
+            mongo_cmds::mongo_list_indexes,
+            mongo_cmds::mongo_create_index,
+            mongo_cmds::mongo_drop_index,
+            mongo_cmds::mongo_get_validator,
+            mongo_cmds::mongo_set_validator,
+            mongo_cmds::mongo_create_collection,
+            mongo_cmds::mongo_drop_collection,
+            mongo_cmds::mongo_rename_collection,
+            mongo_cmds::mongo_create_database,
+            mongo_cmds::mongo_drop_database,
+            mongo_cmds::mongo_export,
+            mongo_cmds::mongo_import,
+            mongo_cmds::mongo_server_status,
+            mongo_cmds::mongo_current_op,
+            mongo_cmds::mongo_kill_op,
+            mongo_cmds::mongo_db_stats,
+            mongo_cmds::mongo_coll_stats,
+            mongo_cmds::mongo_list_users,
+            mongo_cmds::mongo_create_user,
+            mongo_cmds::mongo_drop_user,
+            mongo_cmds::mongo_rs_status,
+            mongo_cmds::mongo_search,
+            redis_cmds::redis_ping,
+            redis_cmds::redis_info,
+            redis_cmds::redis_dbsize,
+            redis_cmds::redis_scan,
+            redis_cmds::redis_key,
+            redis_cmds::redis_set,
+            redis_cmds::redis_del,
+            redis_cmds::redis_command
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

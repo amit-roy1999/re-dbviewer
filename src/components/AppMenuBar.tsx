@@ -24,6 +24,7 @@ import { useWorkspaceActions } from "@/lib/workspaceActions";
 import { cn } from "@/lib/utils";
 import type { ToolId } from "@/components/tools/ToolsHost";
 import { AppLogo } from "@/components/AppLogo";
+import { engineFamily } from "@/lib/engineCaps";
 
 type Props = {
   connected: boolean;
@@ -34,6 +35,8 @@ type Props = {
   onCommandPalette?: () => void;
   /** Open an admin / modeling tool dialog for the front connection. */
   onTool?: (tool: ToolId) => void;
+  /** Front connection engine; hides SQL-only items for MongoDB / Redis. */
+  engine?: string;
 };
 
 const menuBtn =
@@ -47,8 +50,11 @@ export function AppMenuBar({
   onShortcuts,
   onCommandPalette,
   onTool,
+  engine,
 }: Props) {
   const actions = useWorkspaceActions();
+  const family = engineFamily(engine);
+  const sql = family === "sql";
   const ws = connected && actions != null;
   async function exitApp() {
     const win = getCurrentWindow();
@@ -84,7 +90,7 @@ export function AppMenuBar({
             disabled={!ws}
             onSelect={() => actions?.newQueryTab()}
           >
-            New Query Tab
+            {sql ? "New Query Tab" : "New Console Tab"}
             <DropdownMenuShortcut>Ctrl+T</DropdownMenuShortcut>
           </DropdownMenuItem>
           <DropdownMenuItem
@@ -95,6 +101,8 @@ export function AppMenuBar({
             <DropdownMenuShortcut>Ctrl+W</DropdownMenuShortcut>
           </DropdownMenuItem>
           <DropdownMenuSeparator />
+{sql ? (
+            <>
           <DropdownMenuItem
             disabled={!ws}
             onSelect={() => actions?.openSqlFile()}
@@ -116,13 +124,25 @@ export function AppMenuBar({
             Save As…
             <DropdownMenuShortcut>Ctrl+Shift+S</DropdownMenuShortcut>
           </DropdownMenuItem>
+            </>
+          ) : null}
           <DropdownMenuItem
             disabled={!ws}
             onSelect={() => actions?.exportQueryCsv()}
           >
             Export Result CSV…
           </DropdownMenuItem>
+          {family === "document" ? (
+            <DropdownMenuItem
+              disabled={!ws}
+              onSelect={() => actions?.importExport?.()}
+            >
+              Import / Export Collection…
+            </DropdownMenuItem>
+          ) : null}
           <DropdownMenuSeparator />
+{sql ? (
+            <>
           <DropdownMenuItem
             disabled={!ws}
             onSelect={() => actions?.dumpSchema()}
@@ -141,6 +161,8 @@ export function AppMenuBar({
           >
             Restore SQL File…
           </DropdownMenuItem>
+            </>
+          ) : null}
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={onPreferences}>
             Preferences…
@@ -179,6 +201,8 @@ export function AppMenuBar({
           className="min-w-44"
           onCloseAutoFocus={(e) => e.preventDefault()}
         >
+{sql ? (
+            <>
           <DropdownMenuItem
             disabled={!ws}
             onSelect={() => actions?.formatSql()}
@@ -186,6 +210,8 @@ export function AppMenuBar({
             Format SQL
             <DropdownMenuShortcut>Ctrl+Shift+F</DropdownMenuShortcut>
           </DropdownMenuItem>
+            </>
+          ) : null}
           <DropdownMenuSeparator />
           <DropdownMenuItem disabled={!ws} onSelect={editUndo}>
             Undo
@@ -214,6 +240,8 @@ export function AppMenuBar({
       <DropdownMenu>
         <DropdownMenuTrigger className={cn(menuBtn)}>Query</DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="min-w-48">
+{sql ? (
+            <>
           <DropdownMenuItem
             disabled={!ws}
             onSelect={() => actions?.runScript()}
@@ -221,12 +249,16 @@ export function AppMenuBar({
             Run Script (all statements)
             <DropdownMenuShortcut>Ctrl+Shift+Enter</DropdownMenuShortcut>
           </DropdownMenuItem>
+            </>
+          ) : null}
           <DropdownMenuItem
             disabled={!ws}
             onSelect={() => actions?.stopQuery()}
           >
             Stop
           </DropdownMenuItem>
+{sql ? (
+            <>
           <DropdownMenuSeparator />
           <DropdownMenuItem
             disabled={!ws}
@@ -246,6 +278,8 @@ export function AppMenuBar({
           >
             Rollback
           </DropdownMenuItem>
+            </>
+          ) : null}
         </DropdownMenuContent>
       </DropdownMenu>
 
@@ -263,6 +297,8 @@ export function AppMenuBar({
           >
             Toggle History
           </DropdownMenuItem>
+{sql ? (
+            <>
           <DropdownMenuItem
             disabled={!ws}
             onSelect={() => actions?.toggleSnippets()}
@@ -275,6 +311,8 @@ export function AppMenuBar({
           >
             Toggle Context Help
           </DropdownMenuItem>
+            </>
+          ) : null}
           <DropdownMenuItem onSelect={() => onCommandPalette?.()}>
             Command palette…
             <DropdownMenuShortcut>Ctrl+K</DropdownMenuShortcut>
@@ -286,6 +324,8 @@ export function AppMenuBar({
             Search Data…
             <DropdownMenuShortcut>Ctrl+Shift+H</DropdownMenuShortcut>
           </DropdownMenuItem>
+{sql ? (
+            <>
           <DropdownMenuItem
             disabled={!ws}
             onSelect={() => actions?.inspectTable()}
@@ -298,6 +338,8 @@ export function AppMenuBar({
           >
             Schema Inspector…
           </DropdownMenuItem>
+            </>
+          ) : null}
           <DropdownMenuSeparator />
           <DropdownMenuItem
             onSelect={() => {
@@ -352,30 +394,40 @@ export function AppMenuBar({
             disabled={!ws}
             onSelect={() => actions?.openServerAdmin()}
           >
-            Server Admin (Workbench Administration)…
+            {sql ? "Server Admin (Workbench Administration)…" : "Server Admin…"}
           </DropdownMenuItem>
-          {(
-            [
-              ["eer", "EER Diagram / Forward Engineer…"],
-              ["compare", "Schema Compare…"],
-              ["dataCompare", "Data Compare…"],
-              ["schemaSync", "Schema Sync…"],
-              ["migrate", "Migration Wizard…"],
-              ["fakeData", "Fake Data Factory…"],
-              ["visualize", "Visualize Data…"],
-              ["vqb", "Visual Query Builder…"],
-              ["pivot", "Pivot / Crosstab…"],
-              ["notebook", "Query Notebook…"],
-            ] as const
-          ).map(([id, label]) => (
+          {sql
+            ? (
+                [
+                  ["eer", "EER Diagram / Forward Engineer…"],
+                  ["compare", "Schema Compare…"],
+                  ["dataCompare", "Data Compare…"],
+                  ["schemaSync", "Schema Sync…"],
+                  ["migrate", "Migration Wizard…"],
+                  ["fakeData", "Fake Data Factory…"],
+                  ["visualize", "Visualize Data…"],
+                  ["vqb", "Visual Query Builder…"],
+                  ["pivot", "Pivot / Crosstab…"],
+                  ["notebook", "Query Notebook…"],
+                ] as const
+              ).map(([id, label]) => (
+                <DropdownMenuItem
+                  key={id}
+                  disabled={!connected}
+                  onSelect={() => onTool?.(id)}
+                >
+                  {label}
+                </DropdownMenuItem>
+              ))
+            : null}
+          {family === "document" ? (
             <DropdownMenuItem
-              key={id}
-              disabled={!connected}
-              onSelect={() => onTool?.(id)}
+              disabled={!ws}
+              onSelect={() => actions?.openAggregation?.()}
             >
-              {label}
+              Aggregation Pipeline Builder…
             </DropdownMenuItem>
-          ))}
+          ) : null}
         </DropdownMenuContent>
       </DropdownMenu>
     </header>

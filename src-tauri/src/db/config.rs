@@ -52,6 +52,24 @@ pub struct ConnectionConfig {
     /// Prefer ssh-agent keys (still BatchMode — agent must already hold the key).
     #[serde(default)]
     pub ssh_use_agent: bool,
+    /// MongoDB: database holding the user's credentials (default `admin`).
+    #[serde(default)]
+    pub auth_source: Option<String>,
+    /// MongoDB: replica set name.
+    #[serde(default)]
+    pub replica_set: Option<String>,
+    /// MongoDB: `mongodb+srv://` DNS seed list (Atlas). Incompatible with SSH tunnels.
+    #[serde(default)]
+    pub srv: bool,
+    /// MongoDB / Redis: accept invalid TLS certificates and hostnames.
+    #[serde(default)]
+    pub tls_allow_invalid: bool,
+    /// MongoDB: connect to the single host without replica set discovery.
+    #[serde(default)]
+    pub direct_connection: bool,
+    /// Redis: logical database index.
+    #[serde(default)]
+    pub db_index: Option<u8>,
 }
 
 fn default_store_password() -> bool {
@@ -114,6 +132,14 @@ impl ConnectionConfig {
 
     pub fn database_or<'a>(&'a self, default: &'a str) -> &'a str {
         self.database.as_deref().filter(|d| !d.is_empty()).unwrap_or(default)
+    }
+
+    pub fn auth_source_opt(&self) -> Option<&str> {
+        Self::nonempty(&self.auth_source)
+    }
+
+    pub fn replica_set_opt(&self) -> Option<&str> {
+        Self::nonempty(&self.replica_set)
     }
 }
 
@@ -205,5 +231,17 @@ mod tests {
         assert!(!legacy.password_in_keyring);
         assert!(!legacy.password_in_vault);
         assert!(legacy.store_password); // default true
+        assert!(!legacy.srv);
+        assert!(legacy.auth_source_opt().is_none());
+    }
+
+    #[test]
+    fn nosql_fields_serde_camel_case() {
+        let json = r#"{"host":"h","authSource":"admin","replicaSet":"rs0","srv":true,"tlsAllowInvalid":true,"directConnection":true,"dbIndex":3}"#;
+        let cfg: ConnectionConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(cfg.auth_source_opt(), Some("admin"));
+        assert_eq!(cfg.replica_set_opt(), Some("rs0"));
+        assert!(cfg.srv && cfg.tls_allow_invalid && cfg.direct_connection);
+        assert_eq!(cfg.db_index, Some(3));
     }
 }

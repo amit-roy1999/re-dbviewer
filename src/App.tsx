@@ -3,6 +3,9 @@ import { Home as HomeIcon, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import Home from "@/pages/Home";
 import Workspace from "@/pages/Workspace";
+import MongoWorkspace from "@/components/mongo/MongoWorkspace";
+import RedisWorkspace from "@/components/redis/RedisWorkspace";
+import { engineFamily } from "@/lib/engineCaps";
 import { AppMenuBar } from "@/components/AppMenuBar";
 import { PreferencesDialog } from "@/components/PreferencesDialog";
 import { ShortcutsDialog } from "@/components/ShortcutsDialog";
@@ -227,6 +230,7 @@ export default function App() {
           onShortcuts={() => setShortcutsOpen(true)}
           onCommandPalette={() => setCommandPaletteOpen(true)}
           onTool={setTool}
+          engine={open?.engine}
         />
         {conns.length > 0 ? (
           <div className="flex h-8 shrink-0 items-end gap-0.5 overflow-x-auto border-b border-border bg-muted/30 px-2">
@@ -304,18 +308,41 @@ export default function App() {
               key={c.id}
               className={cn("h-full", activeId === c.id ? "block" : "hidden")}
             >
-              <Workspace
-                connection={c}
-                visible={activeId === c.id}
-                onBack={() => void closeConn(c.id)}
-                onActionsReady={(a) =>
-                  setActionsById((prev) => ({ ...prev, [c.id]: a }))
-                }
-                onSchemaTables={(tables) =>
-                  setTablesById((prev) => ({ ...prev, [c.id]: tables }))
-                }
-                onOpenTool={setTool}
-              />
+              {engineFamily(c.engine) === "document" ? (
+                <MongoWorkspace
+                  connection={c}
+                  visible={activeId === c.id}
+                  onBack={() => void closeConn(c.id)}
+                  onActionsReady={(a) =>
+                    setActionsById((prev) => ({ ...prev, [c.id]: a }))
+                  }
+                  onCollections={(names) =>
+                    setTablesById((prev) => ({ ...prev, [c.id]: names }))
+                  }
+                />
+              ) : engineFamily(c.engine) === "keyvalue" ? (
+                <RedisWorkspace
+                  connection={c}
+                  visible={activeId === c.id}
+                  onBack={() => void closeConn(c.id)}
+                  onActionsReady={(a) =>
+                    setActionsById((prev) => ({ ...prev, [c.id]: a }))
+                  }
+                />
+              ) : (
+                <Workspace
+                  connection={c}
+                  visible={activeId === c.id}
+                  onBack={() => void closeConn(c.id)}
+                  onActionsReady={(a) =>
+                    setActionsById((prev) => ({ ...prev, [c.id]: a }))
+                  }
+                  onSchemaTables={(tables) =>
+                    setTablesById((prev) => ({ ...prev, [c.id]: tables }))
+                  }
+                  onOpenTool={setTool}
+                />
+              )}
             </div>
           ))}
           {activeId === null ? <Home onOpen={onOpen} /> : null}

@@ -114,6 +114,24 @@ export function PreferencesDialog({ open, onClose, onSaved }: Props) {
               }
             />
           </label>
+          <label className="flex items-center justify-between gap-3">
+            <span title="Server-side time limit for MongoDB queries (maxTimeMS). 0 = no limit.">
+              Query timeout (s)
+            </span>
+            <Input
+              type="number"
+              className="h-7 w-20"
+              min={0}
+              max={3600}
+              value={prefs.queryTimeoutSec}
+              onChange={(e) =>
+                setPrefs((p) => ({
+                  ...p,
+                  queryTimeoutSec: Math.max(0, Number(e.target.value) || 0),
+                }))
+              }
+            />
+          </label>
           <label className="flex items-center gap-2">
             <input
               type="checkbox"

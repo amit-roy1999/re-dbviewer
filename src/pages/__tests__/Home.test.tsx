@@ -53,7 +53,7 @@ describe("Home", () => {
 
     await user.click(screen.getByTestId("btn-new-connection"));
     const dialog = screen.getByRole("dialog");
-    await user.click(within(dialog).getByRole("button", { name: /^MySQL$/ }));
+    await user.selectOptions(within(dialog).getByTestId("conn-engine"), "mysql");
     const store = within(dialog).getByTestId("store-password-checkbox");
     expect(store).toBeChecked();
 
@@ -120,7 +120,7 @@ describe("Home", () => {
     await waitFor(() => expect(screen.getByTestId("home-root")).toBeInTheDocument());
     await user.click(screen.getByTestId("btn-new-connection"));
     const dialog = screen.getByRole("dialog");
-    await user.click(within(dialog).getByRole("button", { name: /^MySQL$/ }));
+    await user.selectOptions(within(dialog).getByTestId("conn-engine"), "mysql");
     await user.type(within(dialog).getByLabelText(/^name$/i), "Needs vault");
     await user.type(within(dialog).getByPlaceholderText("127.0.0.1"), "127.0.0.1");
     await user.type(within(dialog).getByLabelText(/^password$/i), "secret");
@@ -130,6 +130,45 @@ describe("Home", () => {
       expect(screen.getByTestId("vault-unlock-dialog")).toBeInTheDocument();
     });
     expect(screen.getByText(/create password vault/i)).toBeInTheDocument();
+  });
+
+  it("shows MongoDB save and test failures inside the connection dialog", async () => {
+    const user = userEvent.setup();
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "list_connections") return [];
+      if (cmd === "list_categories") return [];
+      if (cmd === "vault_status") return vaultUnlocked;
+      if (cmd === "save_connection" || cmd === "test_connection") {
+        throw new Error("unsupported engine: mongodb");
+      }
+      return null;
+    });
+
+    render(<Home onOpen={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("home-root")).toBeInTheDocument());
+    await user.click(screen.getByTestId("btn-new-connection"));
+    const dialog = screen.getByRole("dialog");
+    await user.selectOptions(within(dialog).getByTestId("conn-engine"), "mongodb");
+    await user.type(within(dialog).getByLabelText(/^name$/i), "Local Mongo");
+    await user.type(within(dialog).getByPlaceholderText("127.0.0.1"), "127.0.0.1");
+
+    await user.click(within(dialog).getByRole("button", { name: "Test" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("unsupported engine: mongodb");
+
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("unsupported engine: mongodb");
+  });
+
+  it("offers Redis from the connection dropdown with a database index", async () => {
+    const user = userEvent.setup();
+    render(<Home onOpen={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("home-root")).toBeInTheDocument());
+    await user.click(screen.getByTestId("btn-new-connection"));
+    const dialog = screen.getByRole("dialog");
+    await user.selectOptions(within(dialog).getByTestId("conn-engine"), "redis");
+    expect(within(dialog).getByLabelText("DB index")).toHaveValue(0);
+    expect(within(dialog).getByText("ACL user")).toBeInTheDocument();
+    expect(within(dialog).queryByText("Database")).not.toBeInTheDocument();
   });
 
   it("clear stored password invokes clear_connection_password", async () => {

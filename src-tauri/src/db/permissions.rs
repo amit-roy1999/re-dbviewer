@@ -113,6 +113,31 @@ pub fn assert_sql_allowed(perms: &Permissions, sql: &str) -> Result<(), String> 
     Ok(())
 }
 
+/// Operation class for engines without SQL (MongoDB, Redis).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpKind {
+    Read,
+    Insert,
+    Update,
+    Delete,
+    Ddl,
+}
+
+pub fn assert_op_allowed(perms: &Permissions, op: OpKind) -> Result<(), String> {
+    let (ok, what) = match op {
+        OpKind::Read => (perms.allow_select, "Reads"),
+        OpKind::Insert => (perms.allow_insert, "Inserts"),
+        OpKind::Update => (perms.allow_update, "Updates"),
+        OpKind::Delete => (perms.allow_delete, "Deletes"),
+        OpKind::Ddl => (perms.allow_ddl, "Schema / admin changes"),
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("{what} are disabled for this connection"))
+    }
+}
+
 /// `CREATE [OR REPLACE] [DEFINER=…] PROCEDURE|FUNCTION|TRIGGER|EVENT …`
 fn is_compound_create(sql: &str) -> bool {
     let mut words = sql
@@ -236,6 +261,22 @@ mod tests {
         assert_eq!(classify_sql("CREATE TABLE t (id INT)").unwrap(), SqlKind::Ddl);
         assert!(classify_sql("").is_err());
         assert!(classify_sql("SELECT 1; DELETE FROM t").is_err());
+    }
+
+    #[test]
+    fn op_permission_matrix() {
+        let p = Permissions::default();
+        for op in [OpKind::Read, OpKind::Insert, OpKind::Update, OpKind::Delete, OpKind::Ddl] {
+            assert!(assert_op_allowed(&p, op).is_ok());
+        }
+        let mut p = Permissions::default();
+        p.allow_delete = false;
+        assert!(assert_op_allowed(&p, OpKind::Delete).is_err());
+        assert!(assert_op_allowed(&p, OpKind::Update).is_ok());
+        p.allow_ddl = false;
+        assert!(assert_op_allowed(&p, OpKind::Ddl).unwrap_err().contains("disabled"));
+        p.allow_select = false;
+        assert!(assert_op_allowed(&p, OpKind::Read).is_err());
     }
 
     #[test]

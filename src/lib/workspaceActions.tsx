@@ -38,6 +38,10 @@ export type WorkspaceActions = {
   aiSqlAssist?: () => void;
   /** Copy `git add` for the active SQL file path (if any). */
   copyGitAddForSql?: () => void;
+  /** MongoDB: open the aggregation pipeline builder tab. */
+  openAggregation?: () => void;
+  /** MongoDB: open the collection import / export dialog. */
+  importExport?: () => void;
 };
 
 const Ctx = createContext<WorkspaceActions | null>(null);

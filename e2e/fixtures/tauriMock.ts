@@ -48,6 +48,61 @@ export const RESTRICTED_CONNECTION = {
   },
 } as const;
 
+/** Seeded MongoDB connection; `mongo_*` invokes are served from an in-memory store. */
+export const MONGO_CONNECTION = {
+  id: "conn-mongo-1",
+  name: "Demo Mongo",
+  engine: "mongodb",
+  categoryId: null,
+  categoryName: null,
+  isFavorite: false,
+  accentColor: "#16a34a",
+  config: {
+    host: "127.0.0.1",
+    port: 27017,
+    user: "root",
+    database: "shop",
+    authSource: "admin",
+    safeMode: true,
+  },
+  permissions: {
+    allowSelect: true,
+    allowInsert: true,
+    allowUpdate: true,
+    allowDelete: true,
+    allowDdl: true,
+  },
+} as const;
+
+export const REDIS_CONNECTION = {
+  id: "conn-redis-1",
+  name: "Demo Redis",
+  engine: "redis",
+  categoryId: null,
+  categoryName: null,
+  isFavorite: false,
+  accentColor: "#dc2626",
+  config: {
+    host: "127.0.0.1",
+    port: 6379,
+    dbIndex: 0,
+    safeMode: true,
+  },
+  permissions: {
+    allowSelect: true,
+    allowInsert: true,
+    allowUpdate: true,
+    allowDelete: true,
+    allowDdl: true,
+  },
+} as const;
+
+export const MONGO_USERS = [
+  { _id: { $oid: "65a1b2c3d4e5f60718293a01" }, name: "Ada", age: 36, address: { city: "London" } },
+  { _id: { $oid: "65a1b2c3d4e5f60718293a02" }, name: "Alan", age: 41, address: { city: "Manchester" } },
+  { _id: { $oid: "65a1b2c3d4e5f60718293a03" }, name: "Grace", age: 85, tags: ["navy"] },
+];
+
 export const DEMO_SCHEMA = [
   {
     name: "demo",
@@ -88,6 +143,9 @@ export function tauriInitScriptSource(): string {
   const schema = JSON.stringify(DEMO_SCHEMA);
   const queryResult = JSON.stringify(DEMO_QUERY_RESULT);
   const preview = JSON.stringify(DEMO_PREVIEW);
+  const mongoConn = JSON.stringify(MONGO_CONNECTION);
+  const redisConn = JSON.stringify(REDIS_CONNECTION);
+  const mongoUsers = JSON.stringify(MONGO_USERS);
 
   return `(() => {
     const DEMO = ${demo};
@@ -95,9 +153,94 @@ export function tauriInitScriptSource(): string {
     const SCHEMA = ${schema};
     const QUERY = ${queryResult};
     const PREVIEW = ${preview};
+    const MONGO = ${mongoConn};
+    const REDIS = ${redisConn};
+    const MONGO_DOCS = { "shop.users": ${mongoUsers}, "shop.orders": [] };
+    const MONGO_DBS = [
+      { name: "admin", sizeOnDisk: 40960, empty: false },
+      { name: "shop", sizeOnDisk: 81920, empty: false },
+    ];
+    const MONGO_INDEXES = {};
+    let mongoValidator = {
+      validator: { $jsonSchema: { bsonType: "object", required: ["name"] } },
+      validationLevel: "strict",
+      validationAction: "error",
+    };
+    let mongoAuthUsers = [{ user: "ada", db: "shop", roles: [{ role: "readWrite", db: "shop" }] }];
+    let mongoOps = [{ opid: 7, op: "query", ns: "shop.users", secs_running: 2, client: "127.0.0.1", desc: "conn1", command: { find: "users" } }];
+
+    function mongoMatch(doc, filter) {
+      return Object.entries(filter || {}).every(([k, cond]) => {
+        const v = k.split(".").reduce((o, p) => (o == null ? undefined : o[p]), doc);
+        if (cond && typeof cond === "object" && !Array.isArray(cond)) {
+          if ("$gt" in cond) return v > cond.$gt;
+          if ("$lt" in cond) return v < cond.$lt;
+          if ("$in" in cond) return cond.$in.some((x) => JSON.stringify(x) === JSON.stringify(v));
+          return JSON.stringify(v) === JSON.stringify(cond);
+        }
+        return v === cond;
+      });
+    }
+    function mongoColl(args) {
+      const key = args.db + "." + args.coll;
+      MONGO_DOCS[key] = MONGO_DOCS[key] || [];
+      return MONGO_DOCS[key];
+    }
+    function mongoProject(doc, projection) {
+      if (!projection || typeof projection !== "object" || !Object.keys(projection).length) return doc;
+      const keys = Object.keys(projection).filter((k) => k !== "_id");
+      const including = keys.some((k) => projection[k]);
+      if (including) {
+        const out = {};
+        for (const k of keys) if (projection[k] && Object.prototype.hasOwnProperty.call(doc, k)) out[k] = doc[k];
+        if (projection._id !== 0) out._id = doc._id;
+        return out;
+      }
+      const out = structuredClone(doc);
+      for (const [k, on] of Object.entries(projection)) if (!on) delete out[k];
+      return out;
+    }
+    function mongoFind(req) {
+      let docs = mongoColl(req).filter((d) => mongoMatch(d, req.filter));
+      const total = docs.length;
+      const sort = req.sort && Object.entries(req.sort)[0];
+      if (sort) docs = docs.slice().sort((a, b) => (a[sort[0]] > b[sort[0]] ? 1 : -1) * (sort[1] < 0 ? -1 : 1));
+      const start = req.skip || 0;
+      docs = docs.slice(start, start + (req.limit || 50)).map((d) => structuredClone(mongoProject(d, req.projection)));
+      return { docs, total, elapsedMs: 1, summary: null };
+    }
+    function mongoColls(db) {
+      return Object.keys(MONGO_DOCS)
+        .filter((k) => k.startsWith(db + "."))
+        .map((k) => ({
+          name: k.slice(db.length + 1),
+          kind: "collection",
+          estimatedCount: MONGO_DOCS[k].length,
+          gridfs: false,
+        }));
+    }
+    function mongoAggregate(args) {
+      let docs = mongoColl(args).slice();
+      for (const stage of args.pipeline || []) {
+        const [op, body] = Object.entries(stage)[0];
+        if (op === "$match") docs = docs.filter((d) => mongoMatch(d, body));
+        else if (op === "$limit") docs = docs.slice(0, body);
+        else if (op === "$count") docs = [{ [body]: docs.length }];
+        else if (op === "$project") {
+          docs = docs.map((d) => {
+            const out = {};
+            for (const [k, on] of Object.entries(body)) if (on && k in d) out[k] = d[k];
+            if (body._id !== 0 && !("_id" in body)) out._id = d._id;
+            return out;
+          });
+        }
+      }
+      return { docs: structuredClone(docs.slice(0, args.limit || 100)), total: null, elapsedMs: 1, summary: null };
+    }
 
     const store = {
-      connections: [structuredClone(DEMO), structuredClone(RESTRICTED)],
+      connections: [structuredClone(DEMO), structuredClone(RESTRICTED), structuredClone(MONGO), structuredClone(REDIS)],
+      redisKeys: { "user:1": "ada" },
       categories: [],
       openIds: [],
       vaultExists: false,
@@ -132,6 +275,8 @@ export function tauriInitScriptSource(): string {
         if (cmd.includes("save")) return e2e.dialogSaveResult;
         if (cmd.includes("open")) return e2e.dialogOpenResult;
         if (cmd.includes("ask") || cmd.includes("confirm")) return !!e2e.dialogConfirm;
+        // confirm() is plugin:dialog|message and treats "Ok" as accepted.
+        if (cmd.includes("message")) return e2e.dialogConfirm === false ? "Cancel" : "Ok";
         return null;
       }
       if (typeof cmd === "string" && cmd.startsWith("plugin:")) {
@@ -314,6 +459,185 @@ export function tauriInitScriptSource(): string {
           };
           return null;
         }
+        case "mongo_ping":
+          return null;
+        case "mongo_default_db":
+          return "shop";
+        case "mongo_list_databases":
+          return structuredClone(MONGO_DBS);
+        case "mongo_list_collections":
+          return mongoColls(args.db);
+        case "mongo_find":
+          return mongoFind(args.req);
+        case "mongo_insert": {
+          const list = mongoColl(args);
+          args.docs.forEach((d, i) => list.push({ _id: { $oid: "65a1b2c3d4e5f60718293b" + String(list.length + i).padStart(2, "0") }, ...d }));
+          return { insertedCount: args.docs.length };
+        }
+        case "mongo_update_one": {
+          const list = mongoColl(args);
+          const i = list.findIndex((d) => JSON.stringify(d._id) === JSON.stringify(args.doc._id));
+          if (i < 0) throw new Error("no document with that _id");
+          list[i] = structuredClone(args.doc);
+          return { matchedCount: 1, modifiedCount: 1 };
+        }
+        case "mongo_delete": {
+          const key = args.db + "." + args.coll;
+          const ids = args.ids.map((x) => JSON.stringify(x));
+          const before = mongoColl(args).length;
+          MONGO_DOCS[key] = mongoColl(args).filter((d) => !ids.includes(JSON.stringify(d._id)));
+          return { deletedCount: before - MONGO_DOCS[key].length };
+        }
+        case "mongo_command": {
+          const req = args.req;
+          if (req.op === "find") return mongoFind({ ...req, filter: req.args[0], limit: req.limit || 100 });
+          if (req.op === "aggregate") return mongoAggregate({ ...req, pipeline: req.args[0] });
+          if (req.op === "countDocuments") {
+            return { docs: [], total: null, elapsedMs: 1, summary: { count: mongoColl(req).filter((d) => mongoMatch(d, req.args[0])).length } };
+          }
+          if (req.op === "getCollectionNames") {
+            return { docs: [{ name: "orders", type: "collection" }, { name: "users", type: "collection" }], total: null, elapsedMs: 1, summary: null };
+          }
+          return { docs: [], total: null, elapsedMs: 1, summary: { ok: 1 } };
+        }
+        case "mongo_aggregate":
+          return mongoAggregate(args);
+        case "mongo_run_command":
+          if (args.command && args.command.buildInfo) return { version: "7.0.e2e", ok: 1 };
+          return { ok: 1 };
+        case "mongo_explain":
+          return {
+            queryPlanner: { winningPlan: { stage: "COLLSCAN" } },
+            executionStats: { nReturned: 3, totalKeysExamined: 0, totalDocsExamined: 3, executionTimeMillis: 0 },
+          };
+        case "mongo_sample_schema":
+          return {
+            sampled: 3,
+            fields: [
+              { path: "_id", presence: 1, types: { objectId: 1 } },
+              { path: "address", presence: 0.67, types: { object: 1 } },
+              { path: "address.city", presence: 0.67, types: { string: 1 } },
+              { path: "age", presence: 1, types: { int: 1 } },
+              { path: "name", presence: 1, types: { string: 1 } },
+            ],
+          };
+        case "mongo_list_indexes": {
+          const key = args.db + "." + args.coll;
+          return structuredClone(MONGO_INDEXES[key] || [{ v: 2, key: { _id: 1 }, name: "_id_" }]);
+        }
+        case "mongo_create_index": {
+          const key = args.db + "." + args.coll;
+          const spec = args.spec || {};
+          const name = spec.name || Object.keys(spec.keys || {}).join("_");
+          const list = MONGO_INDEXES[key] || (MONGO_INDEXES[key] = [{ v: 2, key: { _id: 1 }, name: "_id_" }]);
+          list.push({ v: 2, key: spec.keys, name, unique: !!spec.unique, sparse: !!spec.sparse });
+          return name;
+        }
+        case "mongo_drop_index": {
+          const key = args.db + "." + args.coll;
+          MONGO_INDEXES[key] = (MONGO_INDEXES[key] || []).filter((ix) => ix.name !== args.name);
+          return null;
+        }
+        case "mongo_get_validator":
+          return structuredClone(mongoValidator);
+        case "mongo_set_validator":
+          mongoValidator = { validator: args.validator, validationLevel: args.level, validationAction: args.action };
+          return null;
+        case "mongo_create_collection":
+          MONGO_DOCS[args.db + "." + args.name] = [];
+          return null;
+        case "mongo_drop_collection":
+          delete MONGO_DOCS[args.db + "." + args.coll];
+          return null;
+        case "mongo_rename_collection": {
+          const from = args.db + "." + args.from;
+          const to = args.db + "." + args.to;
+          MONGO_DOCS[to] = MONGO_DOCS[from] || [];
+          delete MONGO_DOCS[from];
+          return null;
+        }
+        case "mongo_create_database":
+          if (!MONGO_DBS.some((d) => d.name === args.db)) MONGO_DBS.push({ name: args.db, sizeOnDisk: 0, empty: false });
+          MONGO_DOCS[args.db + "." + args.coll] = [];
+          return null;
+        case "mongo_drop_database":
+          for (const k of Object.keys(MONGO_DOCS)) if (k.startsWith(args.db + ".")) delete MONGO_DOCS[k];
+          {
+            const i = MONGO_DBS.findIndex((d) => d.name === args.db);
+            if (i >= 0) MONGO_DBS.splice(i, 1);
+          }
+          return null;
+        case "mongo_export":
+          return JSON.stringify(mongoColl(args));
+        case "mongo_import": {
+          const list = mongoColl(args);
+          if (args.mode === "replace") list.length = 0;
+          const lines = String(args.data || "").trim().split(/\\n/).slice(args.format === "csv" ? 1 : 0);
+          let n = 0;
+          if (args.format === "csv") {
+            for (const line of lines) {
+              if (!line.trim()) continue;
+              const parts = line.split(",");
+              list.push({ _id: parts[0], name: parts[1] });
+              n += 1;
+            }
+          } else {
+            const parsed = JSON.parse(args.data);
+            const arr = Array.isArray(parsed) ? parsed : [parsed];
+            arr.forEach((d) => list.push(d));
+            n = arr.length;
+          }
+          return n;
+        }
+        case "mongo_coll_stats": {
+          const docs = mongoColl(args);
+          return { count: docs.length, size: docs.length * 80, avgObjSize: 80, storageSize: 4096, totalIndexSize: 100, nindexes: 1, capped: false, indexSizes: { _id_: 100 } };
+        }
+        case "mongo_db_stats":
+          return { collections: mongoColls(args.db).length, views: 0, objects: 3, avgObjSize: 80, dataSize: 240, storageSize: 4096, indexes: 1, indexSize: 100 };
+        case "mongo_current_op":
+          return { inprog: structuredClone(mongoOps) };
+        case "mongo_kill_op":
+          mongoOps = mongoOps.filter((o) => String(o.opid) !== String(args.opid));
+          return { ok: 1 };
+        case "mongo_list_users":
+          return { users: structuredClone(mongoAuthUsers.filter((u) => u.db === args.db)) };
+        case "mongo_create_user":
+          mongoAuthUsers.push({ user: args.user, db: args.db, roles: args.roles });
+          return { ok: 1 };
+        case "mongo_drop_user":
+          mongoAuthUsers = mongoAuthUsers.filter((u) => !(u.user === args.user && u.db === args.db));
+          return { ok: 1 };
+        case "mongo_rs_status":
+          return { set: "rs0", members: [{ name: "127.0.0.1:27017", stateStr: "PRIMARY", health: 1, uptime: 100, optimeDate: "2026-01-01", syncSourceHost: "" }] };
+        case "mongo_server_status":
+          return { host: "e2e", version: "7.0.e2e", uptime: 3600, connections: { current: 3, available: 100 }, mem: { resident: 120, virtual: 900 } };
+        case "mongo_search":
+          return [{ db: "shop", coll: "users", docs: structuredClone((MONGO_DOCS["shop.users"] || []).slice(0, 1)) }];
+        case "redis_ping":
+          return null;
+        case "redis_info":
+          return "7.2.e2e";
+        case "redis_dbsize":
+          return Object.keys(store.redisKeys).length;
+        case "redis_scan": {
+          const pat = (args && args.pattern) || "*";
+          const keys = Object.keys(store.redisKeys).filter((k) => pat === "*" || k.includes(pat.replaceAll("*", "")));
+          return { cursor: "0", keys };
+        }
+        case "redis_key": {
+          const key = args.key;
+          const text = store.redisKeys[key];
+          return { key, kind: text == null ? "none" : "string", ttl: -1, text: text || "", editable: true };
+        }
+        case "redis_set":
+          store.redisKeys[args.key] = args.value;
+          return null;
+        case "redis_del":
+          delete store.redisKeys[args.key];
+          return 1;
+        case "redis_command":
+          return args.line && args.line.trim().toUpperCase() === "PING" ? "PONG" : "OK";
         default:
           console.warn("[e2e tauri mock] unhandled invoke:", cmd, args);
           return null;

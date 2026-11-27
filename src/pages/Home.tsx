@@ -83,6 +83,8 @@ const ENGINES: { id: Engine; label: string; defaultPort?: number }[] = [
   { id: "mysql", label: "MySQL", defaultPort: 3306 },
   { id: "mariadb", label: "MariaDB", defaultPort: 3306 },
   { id: "mssql", label: "SQL Server", defaultPort: 1433 },
+  { id: "mongodb", label: "MongoDB", defaultPort: 27017 },
+  { id: "redis", label: "Redis", defaultPort: 6379 },
 ];
 
 function emptyDraft(): Draft {
@@ -136,6 +138,7 @@ export default function Home({ onOpen }: Props) {
   const [newCatName, setNewCatName] = useState("");
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
+  const [dialogStatus, setDialogStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [vault, setVault] = useState<VaultStatus | null>(null);
   const [unlockOpen, setUnlockOpen] = useState(false);
@@ -219,7 +222,19 @@ export default function Home({ onOpen }: Props) {
           engine,
           config: {
             host: draft.config.host ?? "127.0.0.1",
-            port: draft.config.port ?? meta?.defaultPort ?? 5432,
+            port:
+              draft.engine === "sqlite" ||
+              ENGINES.some((e) => e.defaultPort === draft.config.port)
+                ? (meta?.defaultPort ?? 5432)
+                : (draft.config.port ?? meta?.defaultPort ?? 5432),
+            authSource: draft.config.authSource,
+            replicaSet: draft.config.replicaSet,
+            srv: draft.config.srv,
+            tlsAllowInvalid: draft.config.tlsAllowInvalid,
+            directConnection: draft.config.directConnection,
+            dbIndex: draft.config.dbIndex,
+            safeMode: draft.config.safeMode,
+            sshUseAgent: draft.config.sshUseAgent,
             user: draft.config.user ?? "",
             password: draft.config.password ?? "",
             database: draft.config.database ?? "",
@@ -256,6 +271,7 @@ export default function Home({ onOpen }: Props) {
     }
     setBusy(true);
     setError("");
+    setDialogStatus("");
     try {
       const payload = {
         name: draft.name.trim(),
@@ -350,8 +366,9 @@ export default function Home({ onOpen }: Props) {
     if (!draft) return;
     setBusy(true);
     setError("");
+    setDialogStatus("");
     try {
-      setStatus(
+      setDialogStatus(
         await invoke<string>("test_connection", {
           engine: draft.engine,
           config: draft.config,
@@ -538,7 +555,14 @@ export default function Home({ onOpen }: Props) {
                 >
                   Test connection
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setDraft(fromSaved(c))}>
+                <DropdownMenuItem
+                  onClick={() => {
+                    setError("");
+                    setStatus("");
+                    setDialogStatus("");
+                    setDraft(fromSaved(c));
+                  }}
+                >
                   Edit
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => void duplicate(c)}>
@@ -724,6 +748,67 @@ export default function Home({ onOpen }: Props) {
     );
   }
 
+  function mongoFields() {
+    if (!draft) return null;
+    const patch = (p: Partial<ConnectionConfig>) =>
+      setDraft(syncUrl({ ...draft, config: { ...draft.config, ...p } }));
+    const check = (
+      label: string,
+      key: "srv" | "directConnection" | "tlsAllowInvalid",
+      testId: string,
+    ) => (
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          data-testid={testId}
+          checked={!!draft.config[key]}
+          onChange={(e) => patch({ [key]: e.target.checked })}
+        />
+        {label}
+      </label>
+    );
+    return (
+      <div
+        data-testid="mongo-fields"
+        className="grid gap-2 rounded-md border border-border p-2.5 sm:grid-cols-2"
+      >
+        <div className="grid gap-1.5">
+          <Label>Auth source</Label>
+          <Input
+            value={draft.config.authSource ?? ""}
+            placeholder="admin"
+            onChange={(e) => patch({ authSource: e.target.value || null })}
+          />
+        </div>
+        <div className="grid gap-1.5">
+          <Label>Replica set</Label>
+          <Input
+            value={draft.config.replicaSet ?? ""}
+            placeholder="rs0"
+            onChange={(e) => patch({ replicaSet: e.target.value || null })}
+          />
+        </div>
+        <div className="flex flex-col gap-1.5 sm:col-span-2">
+          {check("SRV record (mongodb+srv, e.g. Atlas)", "srv", "mongo-srv")}
+          {check(
+            "Direct connection (skip replica set discovery)",
+            "directConnection",
+            "mongo-direct",
+          )}
+          {check(
+            "Allow invalid TLS certificates",
+            "tlsAllowInvalid",
+            "mongo-tls-insecure",
+          )}
+        </div>
+        <p className="text-[11px] text-muted-foreground sm:col-span-2">
+          With SRV, the port is ignored and TLS is on by default. SSH tunnels
+          need a plain host:port connection.
+        </p>
+      </div>
+    );
+  }
+
   function passwordStoreControls() {
     if (!draft || draft.engine === "sqlite") return null;
     const storeOn = draft.config.storePassword !== false;
@@ -815,6 +900,8 @@ export default function Home({ onOpen }: Props) {
             disabled={busy}
             onClick={() => {
               setError("");
+              setStatus("");
+              setDialogStatus("");
               setDraft(emptyDraft());
             }}
           >
@@ -897,6 +984,16 @@ export default function Home({ onOpen }: Props) {
               {draft?.id ? "Edit connection" : "New connection"}
             </DialogTitle>
           </DialogHeader>
+          {error ? (
+            <Alert variant="destructive" role="alert" aria-live="assertive">
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          ) : null}
+          {dialogStatus && !error ? (
+            <Alert role="status" aria-live="polite">
+              <AlertDescription>{dialogStatus}</AlertDescription>
+            </Alert>
+          ) : null}
           {draft ? (
             <div className="flex flex-col gap-3">
               <div className="grid gap-1.5">
@@ -912,20 +1009,20 @@ export default function Home({ onOpen }: Props) {
               </div>
 
               <div className="grid gap-1.5">
-                <Label>Engine</Label>
-                <div className="flex flex-wrap gap-1.5">
-                  {ENGINES.map((e) => (
-                    <Button
-                      key={e.id}
-                      type="button"
-                      size="sm"
-                      variant={draft.engine === e.id ? "default" : "outline"}
-                      onClick={() => setEngine(e.id)}
-                    >
-                      {e.label}
-                    </Button>
+                <Label htmlFor="conn-engine">Connection</Label>
+                <select
+                  id="conn-engine"
+                  data-testid="conn-engine"
+                  className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30 dark:[color-scheme:dark]"
+                  value={draft.engine}
+                  onChange={(e) => setEngine(e.target.value as Engine)}
+                >
+                  {ENGINES.map((engine) => (
+                    <option key={engine.id} value={engine.id} className="bg-popover text-popover-foreground">
+                      {engine.label}
+                    </option>
                   ))}
-                </div>
+                </select>
               </div>
 
               <div className="grid gap-1.5">
@@ -950,7 +1047,8 @@ export default function Home({ onOpen }: Props) {
                 />
                 <p className="text-[11px] text-muted-foreground">
                   Paste a URL and press Enter / blur to fill fields. Supports
-                  postgresql, mysql, mariadb, mssql, sqlite.
+                  postgresql, mysql, mariadb, mssql, sqlite, mongodb,
+                  mongodb+srv, redis, and rediss.
                 </p>
               </div>
 
@@ -1046,25 +1144,48 @@ export default function Home({ onOpen }: Props) {
                       }
                     />
                   </div>
+                  {draft.engine === "redis" ? (
+                    <div className="grid gap-1.5">
+                      <Label htmlFor="conn-db-index">DB index</Label>
+                      <Input
+                        id="conn-db-index"
+                        type="number"
+                        min={0}
+                        value={draft.config.dbIndex ?? 0}
+                        onChange={(e) =>
+                          setDraft(
+                            syncUrl({
+                              ...draft,
+                              config: {
+                                ...draft.config,
+                                dbIndex: e.target.value ? Number(e.target.value) : 0,
+                              },
+                            }),
+                          )
+                        }
+                      />
+                    </div>
+                  ) : (
+                    <div className="grid gap-1.5">
+                      <Label>Database</Label>
+                      <Input
+                        value={draft.config.database ?? ""}
+                        onChange={(e) =>
+                          setDraft(
+                            syncUrl({
+                              ...draft,
+                              config: {
+                                ...draft.config,
+                                database: e.target.value,
+                              },
+                            }),
+                          )
+                        }
+                      />
+                    </div>
+                  )}
                   <div className="grid gap-1.5">
-                    <Label>Database</Label>
-                    <Input
-                      value={draft.config.database ?? ""}
-                      onChange={(e) =>
-                        setDraft(
-                          syncUrl({
-                            ...draft,
-                            config: {
-                              ...draft.config,
-                              database: e.target.value,
-                            },
-                          }),
-                        )
-                      }
-                    />
-                  </div>
-                  <div className="grid gap-1.5">
-                    <Label>User</Label>
+                    <Label>{draft.engine === "redis" ? "ACL user" : "User"}</Label>
                     <Input
                       value={draft.config.user ?? ""}
                       onChange={(e) =>
@@ -1106,6 +1227,7 @@ export default function Home({ onOpen }: Props) {
                 </div>
               )}
 
+              {draft.engine === "mongodb" ? mongoFields() : null}
               {draft.engine !== "sqlite" ? networkFields() : null}
 
               <div className="grid gap-1.5">

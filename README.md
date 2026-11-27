@@ -1,6 +1,6 @@
 # re-dbviewer
 
-**A fast, low-resource SQL workbench** for SQLite, PostgreSQL, MySQL, MariaDB, and SQL Server — built with Tauri 2 + React.
+**A fast, low-resource database workbench** for SQLite, PostgreSQL, MySQL, MariaDB, SQL Server, MongoDB, and Redis — built with Tauri 2 + React.
 
 Browse schema, edit data, write SQL, explore relationships, and chart results without a heavy IDE.
 
@@ -74,7 +74,9 @@ Refresh stills/GIF: `npx playwright test e2e/demo-media.spec.ts` then rebuild `d
 
 ## Features
 
-- **Multi-engine** — SQLite · PostgreSQL · MySQL · MariaDB · SQL Server  
+- **Multi-engine** — SQLite · PostgreSQL · MySQL · MariaDB · SQL Server · MongoDB · Redis  
+- **MongoDB workspace** — Compass-style filter / project / sort, Table & JSON views, document editor, mongosh console, aggregation pipeline builder with stage previews, schema sampling, indexes, validation, explain, import/export, server admin  
+- **Redis workspace** — key scan, string edit, and a redis-cli console  
 - **Workspace** — schema tree, paginated data grid, SQL editor, structure / relations  
 - **Relation query builder** — FK graph both directions, filters, open as SQL  
 - **Visualize Data** — query → Vega-Lite charts; Visual Query Builder for joins  
@@ -104,12 +106,17 @@ npm run test:e2e      # Playwright (mocked Tauri IPC)
 npm run test:all
 ```
 
-### Local MySQL (Docker)
+### Local MySQL / MongoDB / Redis (Docker)
 
 ```bash
 docker compose up -d
 # mysql://root:redev@127.0.0.1:3306/re_dbviewer
+# mongodb://root:redev@127.0.0.1:27017/re_dbviewer?authSource=admin
 ```
+
+The compose file publishes MongoDB on host port `27017`; use `27018` only if you deliberately change that port mapping. Redis is `redis://127.0.0.1:6379/0`.
+
+Set `REDBV_MONGO_URL` to run the live MongoDB integration tests (`src-tauri/tests/mongo_it.rs`). Set `REDBV_REDIS_URL` for `src-tauri/tests/redis_it.rs`.
 
 ---
 

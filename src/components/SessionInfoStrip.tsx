@@ -14,8 +14,11 @@ export function SessionInfoStrip({
   connection,
   database,
   className,
+  version: versionOverride,
 }: {
   connection: SavedConnection;
+  /** Known server version; skips the SQL version query (NoSQL engines). */
+  version?: string | null;
   /** Overrides config.database (e.g. after USE). */
   database?: string | null;
   className?: string;
@@ -24,6 +27,7 @@ export function SessionInfoStrip({
   const { engine, config } = connection;
 
   useEffect(() => {
+    if (versionOverride !== undefined) return;
     let dead = false;
     runSql(versionSql(engine), connection.id)
       .then((r) => {
@@ -35,7 +39,7 @@ export function SessionInfoStrip({
     return () => {
       dead = true;
     };
-  }, [engine, connection.id]);
+  }, [engine, connection.id, versionOverride]);
 
   const where =
     engine === "sqlite"
@@ -52,7 +56,7 @@ export function SessionInfoStrip({
     where,
     engine === "sqlite" ? null : config.user,
     db,
-    version ?? "…",
+    (versionOverride !== undefined ? versionOverride : version) ?? "…",
   ].filter(Boolean) as string[];
 
   const title = parts.join(" · ");

@@ -438,7 +438,7 @@ impl AppStore {
 
 fn validate_engine(engine: &str) -> Result<(), String> {
     match engine {
-        "sqlite" | "postgres" | "mysql" | "mariadb" | "mssql" => Ok(()),
+        "sqlite" | "postgres" | "mysql" | "mariadb" | "mssql" | "mongodb" | "redis" => Ok(()),
         _ => Err(format!("unsupported engine: {engine}")),
     }
 }
@@ -480,4 +480,20 @@ fn create_starter_db(path: &Path) -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_engine;
+
+    #[test]
+    fn accepts_every_persisted_engine() {
+        for engine in ["sqlite", "postgres", "mysql", "mariadb", "mssql", "mongodb", "redis"] {
+            assert!(validate_engine(engine).is_ok(), "{engine} should be supported");
+        }
+        assert_eq!(
+            validate_engine("unknown").unwrap_err(),
+            "unsupported engine: unknown"
+        );
+    }
 }

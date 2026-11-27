@@ -12,7 +12,7 @@ Tracks competitive gaps vs DBeaver / DataGrip / TablePlus / Beekeeper / Workbenc
 | Remote OS service control / options file on server FS | Impossible over SQL alone |
 | Enterprise audit/backup/firewall, HeatWave | OOS |
 | Plugins/scripting API (v1), mobile companion | OOS |
-| Mongo/Redis/NoSQL; Oracle/ClickHouse/etc. | Separate engine epic |
+| Oracle/ClickHouse/etc. | Separate engine epic |
 | Team cloud sync of connections | Needs backend product |
 
 ## P0
@@ -58,3 +58,22 @@ Tracks competitive gaps vs DBeaver / DataGrip / TablePlus / Beekeeper / Workbenc
 | P2.8 | Git integration for SQL | done |
 | P2.9 | Refactor rename with dependents | done |
 | P2.10 | Print/PDF report | done |
+
+## NoSQL
+
+MongoDB and Redis get native equivalents of the SQL features (see [USER_GUIDE.md § MongoDB](USER_GUIDE.md#mongodb)).
+
+| ID | Feature | Status |
+|----|---------|--------|
+| N1.1 | Shared NoSQL foundation (engine families, menu gating, op-level permissions, NoSQL connection fields) | done |
+| N1.2 | MongoDB connection (URL / SRV / TLS / SSH / auth source / replica set) | done |
+| N1.3 | MongoDB browse + CRUD (filter / project / sort, Table + JSON, document editor) | done |
+| N1.4 | MongoDB mongosh-subset console | done |
+| N1.5 | MongoDB aggregation builder with stage previews | done |
+| N1.6 | MongoDB schema sampling, indexes, validation, stats | done |
+| N1.7 | MongoDB explain summary | done |
+| N1.8 | MongoDB import / export (JSON, NDJSON, CSV) | done |
+| N1.9 | MongoDB server admin (status, ops + kill, users, replica set, db stats) | done |
+| N1.10 | MongoDB search data + command palette entries | done |
+| N1.11 | MongoDB sharding admin, change streams, GridFS files, CSFLE | todo |
+| N2 | Redis support (connect, SCAN, string edit, console) | done |

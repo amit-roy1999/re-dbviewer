@@ -27,3 +27,54 @@ describe("connectionUrl", () => {
     expect(parseConnectionUrl(url).config.database).toBe("db");
   });
 });
+
+describe("connectionUrl mongodb / redis", () => {
+  it("parses mongodb URL with query options", () => {
+    const p = parseConnectionUrl(
+      "mongodb://app:p%40ss@db1:27018,db2:27019/shop?authSource=admin&replicaSet=rs0&tls=true&tlsAllowInvalidCertificates=true&directConnection=true",
+    );
+    expect(p.engine).toBe("mongodb");
+    expect(p.config.host).toBe("db1");
+    expect(p.config.port).toBe(27018);
+    expect(p.config.user).toBe("app");
+    expect(p.config.password).toBe("p@ss");
+    expect(p.config.database).toBe("shop");
+    expect(p.config.authSource).toBe("admin");
+    expect(p.config.replicaSet).toBe("rs0");
+    expect(p.config.sslMode).toBe("require");
+    expect(p.config.tlsAllowInvalid).toBe(true);
+    expect(p.config.directConnection).toBe(true);
+  });
+
+  it("parses mongodb+srv without a port", () => {
+    const p = parseConnectionUrl("mongodb+srv://u:p@cluster0.abc.mongodb.net/app");
+    expect(p.engine).toBe("mongodb");
+    expect(p.config.srv).toBe(true);
+    expect(p.config.port ?? null).toBeNull();
+    expect(p.config.host).toBe("cluster0.abc.mongodb.net");
+  });
+
+  it("round-trips mongodb builds", () => {
+    const url = buildConnectionUrl("mongodb", {
+      host: "localhost",
+      port: 27017,
+      user: "root",
+      password: "redev",
+      database: "re_dbviewer",
+      authSource: "admin",
+    });
+    expect(url).toMatch(/^mongodb:\/\//);
+    const back = parseConnectionUrl(url).config;
+    expect(back.authSource).toBe("admin");
+    expect(back.database).toBe("re_dbviewer");
+    expect(buildConnectionUrl("mongodb", { host: "c.example.net", srv: true })).toMatch(/^mongodb\+srv:\/\/c\.example\.net/);
+  });
+
+  it("parses redis db index and rediss TLS", () => {
+    const p = parseConnectionUrl("rediss://default:pw@cache:6380/3");
+    expect(p.engine).toBe("redis");
+    expect(p.config.dbIndex).toBe(3);
+    expect(p.config.sslMode).toBe("require");
+    expect(p.config.port).toBe(6380);
+  });
+});

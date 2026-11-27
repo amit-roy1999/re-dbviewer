@@ -2,7 +2,7 @@
 
 Fast, low-resource SQL client for local and remote databases. Built with Tauri 2.
 
-Supported engines: **SQLite**, **PostgreSQL**, **MySQL**, **MariaDB**, **SQL Server**.
+Supported engines: **SQLite**, **PostgreSQL**, **MySQL**, **MariaDB**, **SQL Server**, and **MongoDB** (see [MongoDB](#mongodb)).
 
 ---
 
@@ -100,6 +100,8 @@ Passwords are **never** stored as plaintext in the connections SQLite database.
 | MySQL | `mysql://root:redev@127.0.0.1:3306/re_dbviewer` |
 | MariaDB | `mariadb://user:pass@127.0.0.1:3306/dbname` |
 | SQL Server | `mssql://user:pass@127.0.0.1:1433/dbname` |
+| MongoDB | `mongodb://root:redev@127.0.0.1:27017/re_dbviewer?authSource=admin` |
+| MongoDB Atlas (SRV) | `mongodb+srv://user:pass@cluster0.abcde.mongodb.net/app` |
 
 URL and form fields stay in sync when you edit either.
 
@@ -383,6 +385,231 @@ re-dbviewer writes a **local-only** error log while you use the app. Nothing is 
 - Query-tab SQL is not persisted across app restarts (use Save); history and snippets are.
 - If no OS keyring is available (e.g. no Secret Service on Linux), passwords fall back to the encrypted app vault (not plaintext SQLite). Unlock the vault when opening or saving those connections.
 - SSH tunnels need the `ssh` binary and a key file; password auth is not supported.
+
+## MongoDB
+
+MongoDB connections open a dedicated workspace. Each SQL feature has a native MongoDB equivalent. SQL-only tools are hidden for MongoDB because they have no document-model meaning: EER, the relation builder, the table/DDL editor, schema compare / sync, migration, fake data, Visual Query Builder, pivot, notebooks, and transactions. The same applies to the SQL-only menu entries.
+
+### Connecting
+
+Pick **MongoDB** (default port 27017) on the connection form, or paste a URL. The form and the URL stay in sync, including these query options: `authSource`, `replicaSet`, `directConnection`, `tls` / `ssl`, and `tlsAllowInvalidCertificates` / `tlsInsecure`.
+
+| Field | Notes |
+|-------|-------|
+| Host / port | A seed list such as `h1:27017,h2:27017` may be typed into Host. |
+| User / password | Stored in the OS keyring or the encrypted vault, like every other engine. |
+| Database | The default database for the console and sidebar (defaults to `test`). |
+| Auth source | The database that holds the user (usually `admin`). |
+| Replica set | Replica set name; leave empty for standalone servers. |
+| SRV (`mongodb+srv`) | DNS seed list (Atlas). It turns TLS on and **cannot** be combined with an SSH tunnel. |
+| Direct connection | Talk to one host without discovering the replica set. This is forced on when using an SSH tunnel. |
+| TLS | SSL mode → require turns TLS on. *CA file* is passed as `tlsCAFile`. *Client cert* must be a combined PEM, passed as `tlsCertificateKeyFile`. *Allow invalid certificates* is for self-signed dev servers. |
+| SSH tunnel | Same as the SQL engines (system `ssh -L`, key or agent auth). |
+| Safe mode | Confirms every write: inserts, edits, deletes, index / validator changes, and console writes. |
+
+**Test** pings the server and shows its version.
+
+### Layout
+
+- **Sidebar:** databases (with on-disk size), then collections, views, and GridFS buckets, each with an estimated document count. Use the filter box to narrow it down.
+  - Database context menu: *Database stats*, *Create collection…*, *Drop database…*.
+  - Collection context menu: *Open documents*, *Aggregate…*, *Schema*, *Indexes*, *Stats*, *Export…*, *Import…*, *Rename…*, *Drop…*.
+- **Tabs:** console tabs, collection tabs, pipeline tabs, structure tabs, and the Server admin tab. `Ctrl+T` opens a new console and `Ctrl+W` closes the active tab. Console text is restored after a restart.
+- **Footer:** heartbeat dot (pinged every 30 s), host / user / database / server version, a safe-mode badge, and the status line.
+
+### Collection tab (documents)
+
+The query bar follows MongoDB Compass:
+
+| Box | Example |
+|-----|---------|
+| **Filter** | `{ status: "paid", total: { $gt: 100 } }` |
+| **Project** | `{ name: 1, email: 1, _id: 0 }` |
+| **Sort** | `{ placedAt: -1 }` |
+| **Limit** | Page size (1–5000; starts at Preferences → Default LIMIT). |
+
+Press **Enter** or **Find** to run. The pager shows `1–50 of N`. That total comes from `countDocuments` when a filter is set, and from the estimated count when it is not. **Reset** clears all boxes. **Stop** (while running) sends `killOp` for the running query.
+
+All boxes accept **mongosh syntax**:
+- Unquoted keys, single quotes, trailing commas, `//` comments.
+- `ObjectId("…")`, `ISODate("…")` / `new Date(…)`, `NumberLong`, `NumberInt`, `NumberDecimal`, `UUID("…")`, `Timestamp(t, i)`.
+- `/regex/i`, `MinKey`, `MaxKey`.
+
+Views:
+- **Table:** top-level fields become columns, with `_id` first.
+  - `ObjectId`, dates, and decimals display readably. Nested objects and arrays display as compact JSON; click a cell to see the full value.
+  - Double-click a cell to edit it. The original type is kept when the new text fits it (a number stays a number, an ObjectId stays an ObjectId). Otherwise type a mongosh literal such as `{ a: 1 }` or `ISODate("2026-01-01")`.
+  - Select rows to **Edit**, **Clone**, or **Delete**.
+- **JSON:** one card per document in mongosh syntax. Hover a card for *Copy*, *Edit*, *Clone*, and *Delete*.
+
+**Insert** opens the document editor; paste an array to insert many. **Edit** replaces the whole document by `_id`. **Clone** opens a copy without `_id`. Views are read-only.
+
+**Explain** runs `explain` (executionStats) for the current filter, projection, and sort. It shows:
+- The winning plan stages (`IXSCAN`, `FETCH`, `COLLSCAN`, …) and the index used.
+- Returned / keys examined / docs examined counts and the time in ms.
+- A hint when the plan is a collection scan.
+- The raw explain JSON.
+
+### Console
+
+Each console tab is a CodeMirror editor that accepts a **mongosh subset**. `Ctrl+Enter` runs all statements in order and shows the last result.
+
+```js
+use shop
+show dbs
+show collections
+db.users.find({ age: { $gt: 30 } }, { name: 1 }).sort({ age: -1 }).skip(0).limit(20)
+db.users.findOne({ email: "ada@example.com" })
+db.orders.aggregate([{ $group: { _id: "$status", n: { $sum: 1 } } }])
+db.orders.countDocuments({ status: "paid" })       // or .find({...}).count()
+db.orders.distinct("status")
+db.users.insertOne({ name: "New", createdAt: new Date() })
+db.users.updateMany({ }, { $set: { flag: true } })
+db.users.deleteOne({ _id: ObjectId("65a1b2c3d4e5f60718293a4b") })
+db.users.createIndex({ email: 1 }, { unique: true })
+db.users.getIndexes()
+db.getCollection("weird-name").find()
+db.getSiblingDB("other").logs.find()
+db.runCommand({ dbStats: 1 })
+db.adminCommand({ serverStatus: 1 })
+```
+
+The full method list:
+- Collection methods: `find`, `findOne`, `aggregate`, `countDocuments`, `estimatedDocumentCount`, `distinct`, `insertOne`, `insertMany`, `updateOne`, `updateMany` (update document or pipeline), `replaceOne`, `deleteOne`, `deleteMany`, `getIndexes`, `createIndex`, `dropIndex`, `drop`, `stats`.
+- Cursor methods: `sort`, `limit`, `skip`, `projection`, `count`, `pretty`, `toArray`.
+- Database methods: `runCommand`, `adminCommand`, `getCollectionNames`, `createCollection`.
+
+Arbitrary JavaScript (variables, loops, `forEach`) is not supported, and syntax errors show the position.
+
+Results open in **Table** or **JSON** view. Write results (such as `modifiedCount`) are shown as a summary. **Explain** works on `find` and `aggregate` statements. **Snippets** inserts common templates, and **History** keeps the last 80 runs per connection.
+
+Results are capped at 5000 documents (100 by default for `find` and `aggregate`). **Preferences → Query timeout (s)** sets `maxTimeMS` on finds, counts, and aggregations (default 60 s, 0 = no limit).
+
+### Aggregation pipeline builder
+
+Open it from **Tools → Aggregation Pipeline Builder…**, a collection's *Aggregate…* menu item, or the command palette.
+
+- **Add stage** adds a stage. Each stage has an operator (`$match`, `$project`, `$group`, `$sort`, `$limit`, `$unwind`, `$lookup`, `$addFields`, `$facet`, `$bucket`, `$sample`, `$out`, `$merge`, …) and a body written in mongosh syntax.
+- Each stage can be toggled on and off, moved up or down, or removed.
+- **Preview** (or `Ctrl+Enter` inside a stage body) runs the pipeline up to that stage and shows 20 documents. `$out` and `$merge` stages are skipped in previews, so editing never writes.
+- **Run** executes the whole pipeline. If it contains `$out` or `$merge`, you are asked to confirm.
+- **Copy** puts `db.<coll>.aggregate([...])` on the clipboard. **Console** opens it in a new console tab.
+- A broken stage is outlined and the error names the stage.
+
+### Structure tab
+
+| Sub-tab | What it shows |
+|---------|---------------|
+| **Schema** | Samples N documents (default 1000) with `$sample`. Lists every field path (nested and array-element fields included) with a presence bar and a type mix such as `int 50% · string 50%`. |
+| **Indexes** | Key, name, and properties (unique, sparse, TTL, partial). **Create index** takes keys (`{ a: 1, b: -1 }` or `{ title: "text" }`), an optional name, unique, sparse, and TTL seconds. Indexes can be dropped, except `_id_`. |
+| **Validation** | The `$jsonSchema` / query validator with its level (`off`, `strict`, `moderate`) and action (`error`, `warn`). Saving applies it with `collMod`. |
+| **Stats** | Document count, data size, average document size, storage size, total index size, index count, capped flag, and size per index. |
+
+### Import / export
+
+Open it from **File → Import / Export Collection…** (also **File → Export Result…**) or a collection's context menu.
+
+- **Export:** JSON array, NDJSON, or CSV (top-level fields; nested values written as JSON). It can be limited to the current filter and sort. Extended JSON keeps BSON types such as ObjectId, dates, and decimals, so JSON and NDJSON exports round-trip. The cap is 500,000 documents.
+- **Import:** the file extension picks the format (`.json`, `.ndjson` / `.jsonl`, `.csv`). CSV cells are typed: numbers, `true`/`false`, and `{…}`/`[…]` become values; everything else is a string. *Delete existing documents first* needs Delete permission. The cap is 50 MB.
+
+### Search Data
+
+**View → Search Data…** (`Ctrl+Shift+H`) runs a case-insensitive substring search over string fields in the current database. It covers up to 20 collections, 5 documents each, with a 5 s limit per collection. Clicking a hit opens that collection filtered to the matching `_id`s.
+
+### Server admin
+
+Open it from **Tools → Server Admin…** or the command palette.
+
+| View | Contents |
+|------|----------|
+| **Server status** | Version, host, uptime, connections, resident / virtual memory, network bytes, and insert / query / update / delete counters. |
+| **Current operations** | `currentOp` (active ops). **Kill** sends `killOp`. |
+| **Users** | `usersInfo` for the selected database. You can create a user with a built-in role (`read`, `readWrite`, `dbAdmin`, `dbOwner`, `userAdmin`) or drop one. |
+| **Replica set** | `replSetGetStatus` members (state, health, uptime, optime, sync source). Standalone servers show a note instead. |
+| **Database stats** | `dbStats` for the selected database. |
+
+### Permissions and safe mode
+
+Connection permissions map to MongoDB operations. The backend enforces them, so the console, the `runCommand` command, and the API all obey them.
+
+| Permission | MongoDB operations |
+|------------|--------------------|
+| SELECT | `find`, counts, `distinct`, `aggregate` (without `$out` / `$merge`), explain, schema sample, indexes / validator / stats reads, `serverStatus`, `currentOp`, `usersInfo`, export, search |
+| INSERT | `insertOne` / `insertMany`, import, `aggregate` with `$out` / `$merge` |
+| UPDATE | Document edits (`replaceOne` by `_id`), `updateOne` / `updateMany`, `findAndModify` |
+| DELETE | Document deletes, `deleteOne` / `deleteMany`, import *replace* |
+| DDL | Create / drop / rename collections and databases, indexes, validators, users, `killOp`, and any other `runCommand` |
+
+Confirmations:
+- **Safe mode** confirms every write.
+- Without safe mode, destructive operations still confirm while **Preferences → Confirm destructive** is on. These are deletes, drops, `updateMany`, `replaceOne`, import-replace, and `killOp`.
+
+### Local MongoDB for testing
+
+```bash
+docker compose up -d mongo
+# mongodb://root:redev@127.0.0.1:27017/re_dbviewer?authSource=admin
+```
+
+The supplied compose mapping is `27017:27017`; `127.0.0.1:27018` will not connect unless you change the host-side mapping.
+
+The seed script (`docker/mongo/init.js`) creates `users` and `orders` in the `re_dbviewer` database. `users` has a `$jsonSchema` validator, a unique email index, nested addresses, and arrays. `orders` has ObjectId references, `NumberDecimal` totals, and dates.
+
+Rust integration tests run against a live server when `REDBV_MONGO_URL` is set:
+
+```bash
+REDBV_MONGO_URL='mongodb://root:redev@localhost:27017/?authSource=admin' npm run test:rust
+```
+
+### Not yet supported
+
+- Sharded-cluster admin (balancer, chunks).
+- A change streams UI.
+- GridFS file upload / download (buckets are listed and browsable as collections).
+- Client-side field-level encryption.
+- mongosh JavaScript beyond the subset above.
+
+---
+
+## Redis
+
+Redis opens its own workspace. SQL tools stay hidden.
+
+| Field | What it does |
+|-------|----------------|
+| Host / port | Default port is `6379`. |
+| DB index | Logical database (`SELECT` is fixed here; the console rejects `SELECT`). |
+| ACL user / password | Optional. Password is stored in the OS keyring or the vault. |
+| TLS | SSL mode turns the URL into `rediss://`. *Allow invalid certificates* is for self-signed dev servers. |
+| SSH tunnel | Same as the SQL engines. |
+
+**Test** runs `PING` and shows the server version.
+
+### Layout
+
+- **Sidebar:** `SCAN` with a glob (default `*`), 200 keys at a time. **More** continues the cursor. **Add** creates an empty string key.
+- **Value:** strings can be edited and saved (`SET`). Hashes, lists, sets, and sorted sets are shown read-only (first 500 members). Other types say to use the console.
+- **Console:** one redis-cli-style command. `Ctrl+Enter` runs it. Replies are capped at 256KB.
+
+| Permission | Redis |
+|------------|--------|
+| Select | Reads (`GET`, `SCAN`, `INFO`, …) |
+| Update | Value changes (`SET`, `HSET`, `LPUSH`, …) |
+| Delete | `DEL` and `FLUSHDB` / `FLUSHALL` |
+| DDL | Everything else (`CONFIG`, `ACL`, `EVAL`, …) |
+
+`SHUTDOWN`, `DEBUG`, `MIGRATE`, and replica commands are refused. Safe mode confirms every write.
+
+```bash
+docker compose up -d redis
+# redis://127.0.0.1:6379/0
+```
+
+```bash
+REDBV_REDIS_URL='redis://127.0.0.1:6379/0' npm run test:rust
+```
+
+Cluster mode, Redis modules, and editors for hashes and lists are not in this workspace yet. Use the console for those commands.
 
 ---
 
