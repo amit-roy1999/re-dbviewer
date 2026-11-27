@@ -195,7 +195,7 @@ fn value_to_json(v: ValueRef<'_>) -> serde_json::Value {
         ValueRef::Integer(i) => serde_json::json!(i),
         ValueRef::Real(f) => serde_json::json!(f),
         ValueRef::Text(t) => serde_json::Value::String(String::from_utf8_lossy(t).into_owned()),
-        ValueRef::Blob(b) => serde_json::Value::String(format!("<blob {} bytes>", b.len())),
+        ValueRef::Blob(b) => serde_json::Value::String(super::blob_to_text(&b)),
     }
 }
 

@@ -313,7 +313,7 @@ fn mysql_value_to_json(v: &Value) -> serde_json::Value {
         Value::NULL => serde_json::Value::Null,
         Value::Bytes(b) => match std::str::from_utf8(b) {
             Ok(s) => serde_json::Value::String(s.to_owned()),
-            Err(_) => serde_json::Value::String(format!("<blob {} bytes>", b.len())),
+            Err(_) => serde_json::Value::String(super::blob_to_text(&b)),
         },
         Value::Int(n) => serde_json::json!(n),
         Value::UInt(n) => serde_json::json!(n),

@@ -345,7 +345,9 @@ fn mssql_row_to_json(row: &Row, ncols: usize) -> Vec<serde_json::Value> {
             if let Ok(Some(x)) = row.try_get::<&tiberius::xml::XmlData, _>(i) {
                 return Value::String(x.to_string());
             }
-            // binary (&[u8]) is handled by the blob task
+            if let Ok(Some(b)) = row.try_get::<&[u8], _>(i) {
+                return Value::String(super::blob_to_text(b));
+            }
             Value::Null
         })
         .collect()

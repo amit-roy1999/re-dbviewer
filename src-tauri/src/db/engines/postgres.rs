@@ -435,7 +435,7 @@ fn pg_value(row: &Row, i: usize) -> serde_json::Value {
     if let Ok(v) = row.try_get::<_, Option<Vec<u8>>>(i) {
         return match v {
             None => Value::Null,
-            Some(b) => Value::String(format!("<blob {} bytes>", b.len())),
+            Some(b) => Value::String(super::blob_to_text(&b)),
         };
     }
     // numeric, inet, interval, timetz, money, infinity dates, enums, ... — never silently NULL
