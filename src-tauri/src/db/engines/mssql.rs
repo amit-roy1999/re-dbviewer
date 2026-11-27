@@ -294,24 +294,59 @@ async fn run_query(client: &mut MssqlClient, sql: &str) -> Result<QueryResult, S
 }
 
 fn mssql_row_to_json(row: &Row, ncols: usize) -> Vec<serde_json::Value> {
+    use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, SecondsFormat, Utc};
+    use serde_json::Value;
+    // `try_get` (not `get`) so a type mismatch falls through instead of panicking.
     (0..ncols)
         .map(|i| {
-            if let Some(v) = row.get::<&str, _>(i) {
-                return serde_json::Value::String(v.to_string());
+            if let Ok(Some(v)) = row.try_get::<&str, _>(i) {
+                return Value::String(v.to_string());
             }
-            if let Some(v) = row.get::<i64, _>(i) {
+            if let Ok(Some(v)) = row.try_get::<i64, _>(i) {
                 return serde_json::json!(v);
             }
-            if let Some(v) = row.get::<i32, _>(i) {
+            if let Ok(Some(v)) = row.try_get::<i32, _>(i) {
                 return serde_json::json!(v);
             }
-            if let Some(v) = row.get::<f64, _>(i) {
+            if let Ok(Some(v)) = row.try_get::<i16, _>(i) {
                 return serde_json::json!(v);
             }
-            if let Some(v) = row.get::<bool, _>(i) {
+            if let Ok(Some(v)) = row.try_get::<u8, _>(i) {
                 return serde_json::json!(v);
             }
-            serde_json::Value::Null
+            if let Ok(Some(v)) = row.try_get::<f64, _>(i) {
+                return serde_json::json!(v);
+            }
+            if let Ok(Some(v)) = row.try_get::<f32, _>(i) {
+                return serde_json::json!(v);
+            }
+            if let Ok(Some(v)) = row.try_get::<bool, _>(i) {
+                return serde_json::json!(v);
+            }
+            // decimal / numeric / money / smallmoney: exact decimal string
+            if let Ok(Some(v)) = row.try_get::<tiberius::numeric::Numeric, _>(i) {
+                return Value::String(v.to_string());
+            }
+            if let Ok(Some(v)) = row.try_get::<NaiveDateTime, _>(i) {
+                return Value::String(v.format("%Y-%m-%d %H:%M:%S%.f").to_string());
+            }
+            if let Ok(Some(v)) = row.try_get::<NaiveDate, _>(i) {
+                return Value::String(v.format("%Y-%m-%d").to_string());
+            }
+            if let Ok(Some(v)) = row.try_get::<NaiveTime, _>(i) {
+                return Value::String(v.format("%H:%M:%S%.f").to_string());
+            }
+            if let Ok(Some(v)) = row.try_get::<DateTime<Utc>, _>(i) {
+                return Value::String(v.to_rfc3339_opts(SecondsFormat::AutoSi, true));
+            }
+            if let Ok(Some(v)) = row.try_get::<uuid::Uuid, _>(i) {
+                return Value::String(v.to_string());
+            }
+            if let Ok(Some(x)) = row.try_get::<&tiberius::xml::XmlData, _>(i) {
+                return Value::String(x.to_string());
+            }
+            // binary (&[u8]) is handled by the blob task
+            Value::Null
         })
         .collect()
 }
