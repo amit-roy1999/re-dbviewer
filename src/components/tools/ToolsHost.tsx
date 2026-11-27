@@ -1,3 +1,4 @@
+import { Suspense, lazy } from "react";
 import type { SavedConnection } from "@/types";
 import {
   Dialog,
@@ -10,12 +11,15 @@ import { EerDiagram } from "@/components/tools/EerDiagram";
 import { SchemaCompare } from "@/components/tools/SchemaCompare";
 import { MigrationWizard } from "@/components/tools/MigrationWizard";
 import { FakeDataFactory } from "@/components/tools/FakeDataFactory";
-import { VisualizeData } from "@/components/tools/VisualizeData";
 import { VisualQueryBuilder } from "@/components/tools/VisualQueryBuilder";
 import { DataCompare } from "@/components/tools/DataCompare";
 import { SchemaDataSync } from "@/components/tools/SchemaDataSync";
 import { PivotTool } from "@/components/tools/PivotTool";
 import { QueryNotebook } from "@/components/tools/QueryNotebook";
+
+const VisualizeData = lazy(() =>
+  import("@/components/tools/VisualizeData").then((m) => ({ default: m.VisualizeData })),
+);
 
 export type ToolId =
   | "admin"
@@ -87,10 +91,12 @@ export function ToolsHost({
             <FakeDataFactory connection={connection} />
           ) : null}
           {connection && tool === "visualize" ? (
-            <VisualizeData
-              connection={connection}
-              onMovedToTab={onClose}
-            />
+            <Suspense fallback={null}>
+              <VisualizeData
+                connection={connection}
+                onMovedToTab={onClose}
+              />
+            </Suspense>
           ) : null}
           {connection && tool === "vqb" ? (
             <VisualQueryBuilder connection={connection} />

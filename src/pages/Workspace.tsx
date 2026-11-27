@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { EditorView, basicSetup } from "codemirror";
 import { Compartment, EditorState } from "@codemirror/state";
@@ -74,7 +74,6 @@ import { ResultGrid } from "@/components/ResultGrid";
 import { VisualExplain } from "@/components/VisualExplain";
 import { JsonResultView } from "@/components/JsonResultView";
 import { RelationQueryBuilder } from "@/components/RelationQueryBuilder";
-import { VisualizeData } from "@/components/tools/VisualizeData";
 import { QueryHistoryPanel } from "@/components/QueryHistoryPanel";
 import { SnippetsPanel } from "@/components/SnippetsPanel";
 import { ResultPinBar, type PinnedResult } from "@/components/ResultPinBar";
@@ -254,6 +253,10 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+
+const VisualizeData = lazy(() =>
+  import("@/components/tools/VisualizeData").then((m) => ({ default: m.VisualizeData })),
+);
 
 type Props = {
   connection: SavedConnection;
@@ -5342,7 +5345,9 @@ export default function Workspace({
               data-testid="visualize-tab-pane"
               className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"
             >
-              <VisualizeData connection={connection} embedded />
+              <Suspense fallback={null}>
+                <VisualizeData connection={connection} embedded />
+              </Suspense>
             </div>
           ) : null}
 
