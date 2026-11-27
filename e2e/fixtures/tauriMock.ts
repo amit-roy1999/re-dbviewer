@@ -370,6 +370,9 @@ export function tauriInitScriptSource(): string {
         case "run_sql": {
           if (flags.failRunSql) throw new Error("e2e: run_sql failed");
           const sql = String((args && args.sql) || "");
+          if (/COUNT\\(\\*\\) AS unique_count/i.test(sql)) {
+            return { columns: ["unique_value", "unique_count"], rows: [["Ada", 3], ["Grace", 1]], rowsAffected: null };
+          }
           if (/VERSION\\s*\\(/i.test(sql)) {
             return { columns: ["VERSION()"], rows: [["8.0.36-e2e"]], rowsAffected: null };
           }

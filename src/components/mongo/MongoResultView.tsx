@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { docsToResult, parseCellEdit, type MongoDoc } from "@/lib/mongoDocs";
 import { toShellText } from "@/lib/mongoShell";
 import { copyText } from "@/lib/clipboard";
+import type { UniqueValue } from "@/types";
 import { cn } from "@/lib/utils";
 
 export type ResultMode = "table" | "json";
@@ -15,6 +16,8 @@ type Props = {
   docs: MongoDoc[];
   mode: ResultMode;
   offset?: number;
+  onLoadUnique?: (column: string) => Promise<UniqueValue[]>;
+  onAddFilterValue?: (column: string, value: unknown) => void;
   /** Present when the docs belong to a writable collection with `_id`s. */
   onEdit?: (doc: MongoDoc) => void;
   onClone?: (doc: MongoDoc) => void;
@@ -46,7 +49,7 @@ function ModeToggleImpl({ mode, onChange }: { mode: ResultMode; onChange: (m: Re
 }
 export const ModeToggle = memo(ModeToggleImpl);
 
-export function MongoResultView({ docs, mode, offset = 0, onEdit, onClone, onDelete, onReplace }: Props) {
+export function MongoResultView({ docs, mode, offset = 0, onLoadUnique, onAddFilterValue, onEdit, onClone, onDelete, onReplace }: Props) {
   const result = useMemo(() => docsToResult(docs), [docs]);
   const [selected, setSelected] = useState<number[]>([]);
   const editable = !!(onEdit || onDelete || onClone);
@@ -110,6 +113,8 @@ export function MongoResultView({ docs, mode, offset = 0, onEdit, onClone, onDel
         <ResultGrid
           result={result}
           offset={offset}
+          onLoadUnique={onLoadUnique}
+          onAddFilterValue={onAddFilterValue}
           selectedRowIndexes={editable ? selected : undefined}
           onSelectionChange={editable ? setSelected : undefined}
           onRowDelete={editable ? (i) => onDelete?.([docs[i]]) : undefined}

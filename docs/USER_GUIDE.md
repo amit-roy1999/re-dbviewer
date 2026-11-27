@@ -267,6 +267,12 @@ Click a column header: ascending → descending → unsorted.
 - **Inline edit:** change a cell (needs UPDATE + a primary key for WHERE).
 - **Add row:** footer **+** opens an editable draft row. **✓** or Enter saves; **✕** or Esc (or footer **✕**) cancels.
 - **Delete:** row / selection delete when DELETE is allowed.
+- **Column header menu** (right-click a header):
+  - **Copy column name**.
+  - **Copy values** — the loaded values of the column, one per line.
+  - **Copy as statement** — `col IN (…)`: numbers unquoted, text quoted per engine, NULLs handled (`IS NULL`), duplicates removed.
+  - **Custom copy…** — presets (JSON array, JS/TS array, SQL list, comma separated, quoted comma separated, one per line, tab separated, JSON objects) with a live preview; custom separator, quote, prefix and suffix; toggles Unique / Skip NULL / Skip empty / Trim.
+  - **Show unique values…** — runs a `GROUP BY` query on the open table (respecting the current filters) and lists each value with its count, with search, copy and **Add as filter**. Shows the first 1000 values. MongoDB uses an aggregate on the current filter. Not available for Redis or query-result tabs.
 - **Row count:** a line under the grid shows how many rows are loaded; an empty result shows a hint instead of a blank table.
 
 ### Settings (gear)

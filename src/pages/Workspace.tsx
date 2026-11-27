@@ -67,6 +67,7 @@ import type {
   SchemaNode,
   TableDetails,
   TableFilter,
+  UniqueValue,
   TableSort,
 } from "@/types";
 import { isRestricted } from "@/types";
@@ -1229,6 +1230,33 @@ export default function Workspace({
     }
   }
 
+  function buildWhere(filters: TableFilter[]): string {
+    if (filters.length === 0) return "";
+    let where = filterPredicate(filters[0]);
+    for (let i = 1; i < filters.length; i++) {
+      const join = (filters[i].join ?? "and").toUpperCase();
+      where += ` ${join} ${filterPredicate(filters[i])}`;
+    }
+    return ` WHERE ${where}`;
+  }
+
+  async function loadUnique(
+    table: string,
+    filters: TableFilter[],
+    column: string,
+  ): Promise<UniqueValue[]> {
+    if (!connection.permissions.allowSelect) {
+      throw new Error("SELECT is disabled for this connection");
+    }
+    const col = quoteIdent(column);
+    const sql = `SELECT ${col} AS unique_value, COUNT(*) AS unique_count FROM ${quoteIdent(table)}${buildWhere(filters)} GROUP BY ${col} ORDER BY unique_count DESC, unique_value ${engine === "mssql" ? "OFFSET 0 ROWS FETCH NEXT 1001 ROWS ONLY" : "LIMIT 1001"}`;
+    const result = await invoke<QueryResult>("run_sql", { sql });
+    return result.rows.map((row) => ({
+      value: row[0],
+      count: Number(row[1]),
+    }));
+  }
+
   function buildViewSql(
     table: string,
     filters: TableFilter[],
@@ -1237,14 +1265,7 @@ export default function Workspace({
   ): string {
     const safe = quoteIdent(table);
     let out = `SELECT * FROM ${safe}`;
-    if (filters.length > 0) {
-      let where = filterPredicate(filters[0]);
-      for (let i = 1; i < filters.length; i++) {
-        const join = (filters[i].join ?? "and").toUpperCase();
-        where += ` ${join} ${filterPredicate(filters[i])}`;
-      }
-      out += ` WHERE ${where}`;
-    }
+    out += buildWhere(filters);
     if (sort) {
       out += ` ORDER BY ${quoteIdent(sort.column)} ${sort.desc ? "DESC" : "ASC"}`;
     }
@@ -5011,6 +5032,17 @@ export default function Workspace({
                   <ResultGrid
                     key={`data-grid:${activeTab.table}`}
                     result={findView.result}
+                    onLoadUnique={(column) =>
+                      loadUnique(activeTab.table, activeTab.filters, column)
+                    }
+                    onAddFilterValue={(column, value) =>
+                      openData(activeTab.table, [
+                        ...activeTab.filters,
+                        value === null
+                          ? { column, op: "is_null", join: "and" }
+                          : { column, op: "eq", value: String(value), join: "and" },
+                      ])
+                    }
                     exportContext={{ table: activeTab.table, engine }}
                     columnsMeta={details?.columns}
                     foreignKeys={details?.foreignKeys ?? []}

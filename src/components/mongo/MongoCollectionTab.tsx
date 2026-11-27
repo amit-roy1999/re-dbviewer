@@ -12,7 +12,7 @@ import { confirmMongo } from "@/lib/mongoConfirm";
 import { withoutId, type MongoDoc } from "@/lib/mongoDocs";
 import { parseMongoObject } from "@/lib/mongoShell";
 import { loadPreferences, usePreferences } from "@/lib/preferences";
-import type { Permissions } from "@/types";
+import type { Permissions, UniqueValue } from "@/types";
 
 export type FindQuery = { filter: string; project: string; sort: string };
 
@@ -119,6 +119,35 @@ export function MongoCollectionTab({
     } catch (e) {
       setError(String(e));
     }
+  }
+
+  async function loadUnique(fieldName: string): Promise<UniqueValue[]> {
+    const match = parseMongoObject(query.filter, "Filter") ?? {};
+    const r = await api.aggregate(
+      db,
+      coll,
+      [
+        { $match: match },
+        { $group: { _id: "$" + fieldName, count: { $sum: 1 } } },
+        { $sort: { count: -1 } },
+        { $limit: 1001 },
+      ],
+      1001,
+      queryTimeoutMs(loadPreferences()),
+    );
+    return r.docs.map((d) => ({ value: d._id, count: Number(d.count) }));
+  }
+
+  function addFilterValue(fieldName: string, value: unknown) {
+    let base: Record<string, unknown> = {};
+    try {
+      base = (parseMongoObject(query.filter, "Filter") as Record<string, unknown> | undefined) ?? {};
+    } catch {
+      base = {};
+    }
+    const q = { ...query, filter: JSON.stringify({ ...base, [fieldName]: value }) };
+    setQuery(q);
+    void run(0, q);
   }
 
   async function saveDocs(m: DocEditRequest["mode"], list: MongoDoc[]) {
@@ -273,6 +302,8 @@ export function MongoCollectionTab({
         docs={docs}
         mode={mode}
         offset={skip}
+        onLoadUnique={loadUnique}
+        onAddFilterValue={addFilterValue}
         onEdit={writable && permissions.allowUpdate ? (d) => setEdit({ mode: "edit", coll, doc: d }) : undefined}
         onClone={writable && permissions.allowInsert ? (d) => setEdit({ mode: "clone", coll, doc: withoutId(d) }) : undefined}
         onDelete={writable && permissions.allowDelete ? (l) => void deleteDocs(l) : undefined}
