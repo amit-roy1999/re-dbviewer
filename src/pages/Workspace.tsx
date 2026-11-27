@@ -253,6 +253,9 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { notify } from "@/lib/notify";
+import { NativeSelect } from "@/components/ui/native-select";
+import { IconTip } from "@/components/ui/tooltip";
 
 const VisualizeData = lazy(() =>
   import("@/components/tools/VisualizeData").then((m) => ({ default: m.VisualizeData })),
@@ -393,9 +396,6 @@ const OPS: { id: FilterOp; label: string }[] = [
   { id: "is_not_null", label: "not null" },
 ];
 
-const selectClass =
-  "h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground outline-none dark:[color-scheme:dark]";
-
 const iconBtn = "h-7 w-7 p-0";
 
 function tableRef(schema: string, name: string, engine: string) {
@@ -508,8 +508,16 @@ export default function Workspace({
   const [draftFilters, setDraftFilters] = useState<TableFilter[]>([
     { column: "", op: "eq", value: "" },
   ]);
-  const [error, setError] = useState("");
-  const [status, setStatus] = useState("");
+  const [error, rawSetError] = useState("");
+  const [status, rawSetStatus] = useState("");
+  const setError = (m: string) => {
+    rawSetError(m);
+    if (m) notify.error(m);
+  };
+  const setStatus = (m: string) => {
+    rawSetStatus(m);
+    if (m && !/^(running|loading|executing|cancell?ing)\b.*(…|\.\.\.)$/i.test(m)) notify.success(m);
+  };
   const [busy, setBusy] = useState(false);
   const [health, setHealth] = useState<"ok" | "bad" | "checking">("checking");
   const [hiddenColumns, setHiddenColumns] = useState<string[]>([]);
@@ -3424,11 +3432,16 @@ export default function Workspace({
           setStatus("Enable Local AI SQL assist in Preferences first");
           return;
         }
-        const p = window.prompt(
-          "Describe the query (e.g. list tables, count users, top 10 from orders):",
-        );
-        if (!p?.trim()) return;
-        newQueryTab(suggestSql(p, engine));
+        setPrompt({
+          title: "AI SQL assist",
+          description:
+            "Describe the query (e.g. list tables, count users, top 10 from orders).",
+          label: "Query description",
+          confirmLabel: "Suggest SQL",
+          onSubmit: (value) => {
+            if (value.trim()) newQueryTab(suggestSql(value, engine));
+          },
+        });
       },
       copyGitAddForSql: () => {
         const tab = tabs.find((t) => t.id === active);
@@ -3603,12 +3616,12 @@ export default function Workspace({
               {connection.name}
             </button>
             <div className="mt-1 flex flex-wrap items-center gap-1.5">
-              <span className="text-[10px] text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 {workspaceMode === "admin" ? "Administration" : "Objects"}
                 {adminSupported(engine) ? " · click name to switch" : ""}
               </span>
               {isRestricted(connection.permissions) ? (
-                <Badge variant="outline" className="gap-1 text-[10px]">
+                <Badge variant="outline" className="gap-1 text-xs">
                   <Shield className="size-3" />
                   restricted
                 </Badge>
@@ -3633,12 +3646,12 @@ export default function Workspace({
             </div>
             {engine !== "sqlite" ? (
               <label className="flex items-center gap-1.5">
-                <span className="shrink-0 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+                <span className="shrink-0 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                   {isMysqlLike(engine) ? "DB" : "Schema"}
                 </span>
                 <span className="relative min-w-0 flex-1">
-                  <select
-                    className="h-7 w-full cursor-pointer appearance-none rounded-md border border-border bg-transparent py-0 pr-7 pl-2 font-mono text-[11px] leading-none text-foreground outline-none hover:bg-muted/40 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/20"
+                  <NativeSelect
+                    className="h-7 w-full cursor-pointer appearance-none rounded-md border border-border bg-transparent py-0 pr-7 pl-2 font-mono text-xs leading-none text-foreground outline-none hover:bg-muted/40 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/20"
                     value={selectedSchema}
                     disabled={!schemaReady || schema.length === 0}
                     onChange={(e) => void selectSchema(e.target.value)}
@@ -3654,7 +3667,7 @@ export default function Workspace({
                         {s.name}
                       </option>
                     ))}
-                  </select>
+                  </NativeSelect>
                   <ChevronDown className="pointer-events-none absolute top-1/2 right-1.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
                 </span>
               </label>
@@ -3662,7 +3675,7 @@ export default function Workspace({
           </div>
 
           <div className="flex items-center justify-between px-3 pb-1">
-            <span className="text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+            <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
               Entities {schemaReady ? tableCount : "…"}
             </span>
             <div className="flex items-center">
@@ -3670,7 +3683,7 @@ export default function Workspace({
                 <button
                   type="button"
                   data-testid="btn-show-hidden"
-                  className="mr-0.5 rounded px-1 py-0.5 text-[10px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                  className="mr-0.5 rounded px-1 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
                   title="Show hidden objects"
                   onClick={showAllHidden}
                 >
@@ -3693,16 +3706,18 @@ export default function Workspace({
                 <TooltipContent>Refresh schema</TooltipContent>
               </Tooltip>
               <DropdownMenu>
+                <IconTip label="New object">
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
-                    title="New object"
+                    aria-label="New object"
                     className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
                     disabled={!connection.permissions.allowDdl}
                   >
                     <Plus className="size-3" />
                   </button>
                 </DropdownMenuTrigger>
+                </IconTip>
                 <DropdownMenuContent align="end" className="w-44">
                   <DropdownMenuItem onSelect={() => openNewTable()}>
                     New table
@@ -3730,15 +3745,17 @@ export default function Workspace({
                 </DropdownMenuContent>
               </DropdownMenu>
               <DropdownMenu>
+                <IconTip label="Dump / restore">
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
-                    title="Dump / restore"
+                    aria-label="Dump / restore"
                     className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
                   >
                     <Database className="size-3" />
                   </button>
                 </DropdownMenuTrigger>
+                </IconTip>
                 <DropdownMenuContent align="end" className="w-52">
                   <DropdownMenuItem onSelect={() => void dumpSchema(false)}>
                     Dump schema SQL (all tables)…
@@ -3787,20 +3804,24 @@ export default function Workspace({
                 filtered.map((schemaNode) => (
                   <div key={schemaNode.name}>
                     {connection.engine !== "sqlite" && !selectedSchema ? (
-                      <div className="group/schema flex items-center px-2 py-1 text-[10px] font-medium text-muted-foreground">
+                      <div className="group/schema flex items-center px-2 py-1 text-xs font-medium text-muted-foreground">
                         <span className="min-w-0 flex-1 truncate">
                           {schemaNode.name}
                         </span>
                         {!["public", "dbo"].includes(schemaNode.name) &&
                         connection.permissions.allowDdl ? (
-                          <button
-                            type="button"
-                            title={`Drop ${isMysqlLike(engine) ? "database" : "schema"} ${schemaNode.name}`}
-                            className="rounded p-0.5 opacity-0 hover:bg-background hover:text-destructive group-hover/schema:opacity-100"
-                            onClick={() => askDropSchema(schemaNode.name)}
+                          <IconTip
+                            label={`Drop ${isMysqlLike(engine) ? "database" : "schema"} ${schemaNode.name}`}
                           >
-                            <Trash2 className="size-3" />
-                          </button>
+                            <button
+                              type="button"
+                              aria-label={`Drop ${isMysqlLike(engine) ? "database" : "schema"} ${schemaNode.name}`}
+                              className="rounded p-0.5 opacity-0 hover:bg-background hover:text-destructive group-hover/schema:opacity-100"
+                              onClick={() => askDropSchema(schemaNode.name)}
+                            >
+                              <Trash2 className="size-3" />
+                            </button>
+                          </IconTip>
                         ) : null}
                       </div>
                     ) : null}
@@ -3860,7 +3881,7 @@ export default function Workspace({
                               <TooltipTrigger asChild>
                                 <button
                                   type="button"
-                                  title="Structure"
+                                  aria-label="Structure"
                                   className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
                                   onClick={() => openStructure(full)}
                                 >
@@ -3873,16 +3894,18 @@ export default function Workspace({
                               open={menuFor === full}
                               onOpenChange={(o) => setMenuFor(o ? full : null)}
                             >
+                              <IconTip label="Table actions">
                               <DropdownMenuTrigger asChild>
                                 <button
                                   type="button"
-                                  title="Table actions"
+                                  aria-label="Table actions"
                                   data-testid={`schema-menu-${c.name}`}
                                   className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-foreground data-[state=open]:bg-background data-[state=open]:text-foreground"
                                 >
                                   <MoreHorizontal className="size-3.5" />
                                 </button>
                               </DropdownMenuTrigger>
+                              </IconTip>
                               <DropdownMenuContent align="start" className="w-48">
                                 <DropdownMenuItem
                                   onSelect={() => openData(full)}
@@ -3993,7 +4016,7 @@ export default function Workspace({
               )}
               {schemaReady && routines.length > 0 ? (
                 <div>
-                  <div className="px-2 py-1 text-[10px] font-medium text-muted-foreground">
+                  <div className="px-2 py-1 text-xs font-medium text-muted-foreground">
                     Routines (
                     {
                       routines.filter(
@@ -4024,7 +4047,7 @@ export default function Workspace({
                       >
                         <Code2 className="size-3.5 shrink-0 opacity-60" />
                         <span className="truncate">{r.name}</span>
-                        <span className="ml-auto text-[9px] text-muted-foreground uppercase">
+                        <span className="ml-auto text-xs text-muted-foreground uppercase">
                           {r.kind === "procedure" ? "proc" : "fn"}
                         </span>
                       </button>
@@ -4035,7 +4058,7 @@ export default function Workspace({
           </ScrollArea>
 
           {selectedTable ? (
-            <div className="shrink-0 border-t border-border px-3 py-1.5 text-[11px]">
+            <div className="shrink-0 border-t border-border px-3 py-1.5 text-xs">
               <div
                 className="truncate font-mono font-medium"
                 title={selectedTable}
@@ -4302,12 +4325,13 @@ export default function Workspace({
                     <TooltipContent>Search data in tables (Ctrl+Shift+H)</TooltipContent>
                   </Tooltip>
                   <DropdownMenu>
+                    <IconTip label="Export / copy result">
                     <DropdownMenuTrigger asChild>
                       <Button
                         size="sm"
                         variant="ghost"
                         className={iconBtn}
-                        title="Export / copy result"
+                        aria-label="Export / copy result"
                         disabled={
                           !q.result && !q.explainResult && !q.script?.length
                         }
@@ -4315,6 +4339,7 @@ export default function Workspace({
                         <Download className="size-3.5" />
                       </Button>
                     </DropdownMenuTrigger>
+                    </IconTip>
                     <DropdownMenuContent align="start" className="w-48">
                       {EXPORT_FORMATS.map((f) => (
                         <DropdownMenuItem
@@ -4352,7 +4377,7 @@ export default function Workspace({
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
-                  <span className="ml-2 truncate text-[11px] text-muted-foreground">
+                  <span className="ml-2 truncate text-xs text-muted-foreground">
                     {activeTab?.kind === "sql" && activeTab.filePath
                       ? activeTab.filePath
                       : "SQL editor"}
@@ -4363,7 +4388,7 @@ export default function Workspace({
                     {txActive ? (
                       <Badge
                         variant="outline"
-                        className="h-5 px-1.5 text-[10px] text-amber-600"
+                        className="h-5 px-1.5 text-xs text-amber-600"
                         title="A transaction is open on this connection"
                       >
                         TX
@@ -4372,7 +4397,7 @@ export default function Workspace({
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="h-6 px-1.5 text-[11px]"
+                      className="h-6 px-1.5 text-xs"
                       disabled={busy || txActive}
                       title="Start a transaction (BEGIN)"
                       onClick={() => void runTx("begin")}
@@ -4382,7 +4407,7 @@ export default function Workspace({
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="h-6 px-1.5 text-[11px]"
+                      className="h-6 px-1.5 text-xs"
                       disabled={busy || !txActive}
                       title="COMMIT"
                       onClick={() => void runTx("commit")}
@@ -4392,7 +4417,7 @@ export default function Workspace({
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="h-6 px-1.5 text-[11px]"
+                      className="h-6 px-1.5 text-xs"
                       disabled={busy || !txActive}
                       title="ROLLBACK"
                       onClick={() => void runTx("rollback")}
@@ -4468,7 +4493,7 @@ export default function Workspace({
                   </Button>
                   <label
                     className={cn(
-                      "flex items-center gap-1.5 text-[11px] text-muted-foreground",
+                      "flex items-center gap-1.5 text-xs text-muted-foreground",
                       connection.engine === "sqlite" ||
                         connection.engine === "mssql"
                         ? "opacity-50"
@@ -4576,7 +4601,7 @@ export default function Workspace({
                         const cost = (p: typeof c.prev) =>
                           p.cost == null ? "n/a" : `${p.cost}${p.costLabel ? ` (${p.costLabel})` : ""}`;
                         return (
-                          <div className="shrink-0 border-b border-border bg-muted/30 px-3 py-1.5 font-mono text-[11px]">
+                          <div className="shrink-0 border-b border-border bg-muted/30 px-3 py-1.5 font-mono text-xs">
                             previous: {c.prev.steps} step(s), cost {cost(c.prev)}
                             {"  →  "}
                             current: {c.cur.steps} step(s), cost {cost(c.cur)}
@@ -4653,7 +4678,7 @@ export default function Workspace({
                     if (!r) return null;
                     return r.ok && r.result ? (
                       <>
-                        <div className="shrink-0 truncate border-b border-border bg-muted/30 px-3 py-1 font-mono text-[11px] text-muted-foreground">
+                        <div className="shrink-0 truncate border-b border-border bg-muted/30 px-3 py-1 font-mono text-xs text-muted-foreground">
                           {r.sql.replace(/\s+/g, " ")} · {r.durationMs}ms
                         </div>
                         <ResultGrid
@@ -4691,7 +4716,7 @@ export default function Workspace({
                     <button
                       type="button"
                       className={cn(
-                        "flex h-6 items-center gap-1 rounded-l-md px-2 text-[11px]",
+                        "flex h-6 items-center gap-1 rounded-l-md px-2 text-xs",
                         dataView === "grid"
                           ? "bg-muted text-foreground"
                           : "text-muted-foreground hover:text-foreground",
@@ -4704,7 +4729,7 @@ export default function Workspace({
                     <button
                       type="button"
                       className={cn(
-                        "flex h-6 items-center gap-1 rounded-r-md px-2 text-[11px]",
+                        "flex h-6 items-center gap-1 rounded-r-md px-2 text-xs",
                         dataView === "json"
                           ? "bg-muted text-foreground"
                           : "text-muted-foreground hover:text-foreground",
@@ -4811,7 +4836,7 @@ export default function Workspace({
                         ) : (
                           <button
                             type="button"
-                            className="text-[10px] font-semibold tracking-wide text-muted-foreground hover:text-foreground"
+                            className="text-xs font-semibold tracking-wide text-muted-foreground hover:text-foreground"
                             title="Toggle AND / OR"
                             onClick={() =>
                               patchFilterRow(i, {
@@ -4823,8 +4848,7 @@ export default function Workspace({
                           </button>
                         )}
                       </div>
-                      <select
-                        className={selectClass}
+                      <NativeSelect
                         value={f.column}
                         onChange={(e) =>
                           patchFilterRow(i, { column: e.target.value })
@@ -4835,9 +4859,8 @@ export default function Workspace({
                             {c.name}
                           </option>
                         ))}
-                      </select>
-                      <select
-                        className={selectClass}
+                      </NativeSelect>
+                      <NativeSelect
                         value={f.op}
                         onChange={(e) =>
                           patchFilterRow(i, {
@@ -4850,7 +4873,7 @@ export default function Workspace({
                             {o.label}
                           </option>
                         ))}
-                      </select>
+                      </NativeSelect>
                       {needsValue ? (
                         <Input
                           className="h-8 min-w-[8rem] flex-1 font-mono text-xs"
@@ -4866,38 +4889,44 @@ export default function Workspace({
                       ) : (
                         <div className="h-8 min-w-[8rem] flex-1" />
                       )}
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-8 w-8 shrink-0 p-0 text-muted-foreground"
-                        disabled={busy}
-                        onClick={() => removeFilterRow(i)}
-                        title="Remove filter"
-                      >
-                        <Minus className="size-3.5" />
-                      </Button>
+                      <IconTip label="Remove filter">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-8 w-8 shrink-0 p-0 text-muted-foreground"
+                          disabled={busy}
+                          onClick={() => removeFilterRow(i)}
+                          aria-label="Remove filter"
+                        >
+                          <Minus className="size-3.5" />
+                        </Button>
+                      </IconTip>
                       {i === 0 ? (
                         <>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="h-8 w-8 shrink-0 p-0 text-muted-foreground"
-                            disabled={busy}
-                            onClick={addFilterRow}
-                            title="Add filter"
-                          >
-                            <Plus className="size-3.5" />
-                          </Button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={applyFilters}
-                            title="Apply filters"
-                            className="flex size-8 shrink-0 items-center justify-center rounded-full text-black shadow-sm disabled:opacity-50"
-                            style={{ backgroundColor: accent }}
-                          >
-                            <Search className="size-3.5" />
-                          </button>
+                          <IconTip label="Add filter">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-8 w-8 shrink-0 p-0 text-muted-foreground"
+                              disabled={busy}
+                              onClick={addFilterRow}
+                              aria-label="Add filter"
+                            >
+                              <Plus className="size-3.5" />
+                            </Button>
+                          </IconTip>
+                          <IconTip label="Apply filters">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={applyFilters}
+                              aria-label="Apply filters"
+                              className="flex size-8 shrink-0 items-center justify-center rounded-full text-black shadow-sm disabled:opacity-50"
+                              style={{ backgroundColor: accent }}
+                            >
+                              <Search className="size-3.5" />
+                            </button>
+                          </IconTip>
                         </>
                       ) : (
                         <div className="w-[4.5rem] shrink-0" aria-hidden />
@@ -4919,7 +4948,7 @@ export default function Workspace({
                   />
                 </div>
                 {findText.trim() && dataResult ? (
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-xs text-muted-foreground">
                     {findView?.result.rows.length ?? 0} / {dataResult.rows.length}
                   </span>
                 ) : null}
@@ -4927,7 +4956,7 @@ export default function Workspace({
                   <button
                     type="button"
                     className={cn(
-                      "flex h-6 items-center gap-1 rounded-l-md px-2 text-[11px]",
+                      "flex h-6 items-center gap-1 rounded-l-md px-2 text-xs",
                       dataView === "grid"
                         ? "bg-muted text-foreground"
                         : "text-muted-foreground hover:text-foreground",
@@ -4940,7 +4969,7 @@ export default function Workspace({
                   <button
                     type="button"
                     className={cn(
-                      "flex h-6 items-center gap-1 rounded-r-md px-2 text-[11px]",
+                      "flex h-6 items-center gap-1 rounded-r-md px-2 text-xs",
                       dataView === "json"
                         ? "bg-muted text-foreground"
                         : "text-muted-foreground hover:text-foreground",
@@ -5059,7 +5088,7 @@ export default function Workspace({
                   </button>
                 ))}
                 <span
-                  className="ml-auto max-w-[55%] truncate font-mono text-[11px] text-muted-foreground"
+                  className="ml-auto max-w-[55%] truncate font-mono text-xs text-muted-foreground"
                   title={formatTableStatsLine({
                     table: activeTab.table,
                     columns: details?.columns.length,
@@ -5363,7 +5392,7 @@ export default function Workspace({
         </main>
       </div>
 
-      <footer className="relative flex h-8 shrink-0 items-center border-t border-border bg-card px-2 text-[11px]">
+      <footer className="relative flex h-8 shrink-0 items-center border-t border-border bg-card px-2 text-xs">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <span
             data-testid="connection-health"
@@ -5482,7 +5511,7 @@ export default function Workspace({
           {connection.config.safeMode ? (
             <span
               data-testid="safe-mode-badge"
-              className="rounded border border-amber-600/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-200"
+              className="rounded border border-amber-600/40 bg-amber-500/15 px-1.5 py-0.5 text-xs font-medium text-amber-800 dark:text-amber-200"
               title="Safe mode: write and destructive SQL require confirmation"
             >
               Safe mode
@@ -5494,8 +5523,8 @@ export default function Workspace({
           />
           {activeTab?.kind === "data" ? (
           <div className="flex items-center gap-0.5">
-            <select
-              className="mr-1 h-6 rounded border border-input bg-background px-1 text-[11px] text-foreground outline-none dark:[color-scheme:dark]"
+            <NativeSelect
+              className="mr-1 h-6 px-1"
               value={pageSize}
               disabled={busy}
               title="Rows per page"
@@ -5508,7 +5537,7 @@ export default function Workspace({
                   {n} / page
                 </option>
               ))}
-            </select>
+            </NativeSelect>
             <Button
               size="sm"
               variant="ghost"
@@ -5518,11 +5547,13 @@ export default function Workspace({
             >
               <RefreshCw className={cn("size-3.5", busy && "animate-spin")} />
             </Button>
+            <IconTip label={draftRow ? "Cancel add row (Esc)" : "Add row"}>
             <Button
               size="sm"
               variant="ghost"
               className="h-6 w-6 p-0"
               disabled={busy}
+              aria-label={draftRow ? "Cancel add row (Esc)" : "Add row"}
               onClick={() => {
                 if (draftRow) {
                   setDraftRow(null);
@@ -5531,7 +5562,6 @@ export default function Workspace({
                 }
                 startAddRow();
               }}
-              title={draftRow ? "Cancel add row (Esc)" : "Add row"}
             >
               {draftRow ? (
                 <X className="size-3.5" />
@@ -5539,18 +5569,21 @@ export default function Workspace({
                 <Plus className="size-3.5" />
               )}
             </Button>
+            </IconTip>
             <DropdownMenu>
+              <IconTip label="Table actions">
               <DropdownMenuTrigger asChild>
                 <Button
                   size="sm"
                   variant="ghost"
                   className="h-6 w-6 p-0"
                   disabled={busy}
-                  title="Table actions"
+                  aria-label="Table actions"
                 >
                   <Settings className="size-3.5" />
                 </Button>
               </DropdownMenuTrigger>
+              </IconTip>
               {/* Bottom-right footer: open up + align end so the panel stays on-screen */}
               <DropdownMenuContent
                 side="top"
