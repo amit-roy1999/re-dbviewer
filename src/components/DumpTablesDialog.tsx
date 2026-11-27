@@ -6,6 +6,7 @@ import { isMysqlLike } from "@/lib/objectDdl";
 import { splitStatements } from "@/lib/sqlStatement";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
 import {
   Dialog,
   DialogContent,
@@ -66,11 +67,6 @@ export function DumpTablesDialog({
       if (!next.delete(t)) next.add(t);
       return next;
     });
-
-  const pct =
-    progress && progress.total > 0
-      ? Math.round((100 * progress.done) / progress.total)
-      : 0;
 
   async function dump() {
     const list = tables.filter((t) => picked.has(t));
@@ -242,19 +238,15 @@ export function DumpTablesDialog({
           </p>
         )}
         {progress ? (
-          <div data-testid="dump-restore-progress" className="grid gap-1">
-            <div className="h-2 overflow-hidden rounded-full bg-muted">
-              <div
-                className="h-full bg-primary transition-[width]"
-                style={{ width: `${pct}%` }}
-              />
-            </div>
-            <span className="text-xs text-muted-foreground">
-              {busy || `${progress.done}/${progress.total} (${pct}%)`}
-            </span>
-          </div>
+          <Progress
+            data-testid="dump-restore-progress"
+            value={progress.done}
+            max={progress.total}
+            label={busy || undefined}
+            detail={`${progress.done}/${progress.total}`}
+          />
         ) : busy ? (
-          <span className="text-xs text-muted-foreground">{busy}</span>
+          <Progress data-testid="dump-restore-progress" indeterminate label={busy} />
         ) : null}
         {err ? <p className="text-xs text-destructive">{err}</p> : null}
         <div className="flex items-center gap-2">

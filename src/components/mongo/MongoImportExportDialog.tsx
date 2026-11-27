@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
+import { useElapsedSeconds } from "@/components/BusyBar";
 import {
   Dialog,
   DialogContent,
@@ -55,6 +57,7 @@ export function MongoImportExportDialog({
   const [replace, setReplace] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
+  const secs = useElapsedSeconds(busy);
 
   useEffect(() => {
     if (request) {
@@ -171,6 +174,13 @@ export function MongoImportExportDialog({
               </label>
             </>
           )}
+          {busy ? (
+            <Progress
+              indeterminate
+              label={mode === "export" ? "Exporting…" : "Importing…"}
+              detail={`${secs}s`}
+            />
+          ) : null}
           {msg ? <p className="break-all text-muted-foreground">{msg}</p> : null}
         </div>
         <DialogFooter>

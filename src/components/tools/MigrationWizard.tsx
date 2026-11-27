@@ -10,7 +10,8 @@ import {
   listSchema,
   type TableEntry,
 } from "@/lib/dbApi";
-import { migrateTables } from "@/lib/migrate";
+import { migrateTables, migrationPercent, type MigrateProgress } from "@/lib/migrate";
+import { Progress } from "@/components/ui/progress";
 import { defaultTypeMap, type TypeRule } from "@/lib/typeMap";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -31,7 +32,7 @@ export function MigrationWizard({ connection }: { connection: SavedConnection })
   const [log, setLog] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState("");
+  const [progress, setProgress] = useState<MigrateProgress | null>(null);
   const [rules, setRules] = useState<TypeRule[]>([]);
   const cancel = useRef(false);
 
@@ -82,7 +83,7 @@ export function MigrationWizard({ connection }: { connection: SavedConnection })
     setBusy(true);
     setError("");
     setLog([]);
-    setProgress("");
+    setProgress(null);
     const closers: (() => Promise<void>)[] = [];
     try {
       closers.push(await ensureOpen(sourceId, connection.id));
@@ -112,6 +113,7 @@ export function MigrationWizard({ connection }: { connection: SavedConnection })
     } finally {
       for (const c of closers.reverse()) await c();
       setBusy(false);
+      setProgress(null);
     }
   }
 
@@ -198,8 +200,13 @@ export function MigrationWizard({ connection }: { connection: SavedConnection })
           </Button>
         </details>
       ) : null}
-      {progress ? (
-        <div className="font-mono text-xs text-muted-foreground">{progress}</div>
+      {progress && busy ? (
+        <Progress
+          value={migrationPercent(progress)}
+          max={100}
+          label={progress.text}
+          detail={`${progress.tablesDone}/${progress.tablesTotal} tables`}
+        />
       ) : null}
       {error ? (
         <Alert variant="destructive">

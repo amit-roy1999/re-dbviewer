@@ -36,6 +36,8 @@ import {
 } from "@/lib/fakeDataPlan";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
+import { useElapsedSeconds } from "@/components/BusyBar";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -57,6 +59,8 @@ export function FakeDataFactory({ connection }: { connection: SavedConnection })
   const [defaultRows, setDefaultRows] = useState(50);
   const [seed, setSeed] = useState("");
   const [busy, setBusy] = useState(false);
+  const [generating, setGenerating] = useState(false);
+  const genSecs = useElapsedSeconds(generating);
   const [loadingSpec, setLoadingSpec] = useState(false);
   const [error, setError] = useState("");
   const [log, setLog] = useState<string[]>([]);
@@ -255,6 +259,7 @@ export function FakeDataFactory({ connection }: { connection: SavedConnection })
       if (!ok) return;
     }
     setBusy(true);
+    setGenerating(true);
     setError("");
     setResult(null);
     setLog(["Generating…"]);
@@ -272,6 +277,7 @@ export function FakeDataFactory({ connection }: { connection: SavedConnection })
       setLog((l) => [...l, String(e)]);
     } finally {
       setBusy(false);
+      setGenerating(false);
     }
   }
 
@@ -303,6 +309,13 @@ export function FakeDataFactory({ connection }: { connection: SavedConnection })
         </p>
       </div>
 
+      {generating ? (
+        <Progress
+          indeterminate
+          label={`Generating ${totalRows.toLocaleString()} rows in ${plan.tables.length} table(s)…`}
+          detail={`${genSecs}s`}
+        />
+      ) : null}
       {error ? (
         <Alert variant="destructive">
           <AlertDescription className="text-xs">{error}</AlertDescription>
