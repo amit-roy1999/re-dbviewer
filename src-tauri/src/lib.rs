@@ -531,6 +531,19 @@ fn read_text_file(path: String) -> Result<String, String> {
     std::fs::read_to_string(&path).map_err(|e| e.to_string())
 }
 
+/// Raw bytes (xlsx / non-UTF-8 imports). Returned as a binary IPC response, so JS gets an ArrayBuffer.
+#[tauri::command]
+fn read_bytes_file(path: String) -> Result<tauri::ipc::Response, String> {
+    const IMPORT_BYTES_CAP: u64 = 50 * 1024 * 1024;
+    let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
+    if meta.len() > IMPORT_BYTES_CAP {
+        return Err("file exceeds 50MB limit".into());
+    }
+    std::fs::read(&path)
+        .map(tauri::ipc::Response::new)
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn write_text_file(path: String, contents: String) -> Result<(), String> {
     std::fs::write(&path, contents).map_err(|e| e.to_string())
@@ -602,6 +615,7 @@ pub fn run() {
             import_table_csv,
             run_sql_script,
             read_text_file,
+            read_bytes_file,
             write_text_file,
             write_bytes_file,
             write_clipboard,

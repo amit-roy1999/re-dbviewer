@@ -40,6 +40,7 @@ pub enum SqlKind {
     Update,
     Delete,
     Ddl,
+    Merge,
     Other,
 }
 
@@ -51,16 +52,9 @@ pub fn classify_sql(sql: &str) -> Result<SqlKind, String> {
     // Stored routines / triggers / events legitimately contain `;` inside BEGIN … END.
     // They are a single CREATE statement and need DDL permission (checked by the caller).
     let compound = is_compound_create(trimmed);
-    // reject multi-statement for permission clarity
-    if !compound
-        && (trimmed.matches(';').count() > 1
-            || (trimmed.matches(';').count() == 1 && !trimmed.trim_end().ends_with(';')))
-    {
-        // allow single trailing semicolon; block extra statements
-        let without_trail = trimmed.trim_end().trim_end_matches(';');
-        if without_trail.contains(';') {
-            return Err("multiple statements are not allowed".into());
-        }
+    // reject multi-statement for permission clarity (`;` in literals/comments is ignored)
+    if !compound && statement_count(trimmed) > 1 {
+        return Err("multiple statements are not allowed".into());
     }
 
     let first = first_keyword(trimmed)?;
@@ -70,6 +64,7 @@ pub fn classify_sql(sql: &str) -> Result<SqlKind, String> {
         }
         "insert" | "replace" => SqlKind::Insert,
         "update" => SqlKind::Update,
+        "merge" => SqlKind::Merge,
         "delete" => SqlKind::Delete,
         "create" | "alter" | "drop" | "truncate" | "rename" | "comment" | "grant" | "revoke"
         | "analyze" | "vacuum" | "reindex" | "attach" | "detach" => SqlKind::Ddl,
@@ -87,6 +82,14 @@ pub fn assert_sql_allowed(perms: &Permissions, sql: &str) -> Result<(), String> 
         SqlKind::Insert => {
             if !perms.allow_insert {
                 return Err("INSERT is disabled for this connection".into());
+            }
+            if !perms.allow_update && is_upsert(sql) {
+                return Err("UPDATE is disabled for this connection (upsert needs it)".into());
+            }
+        }
+        SqlKind::Merge => {
+            if !perms.allow_insert || !perms.allow_update {
+                return Err("MERGE needs INSERT and UPDATE on this connection".into());
             }
         }
         SqlKind::Update => {
@@ -111,6 +114,101 @@ pub fn assert_sql_allowed(perms: &Permissions, sql: &str) -> Result<(), String> 
         }
     }
     Ok(())
+}
+
+/// Blanks out literals, quoted identifiers and comments so only code remains.
+/// `mysql` = backslash escapes, `--` needs a following space, no `[…]` / `$tag$` quoting;
+/// otherwise standard/PG/mssql rules. Callers check both readings (a statement is only
+/// trusted if neither reading sees more than one), since the engine is unknown here.
+fn mask_literals(sql: &str, mysql: bool) -> String {
+    let c: Vec<char> = sql.chars().collect();
+    let n = c.len();
+    let mut out = String::with_capacity(n);
+    let mut i = 0;
+    while i < n {
+        let ch = c[i];
+        let next = c.get(i + 1).copied();
+        if ch == '-' && next == Some('-') && (!mysql || c.get(i + 2).map_or(true, |x| x.is_whitespace())) {
+            while i < n && c[i] != '\n' {
+                i += 1;
+            }
+            out.push(' ');
+        } else if ch == '/' && next == Some('*') {
+            i += 2;
+            while i < n && !(c[i] == '*' && c.get(i + 1) == Some(&'/')) {
+                i += 1;
+            }
+            i = (i + 2).min(n);
+            out.push(' ');
+        } else if ch == '\'' || ch == '"' || ch == '`' {
+            i += 1;
+            while i < n {
+                if mysql && ch != '`' && c[i] == '\\' {
+                    i += 2;
+                } else if c[i] == ch {
+                    if c.get(i + 1) == Some(&ch) {
+                        i += 2;
+                    } else {
+                        i += 1;
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+            out.push(' ');
+        } else if ch == '[' && !mysql {
+            while i < n && c[i] != ']' {
+                i += 1;
+            }
+            i = (i + 1).min(n);
+            out.push(' ');
+        } else if ch == '$' && !mysql && !out.ends_with(|x: char| x.is_alphanumeric() || x == '_') {
+            let mut j = i + 1;
+            while j < n && (c[j].is_alphanumeric() || c[j] == '_') {
+                j += 1;
+            }
+            let is_tag = j < n && c[j] == '$' && (j == i + 1 || !c[i + 1].is_ascii_digit());
+            if is_tag {
+                let tag = &c[i..=j];
+                let mut k = j + 1;
+                while k < n && !c[k..].starts_with(tag) {
+                    k += 1;
+                }
+                i = (k + tag.len()).min(n);
+                out.push(' ');
+            } else {
+                out.push('$');
+                i += 1;
+            }
+        } else {
+            out.push(ch);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Max non-empty statement count over both readings (see `mask_literals`).
+fn statement_count(sql: &str) -> usize {
+    [true, false]
+        .iter()
+        .map(|&m| mask_literals(sql, m).split(';').filter(|s| !s.trim().is_empty()).count())
+        .max()
+        .unwrap_or(0)
+}
+
+/// Upserts also overwrite existing rows, so they need UPDATE on top of INSERT.
+fn is_upsert(sql: &str) -> bool {
+    let first = first_keyword(strip_leading_noise(sql)).unwrap_or_default();
+    first == "replace"
+        || [true, false].iter().any(|&m| {
+            let norm = format!(
+                " {}",
+                mask_literals(sql, m).to_ascii_lowercase().split_whitespace().collect::<Vec<_>>().join(" ")
+            );
+            norm.contains(" on duplicate key update") || norm.contains(" do update")
+        })
 }
 
 /// Operation class for engines without SQL (MongoDB, Redis).
@@ -285,5 +383,71 @@ mod tests {
         let mut p = Permissions::default();
         p.allow_delete = false;
         assert!(p.is_restricted());
+    }
+
+    #[test]
+    fn semicolons_in_literals_and_comments() {
+        let mut p = Permissions::default();
+        p.allow_update = false;
+        p.allow_delete = false;
+        p.allow_ddl = false;
+        let sql = "INSERT INTO t VALUES ('a;b')";
+        assert_eq!(classify_sql(sql).unwrap(), SqlKind::Insert);
+        assert_eq!(statement_count(sql), 1);
+        assert!(assert_sql_allowed(&p, sql).is_ok());
+        assert!(classify_sql("INSERT INTO t VALUES ('it''s;fine'), (\"x;y\")").is_ok());
+        assert!(classify_sql("SELECT `a;b` FROM t").is_ok());
+        assert!(classify_sql("SELECT /* a;b */ 1;").is_ok());
+        assert!(classify_sql("SELECT 1 -- a;b\n").is_ok());
+        assert!(classify_sql("SELECT 1; -- trailing; comment").is_ok());
+        assert!(classify_sql("SELECT 1; DROP TABLE x").is_err());
+        assert!(classify_sql("SELECT 'a;b'; DROP TABLE x").is_err());
+        assert!(classify_sql("SELECT 1; SELECT 2").is_err());
+        // a `;` after a comment/literal is still a separator
+        assert!(classify_sql("SELECT 1 /* c */; DELETE FROM t").is_err());
+        // MySQL-style escape must not hide a second statement
+        assert!(classify_sql("SELECT '\\''; DROP TABLE x; -- '").is_err());
+        // `1--1` is arithmetic on MySQL
+        assert!(classify_sql("SELECT 1--1; DROP TABLE x").is_err());
+    }
+
+    #[test]
+    fn merge_needs_insert_and_update() {
+        let sql = "MERGE INTO t AS tgt USING (VALUES (1)) AS s (id) ON tgt.id = s.id \
+                   WHEN MATCHED THEN UPDATE SET tgt.id = s.id \
+                   WHEN NOT MATCHED THEN INSERT (id) VALUES (s.id);";
+        assert_eq!(classify_sql(sql).unwrap(), SqlKind::Merge);
+        let mut p = Permissions::default();
+        p.allow_ddl = false;
+        assert!(assert_sql_allowed(&p, sql).is_ok());
+        p.allow_update = false;
+        assert!(assert_sql_allowed(&p, sql).is_err());
+        p = Permissions::default();
+        p.allow_insert = false;
+        assert!(assert_sql_allowed(&p, sql).is_err());
+    }
+
+    #[test]
+    fn upsert_needs_update() {
+        let mut p = Permissions::default();
+        p.allow_update = false;
+        for sql in [
+            "INSERT INTO t (id, n) VALUES (1, 'a') ON CONFLICT (id) DO UPDATE SET n = EXCLUDED.n",
+            "INSERT INTO t (id, n) VALUES (1, 'a') ON DUPLICATE KEY UPDATE n = VALUES(n)",
+            "INSERT INTO t (id, n) VALUES (1, 'a')\nON  DUPLICATE KEY\nUPDATE n = 1",
+            "REPLACE INTO t (id, n) VALUES (1, 'a')",
+        ] {
+            assert!(assert_sql_allowed(&p, sql).is_err(), "{sql}");
+            assert!(assert_sql_allowed(&Permissions::default(), sql).is_ok(), "{sql}");
+        }
+        // plain / DO NOTHING / literal text stay INSERT-only
+        assert!(assert_sql_allowed(&p, "INSERT INTO t VALUES (1)").is_ok());
+        assert!(assert_sql_allowed(&p, "INSERT INTO t VALUES (1) ON CONFLICT (id) DO NOTHING").is_ok());
+        assert!(assert_sql_allowed(&p, "INSERT INTO t VALUES ('do update'), ('on duplicate key update')").is_ok());
+        assert!(assert_sql_allowed(&p, "INSERT INTO t VALUES (1) -- do update\n").is_ok());
+        // still needs INSERT
+        let mut q = Permissions::default();
+        q.allow_insert = false;
+        assert!(assert_sql_allowed(&q, "INSERT INTO t VALUES (1) ON CONFLICT (id) DO UPDATE SET a=1").is_err());
     }
 }
