@@ -1,3 +1,5 @@
+import { notify } from "@/lib/notify";
+import { NativeSelect } from "@/components/ui/native-select";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -336,8 +338,10 @@ export function VisualizeData({
         contents: serializeVisualizeFile(doc),
       });
       setMsg(`Saved ${path}`);
+      notify.success("Recipe saved");
     } catch (e) {
       setError(String(e));
+      notify.error(String(e));
     }
   }
 
@@ -357,8 +361,10 @@ export function VisualizeData({
         contents: `${JSON.stringify(vlSpec, null, 2)}\n`,
       });
       setMsg(`Exported Vega-Lite → ${path}`);
+      notify.success("Vega-Lite exported");
     } catch (e) {
       setError(String(e));
+      notify.error(String(e));
     }
   }
 
@@ -539,7 +545,7 @@ export function VisualizeData({
         </Alert>
       ) : null}
       {msg && !error ? (
-        <p className="text-[10px] text-muted-foreground">{msg}</p>
+        <p className="text-xs text-muted-foreground">{msg}</p>
       ) : null}
 
       {step === "data" ? (
@@ -547,7 +553,7 @@ export function VisualizeData({
           <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs">
             <label className="flex min-w-0 flex-1 items-center gap-2 sm:flex-initial">
               <span className="shrink-0 text-muted-foreground">Schema</span>
-              <select
+              <NativeSelect
                 className="h-8 min-w-[8rem] flex-1 rounded-md border border-input bg-transparent px-2 text-xs"
                 value={selectedSchema}
                 onChange={(e) => setSelectedSchema(e.target.value)}
@@ -561,11 +567,11 @@ export function VisualizeData({
                     {name}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </label>
             <label className="flex min-w-0 flex-1 items-center gap-2">
               <span className="shrink-0 text-muted-foreground">Table</span>
-              <select
+              <NativeSelect
                 className="h-8 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 text-xs"
                 value={root}
                 onChange={(e) => setRoot(e.target.value)}
@@ -581,7 +587,7 @@ export function VisualizeData({
                     {t.kind === "view" ? " (view)" : ""}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </label>
             <Button
               size="sm"
@@ -606,8 +612,6 @@ export function VisualizeData({
                 connectionId={connectionId}
                 details={details}
                 onModelChange={onModelChange}
-                primaryActionLabel="Run query"
-                onPrimaryAction={(sql) => void runQuery(sql)}
                 initialModel={initialModel}
                 autoIncludeNeighbors
               />
@@ -629,7 +633,7 @@ export function VisualizeData({
           ) : (
             <>
               <div>
-                <div className="mb-1 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+                <div className="mb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                   Chart type
                 </div>
                 <div className="flex flex-wrap gap-1">
@@ -645,7 +649,7 @@ export function VisualizeData({
                   ))}
                 </div>
                 <p
-                  className="mt-2 rounded-md border border-border bg-muted/40 px-2 py-1.5 text-[11px] leading-snug text-muted-foreground"
+                  className="mt-2 rounded-md border border-border bg-muted/40 px-2 py-1.5 text-xs leading-snug text-muted-foreground"
                   data-testid="visualize-chart-help"
                 >
                   {CHART_HELP[chart.mark]}

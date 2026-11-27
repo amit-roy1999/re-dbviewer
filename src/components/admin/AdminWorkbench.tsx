@@ -1,3 +1,4 @@
+import { notify } from "@/lib/notify";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Activity,
@@ -105,7 +106,7 @@ function PanelHeader({
 function MetricCard({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-lg border border-border bg-card px-3 py-2">
-      <div className="text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
+      <div className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
         {label}
       </div>
       <div className="mt-1 font-mono text-lg font-semibold tabular-nums">{value}</div>
@@ -447,9 +448,11 @@ function ProcessesView({ connection }: { connection: SavedConnection }) {
         connection.id,
       );
       setMsg(`Killed process ${id}.`);
+      notify.success(`Killed process ${id}.`);
       await load();
     } catch (e) {
       setMsg(String(e));
+      notify.error(String(e));
     }
   }
 
@@ -561,9 +564,11 @@ function QueryMonitorView({ connection }: { connection: SavedConnection }) {
         connection.id,
       );
       setMsg(`Killed process ${id}.`);
+      notify.success(`Killed process ${id}.`);
       await load();
     } catch (e) {
       setMsg(String(e));
+      notify.error(String(e));
     }
   }
 
@@ -691,6 +696,7 @@ function UsersView({ connection }: { connection: SavedConnection }) {
       });
     } catch (e) {
       setMsg(String(e));
+      notify.error(String(e));
     }
   }
 
@@ -703,6 +709,7 @@ function UsersView({ connection }: { connection: SavedConnection }) {
       (!host || host === "%" || host === "localhost")
     ) {
       setMsg(`Refusing to drop ${who}: it is the account this connection uses.`);
+      notify.error(`Refusing to drop ${who}: it is the account this connection uses.`);
       return;
     }
     const ok = await confirmNative(`DROP USER ${who}? This cannot be undone.`, {
@@ -713,10 +720,12 @@ function UsersView({ connection }: { connection: SavedConnection }) {
     try {
       await runSql(dropUserSql(engine, user, host), connection.id);
       setMsg(`Dropped ${who}.`);
+      notify.success(`Dropped ${who}.`);
       setGrants(null);
       await load();
     } catch (e) {
       setMsg(String(e));
+      notify.error(String(e));
     }
   }
 
@@ -728,10 +737,12 @@ function UsersView({ connection }: { connection: SavedConnection }) {
     try {
       await runScript(createUserSql(engine, newUser), connection.id);
       setMsg(`Created ${newUser.user}.`);
+      notify.success(`Created ${newUser.user}.`);
       setNewUser(null);
       await load();
     } catch (e) {
       setMsg(String(e));
+      notify.error(String(e));
     }
   }
 
@@ -747,10 +758,12 @@ function UsersView({ connection }: { connection: SavedConnection }) {
     try {
       await runScript(revokeAllSql(engine, user, host), connection.id);
       setMsg(`Revoked privileges from ${who}.`);
+      notify.success(`Revoked privileges from ${who}.`);
       await showGrants(row);
       await load();
     } catch (e) {
       setMsg(String(e));
+      notify.error(String(e));
     }
   }
 
@@ -759,6 +772,7 @@ function UsersView({ connection }: { connection: SavedConnection }) {
       setRoleTree(await runSql(roleTreeSql(engine), connection.id));
     } catch (e) {
       setMsg(String(e));
+      notify.error(String(e));
     }
   }
 

@@ -1,9 +1,9 @@
+import { NativeSelect } from "@/components/ui/native-select";
 import { useEffect, useState } from "react";
 import type { SavedConnection, TableDetails } from "@/types";
 import { describeTable, flattenTables, listSchema } from "@/lib/dbApi";
 import { useWorkspaceActions } from "@/lib/workspaceActions";
 import { RelationQueryBuilder } from "@/components/RelationQueryBuilder";
-import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Label } from "@/components/ui/label";
 
@@ -16,7 +16,6 @@ export function VisualQueryBuilder({
   const actions = useWorkspaceActions();
   const [tables, setTables] = useState<{ ref: string; name: string }[]>([]);
   const [root, setRoot] = useState("");
-  const [graphKey, setGraphKey] = useState(0);
   const [details, setDetails] = useState<TableDetails | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -78,7 +77,7 @@ export function VisualQueryBuilder({
       <div className="flex flex-wrap items-end gap-2 shrink-0">
         <div className="grid gap-1">
           <Label htmlFor="vqb-root">Root table</Label>
-          <select
+          <NativeSelect
             id="vqb-root"
             data-testid="vqb-root-table"
             className="h-8 min-w-[220px] rounded-lg border border-input bg-transparent px-2.5 text-sm"
@@ -90,9 +89,9 @@ export function VisualQueryBuilder({
                 {t.ref}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </div>
-        <p className="pb-1 text-[11px] text-muted-foreground">
+        <p className="pb-1 text-xs text-muted-foreground">
           Include related tables, pick columns / filters, then open the SQL in a
           query tab.
         </p>
@@ -103,7 +102,7 @@ export function VisualQueryBuilder({
       {details && root ? (
         <div className="min-h-0 flex-1 overflow-hidden">
           <RelationQueryBuilder
-            key={`${root}-${graphKey}`}
+            key={root}
             table={root}
             engine={connection.engine}
             connectionId={connection.id}
@@ -112,24 +111,11 @@ export function VisualQueryBuilder({
             onPrimaryAction={(sql) => {
               actions?.openSqlInTab?.(sql);
             }}
-            onOpenSql={(sql) => actions?.openSqlInTab?.(sql)}
           />
         </div>
       ) : null}
       {!busy && tables.length === 0 ? (
         <p className="text-sm text-muted-foreground">No tables in schema.</p>
-      ) : null}
-      {root && details ? (
-        <div className="shrink-0">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => setGraphKey((k) => k + 1)}
-          >
-            Reset graph
-          </Button>
-        </div>
       ) : null}
     </div>
   );

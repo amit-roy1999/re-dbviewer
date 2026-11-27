@@ -11,14 +11,14 @@ function tag(label: string, field: string | null, role: string) {
   return (
     <span
       className={cn(
-        "inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px]",
+        "inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-xs",
         field
           ? "border-primary/40 bg-primary/10 text-foreground"
           : "border-dashed border-border text-muted-foreground",
       )}
       title={field ? `${role}: ${field}` : `${role}: not set`}
     >
-      <span className="shrink-0 font-sans text-[9px] tracking-wide text-muted-foreground uppercase">
+      <span className="shrink-0 font-sans text-xs tracking-wide text-muted-foreground uppercase">
         {label}
       </span>
       <span className="min-w-0 truncate">{field ?? "—"}</span>
@@ -38,12 +38,12 @@ export function ChartMappingAnatomy({ mark, encoding, className }: Props) {
         className,
       )}
     >
-      <div className="text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+      <div className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
         Mapping preview
       </div>
 
       {mark === "table" ? (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           Table mode uses every result column — no X/Y mapping.
         </p>
       ) : (
@@ -85,7 +85,7 @@ export function ChartMappingAnatomy({ mark, encoding, className }: Props) {
       )}
 
       {mark !== "table" ? (
-        <div className="flex flex-wrap gap-x-3 gap-y-1 border-t border-border/60 pt-1.5 text-[10px] text-muted-foreground">
+        <div className="flex flex-wrap gap-x-3 gap-y-1 border-t border-border/60 pt-1.5 text-xs text-muted-foreground">
           <span>
             <span className="text-foreground/80">X</span> →{" "}
             <span className="font-mono">{x ?? "—"}</span>

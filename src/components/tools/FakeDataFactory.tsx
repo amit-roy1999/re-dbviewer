@@ -1,3 +1,6 @@
+import { IconTip } from "@/components/ui/tooltip";
+import { notify } from "@/lib/notify";
+import { NativeSelect } from "@/components/ui/native-select";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { confirm as confirmNative } from "@tauri-apps/plugin-dialog";
@@ -262,8 +265,10 @@ export function FakeDataFactory({ connection }: { connection: SavedConnection })
       });
       setResult(res);
       setLog(res.log);
+      notify.success("Fake data generated");
     } catch (e) {
       setError(String(e));
+      notify.error(String(e));
       setLog((l) => [...l, String(e)]);
     } finally {
       setBusy(false);
@@ -317,15 +322,17 @@ export function FakeDataFactory({ connection }: { connection: SavedConnection })
                 onChange={(e) => setFilter(e.target.value)}
               />
             </div>
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={busy}
-              onClick={() => void loadSchema()}
-              title="Refresh schema"
-            >
-              <RefreshCw className={cn("size-3", busy && "animate-spin")} />
-            </Button>
+            <IconTip label="Refresh schema">
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={busy}
+                onClick={() => void loadSchema()}
+                aria-label="Refresh schema"
+              >
+                <RefreshCw className={cn("size-3", busy && "animate-spin")} />
+              </Button>
+            </IconTip>
           </div>
           <div className="min-h-0 flex-1 overflow-auto">
             {filtered.length === 0 ? (
@@ -356,7 +363,7 @@ export function FakeDataFactory({ connection }: { connection: SavedConnection })
                         {on ? (
                           <button
                             type="button"
-                            className="shrink-0 text-[10px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                            className="shrink-0 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
                             onClick={(e) => {
                               e.preventDefault();
                               void addRelated(t);
@@ -373,7 +380,7 @@ export function FakeDataFactory({ connection }: { connection: SavedConnection })
               </ul>
             )}
           </div>
-          <div className="flex items-center gap-2 border-t border-border pt-2 text-[11px] text-muted-foreground">
+          <div className="flex items-center gap-2 border-t border-border pt-2 text-xs text-muted-foreground">
             <Badge variant="secondary">{selected.length} selected</Badge>
             {selected.length > 0 ? (
               <button
@@ -430,14 +437,14 @@ export function FakeDataFactory({ connection }: { connection: SavedConnection })
               ) : null}
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Label className="text-[11px]">Rows per table</Label>
+                  <Label className="text-xs">Rows per table</Label>
                   <div className="flex flex-wrap gap-1">
                     {ROW_PRESETS.map((n) => (
                       <button
                         key={n}
                         type="button"
                         className={cn(
-                          "rounded border border-border px-2 py-0.5 font-mono text-[11px] hover:bg-muted",
+                          "rounded border border-border px-2 py-0.5 font-mono text-xs hover:bg-muted",
                           defaultRows === n && "bg-muted font-medium",
                         )}
                         onClick={() => applyRowsToAll(n)}
@@ -482,7 +489,7 @@ export function FakeDataFactory({ connection }: { connection: SavedConnection })
               </div>
 
               <div className="space-y-1.5">
-                <Label className="text-[11px]">Write mode</Label>
+                <Label className="text-xs">Write mode</Label>
                 <div className="grid gap-1.5 sm:grid-cols-2">
                   <ModeCard
                     active={mode === "append"}
@@ -500,7 +507,7 @@ export function FakeDataFactory({ connection }: { connection: SavedConnection })
                   />
                 </div>
                 {!canTruncate ? (
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="text-xs text-muted-foreground">
                     Clear-then-fill needs DELETE or DDL permission.
                   </p>
                 ) : null}
@@ -551,7 +558,7 @@ export function FakeDataFactory({ connection }: { connection: SavedConnection })
                           key={t}
                           type="button"
                           className={cn(
-                            "block w-full truncate px-2 py-1.5 text-left font-mono text-[11px] hover:bg-muted",
+                            "block w-full truncate px-2 py-1.5 text-left font-mono text-xs hover:bg-muted",
                             activeTable === t && "bg-muted",
                           )}
                           onClick={() => {
@@ -569,7 +576,7 @@ export function FakeDataFactory({ connection }: { connection: SavedConnection })
                           <Loader2 className="size-3 animate-spin" /> Loading…
                         </p>
                       ) : active && activeTable ? (
-                        <table className="w-full text-left text-[11px]">
+                        <table className="w-full text-left text-xs">
                           <thead className="sticky top-0 bg-muted/90">
                             <tr>
                               <th className="px-2 py-1 font-medium">Column</th>
@@ -649,7 +656,7 @@ export function FakeDataFactory({ connection }: { connection: SavedConnection })
               <strong>{result.tables}</strong> tables
             </p>
           ) : null}
-          <pre className="overflow-auto font-mono text-[10px] text-muted-foreground">
+          <pre className="overflow-auto font-mono text-xs text-muted-foreground">
             {log.join("\n")}
           </pre>
         </div>
@@ -689,7 +696,7 @@ function ModeCard({
       )}
     >
       <div className="text-xs font-medium">{title}</div>
-      <div className="mt-0.5 text-[10px] leading-snug text-muted-foreground">
+      <div className="mt-0.5 text-xs leading-snug text-muted-foreground">
         {desc}
       </div>
     </button>
@@ -708,14 +715,14 @@ function ColumnRow({
       <td className="px-2 py-1 align-top font-mono">
         {col.name}
         {col.unique ? (
-          <span className="ml-1 text-[9px] font-sans font-normal text-muted-foreground">
+          <span className="ml-1 text-xs font-sans font-normal text-muted-foreground">
             unique
           </span>
         ) : null}
       </td>
       <td className="px-2 py-1 align-top">
-        <select
-          className="h-7 w-full max-w-[11rem] rounded border border-border bg-background px-1 text-[10px]"
+        <NativeSelect
+          className="h-7 w-full max-w-[11rem] rounded border border-border bg-background px-1 text-xs"
           value={col.kind}
           onChange={(e) => onPatch({ kind: e.target.value })}
         >
@@ -724,19 +731,19 @@ function ColumnRow({
               {kindLabel(k)}
             </option>
           ))}
-        </select>
+        </NativeSelect>
       </td>
       <td className="px-2 py-1 align-top">
         {col.kind === "fixed" ? (
           <Input
-            className="h-7 font-mono text-[10px]"
+            className="h-7 font-mono text-xs"
             placeholder="value"
             value={col.value ?? ""}
             onChange={(e) => onPatch({ value: e.target.value })}
           />
         ) : null}
         {col.kind === "fk" ? (
-          <span className="font-mono text-[10px] text-muted-foreground">
+          <span className="font-mono text-xs text-muted-foreground">
             → {col.refTable ?? "?"}.{col.refColumn ?? "?"}
             {col.unique ? " · one each" : ""}
           </span>
@@ -744,13 +751,13 @@ function ColumnRow({
         {col.kind === "int" || col.kind === "float" ? (
           <div className="flex gap-1">
             <Input
-              className="h-7 w-16 font-mono text-[10px]"
+              className="h-7 w-16 font-mono text-xs"
               placeholder="min"
               value={col.min ?? ""}
               onChange={(e) => onPatch({ min: Number(e.target.value) })}
             />
             <Input
-              className="h-7 w-16 font-mono text-[10px]"
+              className="h-7 w-16 font-mono text-xs"
               placeholder="max"
               value={col.max ?? ""}
               onChange={(e) => onPatch({ max: Number(e.target.value) })}
@@ -758,14 +765,14 @@ function ColumnRow({
           </div>
         ) : null}
         {col.kind === "sequence" ? (
-          <span className="text-[10px] text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             starts at {col.start ?? 1}
             <span className="text-muted-foreground/70"> (bumped on append)</span>
           </span>
         ) : null}
         {col.kind === "enum" ? (
           <Input
-            className="h-7 font-mono text-[10px]"
+            className="h-7 font-mono text-xs"
             placeholder="a, b, c"
             value={(col.values ?? []).join(", ")}
             onChange={(e) =>
@@ -779,10 +786,10 @@ function ColumnRow({
           />
         ) : null}
         {col.kind === "skip" ? (
-          <span className="text-[10px] text-muted-foreground">DB default / identity</span>
+          <span className="text-xs text-muted-foreground">DB default / identity</span>
         ) : null}
         {col.kind === "auto" ? (
-          <span className="text-[10px] text-muted-foreground">from name + type</span>
+          <span className="text-xs text-muted-foreground">from name + type</span>
         ) : null}
       </td>
     </tr>

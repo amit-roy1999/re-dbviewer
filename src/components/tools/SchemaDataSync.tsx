@@ -1,3 +1,5 @@
+import { notify } from "@/lib/notify";
+import { NativeSelect } from "@/components/ui/native-select";
 import { useEffect, useState } from "react";
 import type { SavedConnection } from "@/types";
 import {
@@ -97,6 +99,7 @@ export function SchemaDataSync({ connection }: { connection: SavedConnection }) 
       }
     } catch (e) {
       setError(String(e));
+      notify.error(String(e));
     } finally {
       setBusy(false);
     }
@@ -139,12 +142,14 @@ export function SchemaDataSync({ connection }: { connection: SavedConnection }) 
         );
         setLog(lines);
         setProgress("");
+        notify.success("Sync complete");
         await analyze();
       } finally {
         for (const c of closers.reverse()) await c();
       }
     } catch (e) {
       setError(String(e));
+      notify.error(String(e));
     } finally {
       setBusy(false);
     }
@@ -163,7 +168,7 @@ export function SchemaDataSync({ connection }: { connection: SavedConnection }) 
       <div className="flex flex-wrap items-end gap-2">
         <div className="grid gap-1">
           <Label>Target (B) — push missing from this connection (A)</Label>
-          <select
+          <NativeSelect
             data-testid="schema-sync-target"
             className="h-8 rounded-lg border border-input bg-transparent px-2 text-sm"
             value={targetId}
@@ -175,7 +180,7 @@ export function SchemaDataSync({ connection }: { connection: SavedConnection }) 
                 {c.name} ({c.engine})
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </div>
         <Button
           size="sm"

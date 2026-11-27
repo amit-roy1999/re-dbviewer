@@ -1,3 +1,5 @@
+import { notify } from "@/lib/notify";
+import { NativeSelect } from "@/components/ui/native-select";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { SavedConnection } from "@/types";
@@ -103,8 +105,10 @@ export function MigrationWizard({ connection }: { connection: SavedConnection })
         setProgress,
       );
       setLog((p) => [...p, `Done: ${res.tables} tables, ${res.rows} rows.`]);
+      notify.success(`Migrated ${res.tables} tables, ${res.rows} rows`);
     } catch (e) {
       setError(String(e));
+      notify.error(String(e));
     } finally {
       for (const c of closers.reverse()) await c();
       setBusy(false);
@@ -112,14 +116,14 @@ export function MigrationWizard({ connection }: { connection: SavedConnection })
   }
 
   const connSelect = (v: string, set: (s: string) => void, blank: string) => (
-    <select className={sel} value={v} onChange={(e) => { set(e.target.value); setTables([]); }}>
+    <NativeSelect className={sel} value={v} onChange={(e) => { set(e.target.value); setTables([]); }}>
       <option value="">{blank}</option>
       {saved.map((c) => (
         <option key={c.id} value={c.id}>
           {c.name} ({c.engine})
         </option>
       ))}
-    </select>
+    </NativeSelect>
   );
 
   return (
@@ -257,7 +261,7 @@ export function MigrationWizard({ connection }: { connection: SavedConnection })
               Copy
             </Button>
           </div>
-          <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap font-mono text-[11px]">
+          <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap font-mono text-xs">
             {log.join("\n")}
           </pre>
         </div>

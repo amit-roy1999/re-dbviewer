@@ -1,3 +1,4 @@
+import { NativeSelect } from "@/components/ui/native-select";
 import { useState } from "react";
 import type { QueryResult, SavedConnection } from "@/types";
 import { runSql } from "@/lib/dbApi";
@@ -72,7 +73,7 @@ export function PivotTool({ connection }: { connection: SavedConnection }) {
             onChange={(e) => setValKey(e.target.value)}
           />
         </label>
-        <select
+        <NativeSelect
           className="h-7 rounded border border-input px-1"
           value={agg}
           onChange={(e) => setAgg(e.target.value as typeof agg)}
@@ -80,7 +81,7 @@ export function PivotTool({ connection }: { connection: SavedConnection }) {
           <option value="sum">sum</option>
           <option value="count">count</option>
           <option value="first">first</option>
-        </select>
+        </NativeSelect>
         <Button size="sm" disabled={busy} onClick={() => void run()}>
           Pivot
         </Button>

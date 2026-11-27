@@ -1,3 +1,6 @@
+import { IconTip } from "@/components/ui/tooltip";
+import { notify } from "@/lib/notify";
+import { NativeSelect } from "@/components/ui/native-select";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Copy, Download, FileCode2, Link2, ShieldCheck, Trash2 } from "lucide-react";
 import { save } from "@tauri-apps/plugin-dialog";
@@ -166,6 +169,7 @@ export function EerDiagram({
       },
     }));
     setMsg(`Added FK ${fk.name}`);
+    notify.success(`Added FK ${fk.name}`);
     setError("");
   }
 
@@ -216,8 +220,10 @@ export function EerDiagram({
       if (!path) return;
       await invoke("write_text_file", { path, contents: xml });
       setMsg(`Diagram saved → ${path}`);
+      notify.success("Diagram saved");
     } catch (e) {
       setError(String(e));
+      notify.error(String(e));
     }
   }
 
@@ -228,6 +234,7 @@ export function EerDiagram({
     } else {
       await invoke("write_clipboard", { text: sql });
       setMsg("Query tab unavailable; SQL copied to clipboard.");
+      notify.info("Query tab unavailable; SQL copied to clipboard.");
     }
   }
 
@@ -235,7 +242,7 @@ export function EerDiagram({
     <div data-testid="eer-diagram" className="flex h-full min-h-0 flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
         {schemas.length > 1 ? (
-          <select
+          <NativeSelect
             className="h-7 rounded-lg border border-input bg-transparent px-2 text-xs dark:bg-input/30 dark:[color-scheme:dark]"
             value={schema ?? ""}
             onChange={(e) => setSchema(e.target.value || null)}
@@ -246,7 +253,7 @@ export function EerDiagram({
                 {s}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         ) : null}
         <span className="text-xs text-muted-foreground">
           {model
@@ -296,6 +303,7 @@ export function EerDiagram({
               if (!model) return;
               await invoke("write_clipboard", { text: generateCreateSql(model) });
               setMsg("CREATE script copied.");
+              notify.success("CREATE script copied");
             }}
           >
             <Copy className="size-3.5" />
@@ -474,15 +482,17 @@ export function EerDiagram({
                       <span>
                         {fk.columns.join(",")} → {fk.refTable}.{fk.refColumns.join(",")}
                       </span>
-                      <button
-                        type="button"
-                        data-testid="eer-remove-fk"
-                        className="text-destructive"
-                        title="Remove FK"
-                        onClick={() => removeFk(selected.ref, fk)}
-                      >
-                        <Trash2 className="size-3.5" />
-                      </button>
+                      <IconTip label="Remove FK">
+                        <button
+                          type="button"
+                          data-testid="eer-remove-fk"
+                          className="text-destructive"
+                          aria-label="Remove FK"
+                          onClick={() => removeFk(selected.ref, fk)}
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      </IconTip>
                     </li>
                   ))
                 )}
@@ -490,7 +500,7 @@ export function EerDiagram({
             </div>
             <div className="grid gap-1 border-t border-border pt-2">
               <Label className="text-xs">Add FK</Label>
-              <select
+              <NativeSelect
                 data-testid="eer-add-col"
                 className="h-7 rounded border border-input bg-transparent px-1"
                 value={addCol}
@@ -501,8 +511,8 @@ export function EerDiagram({
                     {c.name}
                   </option>
                 ))}
-              </select>
-              <select
+              </NativeSelect>
+              <NativeSelect
                 data-testid="eer-add-to"
                 className="h-7 rounded border border-input bg-transparent px-1"
                 value={addTo}
@@ -516,8 +526,8 @@ export function EerDiagram({
                       {t.ref}
                     </option>
                   ))}
-              </select>
-              <select
+              </NativeSelect>
+              <NativeSelect
                 data-testid="eer-add-ref-col"
                 className="h-7 rounded border border-input bg-transparent px-1"
                 value={addRefCol}
@@ -529,7 +539,7 @@ export function EerDiagram({
                     {c.name}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
               <Button size="sm" data-testid="eer-add-fk" onClick={addFk}>
                 Add foreign key
               </Button>

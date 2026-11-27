@@ -15,7 +15,7 @@ export function AdminNav({
     >
       {ADMIN_NAV.map((group) => (
         <div key={group.id}>
-          <div className="px-2 py-1 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+          <div className="px-2 py-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
             {group.label}
           </div>
           <ul className="flex flex-col gap-0.5">
