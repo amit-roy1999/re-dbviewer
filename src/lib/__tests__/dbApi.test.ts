@@ -28,6 +28,14 @@ describe("dbApi pure helpers", () => {
     expect(sqlLiteral("O'Reilly", "postgres")).toBe("'O''Reilly'");
   });
 
+  it("prefixes non-ASCII mssql literals with N", () => {
+    expect(sqlLiteral("abc", "mssql")).toBe("'abc'");
+    expect(sqlLiteral("café", "mssql")).toBe("N'café'");
+    expect(sqlLiteral("it's é", "mssql")).toBe("N'it''s é'");
+    expect(sqlLiteral("café", "postgres")).toBe("'café'");
+    expect(sqlLiteral("café", "mysql")).toBe("'café'");
+  });
+
   it("flattens tables and shortName", () => {
     expect(tableRef("main", "t", "sqlite")).toBe("t");
     expect(tableRef("public", "t", "postgres")).toBe("public.t");

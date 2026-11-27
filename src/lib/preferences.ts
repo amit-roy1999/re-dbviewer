@@ -15,6 +15,8 @@ export type AppPreferences = {
   backupIntervalHours: number;
   /** MongoDB `maxTimeMS` for queries, in seconds (0 = no limit). */
   queryTimeoutSec: number;
+  /** Detect :name and ${name} query parameters in SQL. */
+  queryParams: boolean;
 };
 
 const KEY = "re-dbviewer:preferences";
@@ -30,6 +32,7 @@ export const DEFAULT_PREFS: AppPreferences = {
   aiAssistLocal: false,
   backupIntervalHours: 0,
   queryTimeoutSec: 60,
+  queryParams: true,
 };
 
 export const UI_ZOOM_MIN = 50;

@@ -18,6 +18,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 
 type Props = {
   open: boolean;
@@ -189,6 +190,21 @@ export function PreferencesDialog({ open, onClose, onSaved }: Props) {
               }
             />
           </label>
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <label htmlFor="pref-query-params">
+                Detect :name and ${"{name}"} query parameters
+              </label>
+              <p className="text-xs text-muted-foreground">
+                Ask for values before running SQL that contains them.
+              </p>
+            </div>
+            <Switch
+              id="pref-query-params"
+              checked={prefs.queryParams}
+              onCheckedChange={(c) => setPrefs((p) => ({ ...p, queryParams: c }))}
+            />
+          </div>
           <div className="border-t border-border pt-3">
             <div className="mb-1 font-medium text-foreground">Diagnostics</div>
             <p className="mb-2 text-xs text-muted-foreground">

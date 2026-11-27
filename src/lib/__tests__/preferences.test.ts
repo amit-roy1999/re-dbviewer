@@ -30,4 +30,12 @@ describe("preferences", () => {
     expect(loadPreferences().uiZoom).toBe(120);
     expect(loadPreferences().editorFontSize).toBe(15);
   });
+
+  it("queryParams defaults on, old stored prefs merge, and persists", () => {
+    expect(DEFAULT_PREFS.queryParams).toBe(true);
+    localStorage.setItem("re-dbviewer:preferences", JSON.stringify({ uiZoom: 90 }));
+    expect(loadPreferences().queryParams).toBe(true);
+    savePreferences({ ...DEFAULT_PREFS, queryParams: false });
+    expect(loadPreferences().queryParams).toBe(false);
+  });
 });

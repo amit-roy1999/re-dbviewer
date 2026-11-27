@@ -58,7 +58,9 @@ export function sqlLiteral(v: unknown, engine: string): string {
     return engine === "postgres" ? (v ? "TRUE" : "FALSE") : v ? "1" : "0";
   const s = typeof v === "string" ? v : JSON.stringify(v);
   const esc = s.split("'").join("''");
-  return `'${isMysql(engine) ? esc.split("\\").join("\\\\") : esc}'`;
+  const body = isMysql(engine) ? esc.split("\\").join("\\\\") : esc;
+  // eslint-disable-next-line no-control-regex
+  return `${engine === "mssql" && /[^\u0000-\u007f]/.test(s) ? "N" : ""}'${body}'`;
 }
 
 export function tableRef(schema: string, name: string, engine: string) {
