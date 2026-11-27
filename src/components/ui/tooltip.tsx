@@ -55,7 +55,7 @@ function TooltipContent({
 /** Wrap one icon-only control: shows `label` on hover/focus. Give the child its own aria-label too. */
 function IconTip({ label, children }: { label: React.ReactNode; children: React.ReactElement }) {
   return (
-    <TooltipProvider>
+    <TooltipProvider delayDuration={400}>
       <Tooltip>
         <TooltipTrigger asChild>{children}</TooltipTrigger>
         <TooltipContent>{label}</TooltipContent>

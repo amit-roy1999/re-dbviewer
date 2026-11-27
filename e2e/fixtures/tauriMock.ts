@@ -395,6 +395,14 @@ export function tauriInitScriptSource(): string {
           if (/VERSION\\s*\\(/i.test(sql)) {
             return { columns: ["VERSION()"], rows: [["8.0.36-e2e"]], rowsAffected: null };
           }
+          if (/KEY_COLUMN_USAGE|constraint_column_usage/i.test(sql)) {
+            return {
+              columns: ["constraint_name", "table_schema", "table_name", "column_name", "referenced_column_name"],
+              // Inbound FK for the users table only: orders.user_id -> users.id (a real relation for the demo).
+              rows: /table_name = 'users'/i.test(sql) ? [["fk_orders_user", "demo", "orders", "user_id", "id"]] : [],
+              rowsAffected: null,
+            };
+          }
           if (/information_schema|pg_stat|PROCESSLIST|SHOW\\s+/i.test(sql)) {
             return {
               columns: ["Id", "User", "Host", "db", "Command", "Time", "State", "Info"],

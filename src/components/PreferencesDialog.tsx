@@ -10,6 +10,13 @@ import {
 } from "@/lib/preferences";
 import { exportDiagnostics, logError } from "@/lib/diagnostics";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 
 type Props = {
@@ -29,25 +36,13 @@ export function PreferencesDialog({ open, onClose, onSaved }: Props) {
     }
   }, [open]);
 
-  if (!open) return null;
-
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/40 p-4">
-      <div
-        className="w-full max-w-md rounded-lg border border-border bg-card shadow-lg"
-        role="dialog"
-        aria-label="Preferences"
-      >
-        <div className="flex items-center justify-between border-b border-border px-4 py-2">
-          <h2 className="text-sm font-semibold">Preferences</h2>
-          <button
-            type="button"
-            className="text-xs text-muted-foreground hover:text-foreground"
-            onClick={onClose}
-          >
-            Close
-          </button>
-        </div>
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="gap-0 p-0 sm:max-w-md">
+        <DialogHeader className="border-b border-border px-4 py-2">
+          <DialogTitle className="text-sm font-semibold">Preferences</DialogTitle>
+          <DialogDescription className="sr-only">Application preferences</DialogDescription>
+        </DialogHeader>
         <div className="space-y-3 px-4 py-3 text-xs">
           <label className="flex items-center justify-between gap-3">
             <span>App zoom (%)</span>
@@ -242,7 +237,7 @@ export function PreferencesDialog({ open, onClose, onSaved }: Props) {
             Save
           </Button>
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

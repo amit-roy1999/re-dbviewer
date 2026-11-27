@@ -239,7 +239,7 @@ One statement at a time for permission checks; use **Import SQL file** for multi
 
 ## Notifications
 
-Outcomes of actions (saved, copied, imported, failed…) appear as toasts at the bottom right. Successes disappear after a few seconds; **errors stay until you dismiss them**. The status bar and Output / History keep the same messages.
+Outcomes of actions (saved, copied, imported, failed…) appear as toasts at the bottom right. Success toasts appear only for completed actions (not progress messages) and disappear after a few seconds. **Errors auto-dismiss after about 8 seconds**, and within a workspace one error toast is replaced by the next. The status bar and Output / History keep the same messages.
 
 ## Table data view
 

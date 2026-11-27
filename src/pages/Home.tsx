@@ -1,5 +1,5 @@
 import { NativeSelect } from "@/components/ui/native-select";
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
@@ -195,7 +195,7 @@ export default function Home({ onOpen }: Props) {
     const q = connQuery.trim().toLowerCase();
     if (!q || list.length <= 4) return l;
     return l.filter((c) =>
-      [c.name, c.config.host, c.config.database].some((v) => v?.toLowerCase().includes(q)),
+      [c.name, c.engine, c.categoryName, c.config.host, c.config.database].some((v) => v?.toLowerCase().includes(q)),
     );
   }, [list, filterCat, connQuery]);
 
@@ -504,7 +504,7 @@ export default function Home({ onOpen }: Props) {
     }
   }
 
-  function ConnCard({ c }: { c: SavedConnection }) {
+  function renderConnCard(c: SavedConnection) {
     const accent = c.accentColor || DEFAULT_ACCENT;
     return (
       <Card
@@ -958,7 +958,7 @@ export default function Home({ onOpen }: Props) {
           </h2>
           <div className="grid gap-2 sm:grid-cols-2">
             {favorites.map((c) => (
-              <ConnCard key={c.id} c={c} />
+              <Fragment key={c.id}>{renderConnCard(c)}</Fragment>
             ))}
           </div>
         </section>
@@ -972,6 +972,7 @@ export default function Home({ onOpen }: Props) {
           <Button
             size="sm"
             variant={filterCat === "all" ? "default" : "outline"}
+            aria-pressed={filterCat === "all"}
             onClick={() => setFilterCat("all")}
           >
             All
@@ -979,6 +980,7 @@ export default function Home({ onOpen }: Props) {
           <Button
             size="sm"
             variant={filterCat === "none" ? "default" : "outline"}
+            aria-pressed={filterCat === "none"}
             onClick={() => setFilterCat("none")}
           >
             Uncategorized
@@ -988,6 +990,7 @@ export default function Home({ onOpen }: Props) {
               key={cat.id}
               size="sm"
               variant={filterCat === cat.id ? "default" : "outline"}
+            aria-pressed={filterCat === cat.id}
               onClick={() => setFilterCat(cat.id)}
             >
               {cat.name}
@@ -1009,13 +1012,24 @@ export default function Home({ onOpen }: Props) {
         <ul className="flex flex-col gap-2">
           {library.map((c) => (
             <li key={c.id}>
-              <ConnCard c={c} />
+              {renderConnCard(c)}
             </li>
           ))}
-          {library.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No connections here.</p>
-          ) : null}
         </ul>
+        {library.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            {connQuery.trim() && list.length > 4 ? (
+              <>
+                No connections match "{connQuery.trim()}"{" "}
+                <Button size="sm" variant="ghost" onClick={() => setConnQuery("")}>
+                  Clear
+                </Button>
+              </>
+            ) : (
+              "No connections here."
+            )}
+          </p>
+        ) : null}
       </section>
 
       <Dialog open={draft != null} onOpenChange={(o) => !o && setDraft(null)}>

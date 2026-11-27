@@ -1,4 +1,5 @@
 import { IconTip } from "@/components/ui/tooltip";
+import type { ComponentProps } from "react";
 import { Fragment, memo, useEffect, useRef, useState } from "react";
 import {
   ArrowDown,
@@ -159,6 +160,11 @@ function rowToCsv(row: unknown[], columns: { name: string; index: number }[]) {
     .join(",");
 }
 
+/** Header label: a real button (click bubbles to the <th> sort handler) when sortable. */
+function Label({ type, ...props }: ComponentProps<"span"> & { type?: "button" }) {
+  return type ? <button type="button" {...(props as ComponentProps<"button">)} /> : <span {...props} />;
+}
+
 function ResultGridInner({
   result,
   columnsMeta,
@@ -285,15 +291,25 @@ function ResultGridInner({
     setAnchorRow(rowIndex);
   };
 
+  const isDml = result.columns.length === 0 && result.rowsAffected != null;
+
+  const menuOpen = contextMenu !== null;
   useEffect(() => {
     const close = (event: PointerEvent) => {
       const target = event.target as HTMLElement | null;
       if (target?.closest("[data-context-menu='true']")) return;
       setContextMenu(null);
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setContextMenu(null);
+    };
     document.addEventListener("pointerdown", close);
-    return () => document.removeEventListener("pointerdown", close);
-  }, []);
+    if (menuOpen) document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", close);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [menuOpen]);
 
   const handleCopy = (text: string) => {
     if (!text) return;
@@ -333,7 +349,7 @@ function ResultGridInner({
       ).map(([fmt, label]) => (
         <button
           key={fmt}
-          type="button"
+          type="button" role="menuitem"
           className="flex w-full items-center rounded px-2 py-1.5 text-left text-xs hover:bg-muted"
           onClick={() => copyRowsAs(fmt, rows)}
         >
@@ -399,6 +415,7 @@ function ResultGridInner({
                     "sticky top-0 z-10 border-b bg-muted/95 px-3 font-normal",
                     onSort && "cursor-pointer select-none hover:bg-muted",
                   )}
+                  aria-sort={active ? (sort?.desc ? "descending" : "ascending") : "none"}
                   onClick={() => onSort?.(c.name)}
                   onContextMenu={(e) => {
                     e.preventDefault();
@@ -412,7 +429,7 @@ function ResultGridInner({
                     });
                   }}
                 >
-                  <span className="inline-flex items-center gap-1.5">
+                  <Label type={onSort ? "button" : undefined} className="inline-flex items-center gap-1.5">
                     <span className="font-mono text-xs font-medium">{c.name}</span>
                     {meta?.dataType ? (
                       <span className="font-mono text-xs font-normal text-muted-foreground">
@@ -440,7 +457,7 @@ function ResultGridInner({
                         <ArrowUpDown className="size-3 opacity-30" />
                       )
                     ) : null}
-                  </span>
+                  </Label>
                 </TableHead>
               );
             })}
@@ -716,17 +733,29 @@ function ResultGridInner({
       </Table>
       {result.rows.length === 0 && !draftRow ? (
         <div className="flex flex-col items-center justify-center gap-0.5 py-8 text-center" data-testid="result-empty">
-          <p className="text-sm font-medium text-foreground">No rows</p>
-          <p className="text-xs text-muted-foreground">Adjust filters or run a different query</p>
+          {isDml ? (
+            <p className="text-sm font-medium text-foreground">
+              {result.rowsAffected} {result.rowsAffected === 1 ? "row" : "rows"} affected
+            </p>
+          ) : (
+            <>
+              <p className="text-sm font-medium text-foreground">No rows</p>
+              <p className="text-xs text-muted-foreground">Adjust filters or run a different query</p>
+            </>
+          )}
         </div>
       ) : null}
-      <div className="px-3 py-1 text-xs text-muted-foreground" data-testid="result-summary">
-        {result.rows.length} {result.rows.length === 1 ? "row" : "rows"}
-      </div>
+      {isDml ? null : (
+        <div className="px-3 py-1 text-xs text-muted-foreground" data-testid="result-summary">
+          {result.rows.length} {result.rows.length === 1 ? "row" : "rows"}
+          {offset > 0 ? " on this page" : ""}
+        </div>
+      )}
 
       {contextMenu ? (
         <div
           data-context-menu="true"
+          role="menu"
           className="fixed z-50 min-w-44 rounded-md border border-border bg-popover p-1 shadow-lg"
           style={{ left: contextMenu.x, top: contextMenu.y }}
           onClick={(e) => e.stopPropagation()}
@@ -734,14 +763,14 @@ function ResultGridInner({
           {contextMenu.kind === "cell" ? (
             <>
               <button
-                type="button"
+                type="button" role="menuitem"
                 className="flex w-full items-center rounded px-2 py-1.5 text-left text-xs hover:bg-muted"
                 onClick={() => handleCopy(contextMenu.value)}
               >
                 Copy cell
               </button>
               <button
-                type="button"
+                type="button" role="menuitem"
                 className="flex w-full items-center rounded px-2 py-1.5 text-left text-xs hover:bg-muted"
                 onClick={() => {
                   const rowText = rowToTsv(contextMenu.row, cols);
@@ -751,7 +780,7 @@ function ResultGridInner({
                 Copy row
               </button>
               <button
-                type="button"
+                type="button" role="menuitem"
                 className="flex w-full items-center rounded px-2 py-1.5 text-left text-xs hover:bg-muted"
                 onClick={() => {
                   const colText = result.rows
@@ -764,7 +793,7 @@ function ResultGridInner({
               </button>
               {prettyJson(contextMenu.value) ? (
                 <button
-                  type="button"
+                  type="button" role="menuitem"
                   className="flex w-full items-center rounded px-2 py-1.5 text-left text-xs hover:bg-muted"
                   onClick={() => {
                     setJsonView(prettyJson(contextMenu.value));
@@ -777,7 +806,7 @@ function ResultGridInner({
               {classifyCellPreview(contextMenu.value) === "hex" ||
               classifyCellPreview(contextMenu.value) === "image" ? (
                 <button
-                  type="button"
+                  type="button" role="menuitem"
                   className="flex w-full items-center rounded px-2 py-1.5 text-left text-xs hover:bg-muted"
                   onClick={() => {
                     const hex = bytesToHexDump(contextMenu.value);
@@ -790,7 +819,7 @@ function ResultGridInner({
               ) : null}
               {classifyCellPreview(contextMenu.value) === "image" ? (
                 <button
-                  type="button"
+                  type="button" role="menuitem"
                   className="flex w-full items-center rounded px-2 py-1.5 text-left text-xs hover:bg-muted"
                   onClick={() => {
                     const url = bytesToImageDataUrl(contextMenu.value);
@@ -803,7 +832,7 @@ function ResultGridInner({
               ) : null}
               {classifyGeo(contextMenu.value) ? (
                 <button
-                  type="button"
+                  type="button" role="menuitem"
                   className="flex w-full items-center rounded px-2 py-1.5 text-left text-xs hover:bg-muted"
                   onClick={() => {
                     const g = classifyGeo(contextMenu.value);
@@ -816,7 +845,7 @@ function ResultGridInner({
               ) : null}
               {onCellEdit ? (
                 <button
-                  type="button"
+                  type="button" role="menuitem"
                   className="flex w-full items-center rounded px-2 py-1.5 text-left text-xs hover:bg-muted"
                   onClick={() => promptCellEdit(contextMenu.rowIndex, contextMenu.columnName, contextMenu.value)}
                 >
@@ -826,7 +855,7 @@ function ResultGridInner({
               {resolveFkTarget(contextMenu.columnName, contextMenu.row) &&
               onOpenReferenced ? (
                 <button
-                  type="button"
+                  type="button" role="menuitem"
                   className="flex w-full items-center rounded px-2 py-1.5 text-left text-xs hover:bg-muted"
                   onClick={() =>
                     openReferenced(contextMenu.columnName, contextMenu.row)
@@ -838,7 +867,7 @@ function ResultGridInner({
               {resolveFkTarget(contextMenu.columnName, contextMenu.row) &&
               onLoadReferenced ? (
                 <button
-                  type="button"
+                  type="button" role="menuitem"
                   className="flex w-full items-center rounded px-2 py-1.5 text-left text-xs hover:bg-muted"
                   onClick={() =>
                     peekReferenced(
@@ -860,7 +889,7 @@ function ResultGridInner({
               {selectedRowIndexes.length > 0 ? (
                 <>
                   <button
-                    type="button"
+                    type="button" role="menuitem"
                     className="flex w-full items-center rounded px-2 py-1.5 text-left text-xs hover:bg-muted"
                     onClick={() => {
                       const rows = selectedRowIndexes
@@ -879,8 +908,8 @@ function ResultGridInner({
                   )}
                   {onDeleteSelected ? (
                     <button
-                      type="button"
-                      className="flex w-full items-center rounded px-2 py-1.5 text-left text-xs text-red-500 hover:bg-red-500/10"
+                      type="button" role="menuitem"
+                      className="flex w-full items-center rounded px-2 py-1.5 text-left text-xs text-destructive hover:bg-destructive/10"
                       onClick={() => {
                         onDeleteSelected(selectedRowIndexes);
                         setContextMenu(null);
@@ -893,14 +922,14 @@ function ResultGridInner({
               ) : (
                 <>
                   <button
-                    type="button"
+                    type="button" role="menuitem"
                     className="flex w-full items-center rounded px-2 py-1.5 text-left text-xs hover:bg-muted"
                     onClick={() => handleCopy(rowToTsv(contextMenu.row, cols))}
                   >
                     Copy row
                   </button>
                   <button
-                    type="button"
+                    type="button" role="menuitem"
                     className="flex w-full items-center rounded px-2 py-1.5 text-left text-xs hover:bg-muted"
                     onClick={() => handleCopy(rowToCsv(contextMenu.row, cols))}
                   >
@@ -909,8 +938,8 @@ function ResultGridInner({
                   {exportButtons([contextMenu.row], "row")}
                   {onRowDelete ? (
                     <button
-                      type="button"
-                      className="flex w-full items-center rounded px-2 py-1.5 text-left text-xs text-red-500 hover:bg-red-500/10"
+                      type="button" role="menuitem"
+                      className="flex w-full items-center rounded px-2 py-1.5 text-left text-xs text-destructive hover:bg-destructive/10"
                       onClick={() => {
                         onRowDelete(contextMenu.rowIndex);
                         setContextMenu(null);
@@ -927,14 +956,14 @@ function ResultGridInner({
           {contextMenu.kind === "column" ? (
             <>
               <button
-                type="button"
+                type="button" role="menuitem"
                 className="flex w-full items-center rounded px-2 py-1.5 text-left text-xs hover:bg-muted"
                 onClick={() => handleCopy(contextMenu.columnName)}
               >
                 Copy column name
               </button>
               <button
-                type="button"
+                type="button" role="menuitem"
                 className="flex w-full items-center rounded px-2 py-1.5 text-left text-xs hover:bg-muted"
                 onClick={() =>
                   handleCopy(

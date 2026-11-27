@@ -222,4 +222,52 @@ describe("Home", () => {
       expect(invoke).toHaveBeenCalledWith("clear_connection_password", { id: "c-stored" });
     });
   });
+
+  it("filters the library by name/engine once there are more than 4 connections", async () => {
+    const user = userEvent.setup();
+    const mk = (i: number, name: string, engine: string) => ({
+      id: `c${i}`,
+      name,
+      engine,
+      categoryId: null,
+      categoryName: null,
+      isFavorite: false,
+      accentColor: "#2563eb",
+      config: { host: "127.0.0.1", database: "d" },
+      permissions: {
+        allowSelect: true,
+        allowInsert: true,
+        allowUpdate: true,
+        allowDelete: true,
+        allowDdl: true,
+      },
+    });
+    const conns = [
+      mk(1, "Alpha", "sqlite"),
+      mk(2, "Bravo", "sqlite"),
+      mk(3, "Charlie", "mysql"),
+      mk(4, "Delta", "sqlite"),
+      mk(5, "Echo", "sqlite"),
+    ];
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "list_connections") return conns;
+      if (cmd === "list_categories") return [];
+      if (cmd === "vault_status") return vaultUnlocked;
+      return null;
+    });
+    render(<Home onOpen={vi.fn()} />);
+    const filter = await screen.findByLabelText("Filter connections");
+    await user.type(filter, "bravo");
+    expect(screen.getByText("Bravo")).toBeInTheDocument();
+    expect(screen.queryByText("Alpha")).not.toBeInTheDocument();
+    await user.clear(filter);
+    await user.type(filter, "mysql");
+    expect(screen.getByText("Charlie")).toBeInTheDocument();
+    expect(screen.queryByText("Bravo")).not.toBeInTheDocument();
+    await user.clear(filter);
+    await user.type(filter, "zzz");
+    expect(screen.getByText(/No connections match/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.getByText("Alpha")).toBeInTheDocument();
+  });
 });
