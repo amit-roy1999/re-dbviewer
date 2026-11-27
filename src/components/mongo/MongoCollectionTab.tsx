@@ -12,7 +12,7 @@ import { confirmMongo } from "@/lib/mongoConfirm";
 import { withoutId, type MongoDoc } from "@/lib/mongoDocs";
 import { parseMongoObject } from "@/lib/mongoShell";
 import { loadPreferences, usePreferences } from "@/lib/preferences";
-import type { Permissions, UniqueValue } from "@/types";
+import type { ColumnValuesLoader, Permissions, UniqueValue } from "@/types";
 
 export type FindQuery = { filter: string; project: string; sort: string };
 
@@ -137,6 +137,28 @@ export function MongoCollectionTab({
     );
     return r.docs.map((d) => ({ value: d._id, count: Number(d.count) }));
   }
+
+  const loadColumnValues: ColumnValuesLoader = async (fieldName, mode, limit) => {
+    const match = parseMongoObject(query.filter, "Filter") ?? {};
+    const unique = mode === "unique";
+    const r = await api.aggregate(
+      db,
+      coll,
+      [
+        { $match: match },
+        unique
+          ? { $group: { _id: "$" + fieldName } }
+          : { $project: { _id: 0, [fieldName]: 1 } },
+        { $limit: limit + 1 },
+      ],
+      limit + 1,
+      queryTimeoutMs(loadPreferences()),
+    );
+    return {
+      values: r.docs.slice(0, limit).map((d) => (unique ? d._id : (d[fieldName] ?? null))),
+      truncated: r.docs.length > limit,
+    };
+  };
 
   function addFilterValue(fieldName: string, value: unknown) {
     let base: Record<string, unknown> = {};
@@ -303,6 +325,7 @@ export function MongoCollectionTab({
         mode={mode}
         offset={skip}
         onLoadUnique={loadUnique}
+        onLoadColumnValues={loadColumnValues}
         onAddFilterValue={addFilterValue}
         onEdit={writable && permissions.allowUpdate ? (d) => setEdit({ mode: "edit", coll, doc: d }) : undefined}
         onClone={writable && permissions.allowInsert ? (d) => setEdit({ mode: "clone", coll, doc: withoutId(d) }) : undefined}

@@ -571,7 +571,7 @@ export default function Workspace({
   const [batchMode, setBatchMode] = useState(false);
   const [pending, setPending] = useState<{
     result: QueryResult;
-    edits: Record<string, { row: number; column: string; value: string }>;
+    edits: Record<string, { row: number; column: string; value: string | null }>;
   } | null>(null);
   const [showCompare, setShowCompare] = useState(false);
   const [columnsCache, setColumnsCache] = useState<Record<string, string[]>>(
@@ -1240,6 +1240,32 @@ export default function Workspace({
     return ` WHERE ${where}`;
   }
 
+  function limitClause(n: number): string {
+    return engine === "mssql"
+      ? `OFFSET 0 ROWS FETCH NEXT ${n} ROWS ONLY`
+      : `LIMIT ${n}`;
+  }
+
+  async function loadColumnValues(
+    table: string,
+    filters: TableFilter[],
+    column: string,
+    mode: "all" | "unique",
+    limit: number,
+  ): Promise<{ values: unknown[]; truncated: boolean }> {
+    if (!connection.permissions.allowSelect) {
+      throw new Error("SELECT is disabled for this connection");
+    }
+    const order =
+      engine !== "mssql" ? "" : mode === "unique" ? " ORDER BY 1" : " ORDER BY (SELECT NULL)";
+    const sql = `SELECT ${mode === "unique" ? "DISTINCT " : ""}${quoteIdent(column)} FROM ${quoteIdent(table)}${buildWhere(filters)}${order} ${limitClause(limit + 1)}`;
+    const result = await invoke<QueryResult>("run_sql", { sql });
+    return {
+      values: result.rows.slice(0, limit).map((r) => r[0]),
+      truncated: result.rows.length > limit,
+    };
+  }
+
   async function loadUnique(
     table: string,
     filters: TableFilter[],
@@ -1249,7 +1275,7 @@ export default function Workspace({
       throw new Error("SELECT is disabled for this connection");
     }
     const col = quoteIdent(column);
-    const sql = `SELECT ${col} AS unique_value, COUNT(*) AS unique_count FROM ${quoteIdent(table)}${buildWhere(filters)} GROUP BY ${col} ORDER BY unique_count DESC, unique_value ${engine === "mssql" ? "OFFSET 0 ROWS FETCH NEXT 1001 ROWS ONLY" : "LIMIT 1001"}`;
+    const sql = `SELECT ${col} AS unique_value, COUNT(*) AS unique_count FROM ${quoteIdent(table)}${buildWhere(filters)} GROUP BY ${col} ORDER BY unique_count DESC, unique_value ${limitClause(1001)}`;
     const result = await invoke<QueryResult>("run_sql", { sql });
     return result.rows.map((row) => ({
       value: row[0],
@@ -1453,6 +1479,22 @@ export default function Workspace({
     ]);
   }
 
+  /** Column menu "Filter by this column": point the first empty draft row at it and focus its value box. */
+  function focusFilterColumn(column: string) {
+    let idx = draftFilters.findIndex((f) => !f.value?.trim());
+    if (idx < 0) {
+      idx = draftFilters.length;
+      setDraftFilters((prev) => [...prev, { column, op: "eq", value: "", join: "and" }]);
+    } else {
+      patchFilterRow(idx, { column, op: "eq" });
+    }
+    setTimeout(() => {
+      document
+        .querySelector<HTMLInputElement>(`[data-testid="filter-value-${idx}"]`)
+        ?.focus();
+    }, 0);
+  }
+
   function removeFilterRow(index: number) {
     setDraftFilters((prev) => {
       if (prev.length <= 1) {
@@ -1499,7 +1541,7 @@ export default function Workspace({
   async function updateCellValue(
     rowIndex: number,
     column: string,
-    nextValue: string,
+    nextValue: string | null,
   ) {
     if (!connection.permissions.allowUpdate) {
       setError("UPDATE is disabled for this connection");
@@ -1581,7 +1623,7 @@ export default function Workspace({
   }
 
   /** Grid edit handler: queue the edit in batch mode, else UPDATE immediately. */
-  function handleCellEdit(rowIndex: number, column: string, value: string) {
+  function handleCellEdit(rowIndex: number, column: string, value: string | null) {
     if (!batchMode) {
       void updateCellValue(rowIndex, column, value);
       return;
@@ -1593,7 +1635,8 @@ export default function Workspace({
       return;
     }
     const orig = ctx.res.rows[rowIndex]?.[ctx.res.columns.indexOf(column)];
-    const same = (orig == null ? "" : String(orig)) === value;
+    const same =
+      value === null ? orig == null : (orig == null ? "" : String(orig)) === value;
     const key = `${rowIndex}\u0000${column}`;
     setPending((prev) => {
       const base = prev && prev.result === ctx.res ? prev.edits : {};
@@ -1618,7 +1661,7 @@ export default function Workspace({
       setError("This table has no primary key; direct cell editing is disabled.");
       return;
     }
-    const byRow = new Map<number, { column: string; value: string }[]>();
+    const byRow = new Map<number, { column: string; value: string | null }[]>();
     for (const e of Object.values(edits)) {
       byRow.set(e.row, [...(byRow.get(e.row) ?? []), e]);
     }
@@ -3575,8 +3618,10 @@ export default function Workspace({
   const pendingEdits =
     pending && editCtx && pending.result === editCtx.res ? pending.edits : null;
   const pendingCount = pendingEdits ? Object.keys(pendingEdits).length : 0;
-  const queuedValue = (row: number, column: string) =>
-    pendingEdits?.[`${row}\u0000${column}`]?.value;
+  const queuedValue = (row: number, column: string) => {
+    const e = pendingEdits?.[`${row}\u0000${column}`];
+    return e ? (e.value === null ? "NULL" : e.value) : undefined;
+  };
 
   const sqlTabCount = tabs.filter((t) => t.kind === "sql").length;
   const canEditQuery =
@@ -4901,6 +4946,7 @@ export default function Workspace({
                         <Input
                           className="h-8 min-w-[8rem] flex-1 font-mono text-xs"
                           placeholder="Enter Value"
+                          data-testid={`filter-value-${i}`}
                           value={f.value ?? ""}
                           onChange={(e) =>
                             patchFilterRow(i, { value: e.target.value })
@@ -5034,6 +5080,21 @@ export default function Workspace({
                     result={findView.result}
                     onLoadUnique={(column) =>
                       loadUnique(activeTab.table, activeTab.filters, column)
+                    }
+                    onLoadColumnValues={(column, mode, limit) =>
+                      loadColumnValues(activeTab.table, activeTab.filters, column, mode, limit)
+                    }
+                    onSortTo={(column, dir) =>
+                      updateActiveData({
+                        sort: dir ? { column, desc: dir === "desc" } : null,
+                        offset: 0,
+                      })
+                    }
+                    onHideColumn={toggleColumnHidden}
+                    onResetLayout={() => setHiddenColumns([])}
+                    onFilterColumn={focusFilterColumn}
+                    onSetNull={(rowIndex, column) =>
+                      handleCellEdit(mapIdx(rowIndex), column, null)
                     }
                     onAddFilterValue={(column, value) =>
                       openData(activeTab.table, [

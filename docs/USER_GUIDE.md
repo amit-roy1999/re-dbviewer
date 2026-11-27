@@ -273,6 +273,14 @@ Click a column header: ascending → descending → unsorted.
   - **Copy as statement** — `col IN (…)`: numbers unquoted, text quoted per engine, NULLs handled (`IS NULL`), duplicates removed.
   - **Custom copy…** — presets (JSON array, JS/TS array, SQL list, comma separated, quoted comma separated, one per line, tab separated, JSON objects) with a live preview; custom separator, quote, prefix and suffix; toggles Unique / Skip NULL / Skip empty / Trim.
   - **Show unique values…** — runs a `GROUP BY` query on the open table (respecting the current filters) and lists each value with its count, with search, copy and **Add as filter**. Shows the first 1000 values. MongoDB uses an aggregate on the current filter. Not available for Redis or query-result tabs.
+  - **Copy all values in table…** — opens Custom copy with a **Source** switch: *Loaded rows*, *Whole table* or *Whole table · unique*. Whole-table sources query the open table (current filters applied) and take the first 100,000 values; a notice says when the list was cut. MongoDB supports whole-column copy and unique values only.
+  - **Export** (in Custom copy) — **Text file** (extension follows the preset), **CSV** (with a header row) or **Excel (.xlsx)** (one column).
+  - **Sort ascending / Sort descending** — sorts the table by the column; clicking the active direction again clears the sort.
+  - **Resize all columns** — match, fit to content, or fixed width. Drag a header edge to resize one column; double-click the edge to fit it. **Reset layout** restores default widths and shows hidden columns.
+  - **Hide "col"** / **Show all columns (N hidden)** — hide a column from the grid and bring all back.
+  - **Filter by this column** — points the first empty filter row at the column and focuses its value box; press Enter to apply.
+  - **Copy all rows as** group also offers **TSV (Excel)** and **CSV with headers**.
+- **Cell menu → Set as NULL** — sets the cell to `NULL` (in batch-edit mode it is queued). Needs UPDATE permission and a primary key on the table.
 - **Row count:** a line under the grid shows how many rows are loaded; an empty result shows a hint instead of a blank table.
 
 ### Settings (gear)

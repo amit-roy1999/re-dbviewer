@@ -373,6 +373,9 @@ export function tauriInitScriptSource(): string {
           if (/COUNT\\(\\*\\) AS unique_count/i.test(sql)) {
             return { columns: ["unique_value", "unique_count"], rows: [["Ada", 3], ["Grace", 1]], rowsAffected: null };
           }
+          if (/^SELECT (DISTINCT )?\\S+ FROM \\S+( WHERE .+)? LIMIT 100001$/i.test(sql)) {
+            return { columns: ["name"], rows: [["Ada"], ["Grace"], ["Linus"]], rowsAffected: null };
+          }
           if (/VERSION\\s*\\(/i.test(sql)) {
             return { columns: ["VERSION()"], rows: [["8.0.36-e2e"]], rowsAffected: null };
           }
