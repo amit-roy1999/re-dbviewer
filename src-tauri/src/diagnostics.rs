@@ -120,7 +120,28 @@ pub fn sanitize(input: &str) -> String {
     for key in ["host=", "hostname=", "Host=", "server=", "Server="] {
         s = redact_after_key(&s, key);
     }
-    redact_ipv4(&s)
+    redact_ipv4(&redact_url_creds(&s))
+}
+
+/// `scheme://user:pass@host` -> `scheme://***@host`.
+fn redact_url_creds(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find("://") {
+        let after = &rest[i + 3..];
+        out.push_str(&rest[..i + 3]);
+        let end = after
+            .find(|c: char| c == '/' || c == '@' || c.is_whitespace())
+            .unwrap_or(after.len());
+        if after[end..].starts_with('@') {
+            out.push_str("***");
+            rest = &after[end..];
+        } else {
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 fn redact_after_key(s: &str, key: &str) -> String {
@@ -268,6 +289,16 @@ pub fn read_bundle() -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redacts_url_credentials() {
+        let a = sanitize("conn mysql://root:redev@127.0.0.1:3306/db failed");
+        assert!(!a.contains("root") && !a.contains("redev"));
+        assert!(a.contains("mysql://***@"));
+        let b = sanitize("mongodb://u:p@h/x?authSource=admin");
+        assert_eq!(b, "mongodb://***@h/x?authSource=admin");
+        assert_eq!(sanitize("see https://example.com/path ok"), "see https://example.com/path ok");
+    }
 
     #[test]
     fn sanitizes_secrets_and_identity() {

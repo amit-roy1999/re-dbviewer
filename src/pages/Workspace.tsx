@@ -510,13 +510,17 @@ export default function Workspace({
   ]);
   const [error, rawSetError] = useState("");
   const [status, rawSetStatus] = useState("");
+  const errToastId = `ws-err-${connection.id}`;
   const setError = (m: string) => {
     rawSetError(m);
-    if (m) notify.error(m);
+    if (!m) notify.dismiss(errToastId);
+    else if (visibleRef.current) notify.error(m, { id: errToastId });
   };
-  const setStatus = (m: string) => {
+  const setStatus = (m: string) => rawSetStatus(m);
+  /** Completion: set status and toast. */
+  const done = (m: string) => {
     rawSetStatus(m);
-    if (m && !/^(running|loading|executing|cancell?ing)\b.*(…|\.\.\.)$/i.test(m)) notify.success(m);
+    if (m) notify.success(m);
   };
   const [busy, setBusy] = useState(false);
   const [health, setHealth] = useState<"ok" | "bad" | "checking">("checking");
@@ -1298,7 +1302,7 @@ export default function Workspace({
     try {
       await invoke("run_sql", { sql: stmt });
       setDraftRow(null);
-      setStatus("Row inserted");
+      done("Row inserted");
       await loadTable(tab.table, tab.offset, tab.filters, tab.sort);
     } catch (e) {
       setError(String(e));
@@ -1522,13 +1526,13 @@ export default function Workspace({
     try {
       await invoke("run_sql", { sql: stmt });
       if (tab.kind === "data") {
-        setStatus("Cell updated");
+        done("Cell updated");
         await loadTable(tab.table, tab.offset, tab.filters, tab.sort);
         await loadDetails(tab.table);
       } else {
         const meta = queries[tab.id].editMeta;
         await execute(tab.id, queries[tab.id].lastSql, meta);
-        setStatus("Cell updated");
+        done("Cell updated");
       }
     } catch (e) {
       setError(String(e));
@@ -1635,7 +1639,7 @@ export default function Workspace({
         await execute(ctx.tab.id, qs.lastSql, qs.editMeta);
       }
       const msg = `Applied ${count} change(s) in ${stmts.length} UPDATE(s)${wrap ? " (committed)" : " (in your open transaction)"}`;
-      setStatus(msg);
+      done(msg);
       logLine("OK", msg);
     } catch (e) {
       if (started) {
@@ -1698,7 +1702,7 @@ export default function Workspace({
       setSelectedRowIndexes([]);
       await loadTable(tab.table, tab.offset, tab.filters, tab.sort);
       await loadDetails(tab.table);
-      setStatus(
+      done(
         ordered.length === 1 ? "Row deleted" : `Deleted ${ordered.length} row(s)`,
       );
     } catch (e) {
@@ -1980,6 +1984,8 @@ export default function Workspace({
       const bad = results.filter((r) => !r.ok).length;
       const summary = `Script: ${results.length - bad} ok, ${bad} failed · ${Math.round(performance.now() - t0)}ms`;
       setStatus(summary);
+      if (bad) notify.error(summary);
+      else notify.success(summary);
       for (const r of results.filter((x) => !x.ok))
         logLine("ERR", `${r.error ?? ""} — ${oneLine(r.sql)}`);
       logLine(bad ? "ERR" : "OK", summary);
@@ -2001,7 +2007,7 @@ export default function Workspace({
     const ok = await execute(ownerRef.current ?? targetSqlId(), stmt);
     if (ok) {
       setTxActive(kind === "begin");
-      setStatus(
+      done(
         kind === "begin"
           ? "Transaction started — Commit or Rollback when done"
           : kind === "commit"
@@ -2165,7 +2171,7 @@ export default function Workspace({
             : t,
         ),
       );
-      setStatus(`Saved ${saved}`);
+      done(`Saved ${saved}`);
       setError("");
     } catch (e) {
       setError(String(e));
@@ -2220,7 +2226,7 @@ export default function Workspace({
         });
       }
       setError("");
-      setStatus(`Exported result ${f.label} → ${path}`);
+      done(`Exported result ${f.label} → ${path}`);
     } catch (e) {
       setError(String(e));
     }
@@ -2239,7 +2245,7 @@ export default function Workspace({
     try {
       await copyText(formatResult(fmt, res, table, engine, csvFromResult));
       setError("");
-      setStatus(`Copied result as ${fmt}`);
+      done(`Copied result as ${fmt}`);
     } catch (e) {
       setError(String(e));
     }
@@ -2267,7 +2273,7 @@ export default function Workspace({
         sort: filteredExport ? tab.sort : null,
       });
       await invoke("write_text_file", { path, contents: csv });
-      setStatus(
+      done(
         filteredExport
           ? `Exported filtered CSV → ${path}`
           : `Exported table CSV → ${path}`,
@@ -2297,7 +2303,7 @@ export default function Workspace({
         includeData,
       });
       await invoke("write_text_file", { path, contents: sqlDump });
-      setStatus(`Exported SQL → ${path}`);
+      done(`Exported SQL → ${path}`);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -2337,7 +2343,7 @@ export default function Workspace({
         csv,
         mode,
       });
-      setStatus(`Imported ${n} row(s) (${mode})`);
+      done(`Imported ${n} row(s) (${mode})`);
       await loadTable(tab.table, 0, tab.filters, tab.sort);
       await loadDetails(tab.table);
     } catch (e) {
@@ -2371,7 +2377,7 @@ export default function Workspace({
       for (const stmt of r.statements) {
         await invoke("run_sql", { sql: stmt });
       }
-      setStatus(
+      done(
         `Imported ${r.rows} row(s) from JSON` +
           (r.ignoredKeys.length ? ` (ignored keys: ${r.ignoredKeys.join(", ")})` : ""),
       );
@@ -2524,7 +2530,7 @@ export default function Workspace({
           sql: `DROP ${isView ? "VIEW" : "TABLE"} ${quoteIdent(table)}`,
         });
         closeTabsForTable(table);
-        setStatus(`Dropped ${table}`);
+        done(`Dropped ${table}`);
         await loadSchema();
       },
     });
@@ -2542,7 +2548,7 @@ export default function Workspace({
             ? `DELETE FROM ${quoteIdent(table)}`
             : `TRUNCATE TABLE ${quoteIdent(table)}`;
         await invoke("run_sql", { sql: stmt });
-        setStatus(`Truncated ${table}`);
+        done(`Truncated ${table}`);
         const tab = tabs.find((t) => t.id === `data:${table}`);
         if (tab?.kind === "data" && active === tab.id) {
           await loadTable(tab.table, 0, tab.filters, tab.sort);
@@ -2678,7 +2684,7 @@ export default function Workspace({
         includeData: true,
       });
       await invoke("write_text_file", { path, contents: sqlDump });
-      setStatus(`Exported ${table} → ${path}`);
+      done(`Exported ${table} → ${path}`);
     } catch (e) {
       setError(String(e));
     } finally {
@@ -2706,7 +2712,7 @@ export default function Workspace({
         csv,
         mode: "append",
       });
-      setStatus(`Imported ${n} row(s) into ${table}`);
+      done(`Imported ${n} row(s) into ${table}`);
       const tab = tabs.find((t) => t.id === `data:${table}`);
       if (tab?.kind === "data" && active === tab.id) {
         await loadTable(tab.table, tab.offset, tab.filters, tab.sort);
@@ -2771,7 +2777,7 @@ export default function Workspace({
             quoteIdent(dest),
           );
           await invoke("run_sql", { sql });
-          setStatus(`Duplicated ${table} → ${dest}`);
+          done(`Duplicated ${table} → ${dest}`);
           await loadSchema();
           openData(dest);
         } catch (e) {
@@ -2819,7 +2825,7 @@ export default function Workspace({
       } else if (tab?.kind === "structure") {
         await loadDetails(tab.table);
       }
-      setStatus("Reconnected");
+      done("Reconnected");
     } catch (e) {
       setStatus("");
       setError(`Reconnect failed: ${String(e)}`);
@@ -2942,10 +2948,10 @@ export default function Workspace({
           ),
         );
         setActive(newId);
-        setStatus(`Created table ${name}`);
+        done(`Created table ${name}`);
       } else {
         patchTableEdit(tab.id, fresh);
-        setStatus(`Updated table ${tab.table}`);
+        done(`Updated table ${tab.table}`);
       }
       await loadSchema();
     } catch (e) {
@@ -3002,9 +3008,9 @@ export default function Workspace({
           ),
         );
         setActive(newId);
-        setStatus(`Created view ${name}`);
+        done(`Created view ${name}`);
       } else {
-        setStatus(`Updated view ${name}`);
+        done(`Updated view ${name}`);
       }
       setColumnsCache((prev) => {
         const { [name]: _drop, ...rest } = prev;
@@ -3117,7 +3123,7 @@ export default function Workspace({
         );
         setActive(newId);
       }
-      setStatus(`Saved ${tab.routineKind} ${name}`);
+      done(`Saved ${tab.routineKind} ${name}`);
       await loadRoutines();
     } catch (e) {
       setError(String(e));
@@ -3134,7 +3140,7 @@ export default function Workspace({
     setStatus("");
     try {
       await invoke("run_sql", { sql: stmt });
-      setStatus(okMessage);
+      done(okMessage);
       await loadSchema();
     } catch (e) {
       setError(String(e));
@@ -3178,7 +3184,7 @@ export default function Workspace({
             node.children.map((c) => tableRef(name, c.name, engine)),
           );
         }
-        setStatus(`Dropped ${name}`);
+        done(`Dropped ${name}`);
         await loadSchema();
       },
     });
@@ -3356,7 +3362,7 @@ export default function Workspace({
       if (mysql) parts.push("SET FOREIGN_KEY_CHECKS=1;\n");
       await invoke("write_text_file", { path, contents: parts.join("\n") });
       markRan(connection.id);
-      setStatus(
+      done(
         `Dumped ${tables.length - failed}/${tables.length} table(s) → ${path}`,
       );
     } catch (e) {
@@ -3706,18 +3712,17 @@ export default function Workspace({
                 <TooltipContent>Refresh schema</TooltipContent>
               </Tooltip>
               <DropdownMenu>
-                <IconTip label="New object">
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
                     aria-label="New object"
+                    title="New object"
                     className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
                     disabled={!connection.permissions.allowDdl}
                   >
                     <Plus className="size-3" />
                   </button>
                 </DropdownMenuTrigger>
-                </IconTip>
                 <DropdownMenuContent align="end" className="w-44">
                   <DropdownMenuItem onSelect={() => openNewTable()}>
                     New table
@@ -3745,17 +3750,16 @@ export default function Workspace({
                 </DropdownMenuContent>
               </DropdownMenu>
               <DropdownMenu>
-                <IconTip label="Dump / restore">
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
                     aria-label="Dump / restore"
+                    title="Dump / restore"
                     className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
                   >
                     <Database className="size-3" />
                   </button>
                 </DropdownMenuTrigger>
-                </IconTip>
                 <DropdownMenuContent align="end" className="w-52">
                   <DropdownMenuItem onSelect={() => void dumpSchema(false)}>
                     Dump schema SQL (all tables)…
@@ -3894,18 +3898,17 @@ export default function Workspace({
                               open={menuFor === full}
                               onOpenChange={(o) => setMenuFor(o ? full : null)}
                             >
-                              <IconTip label="Table actions">
                               <DropdownMenuTrigger asChild>
                                 <button
                                   type="button"
                                   aria-label="Table actions"
+                                  title="Table actions"
                                   data-testid={`schema-menu-${c.name}`}
                                   className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-foreground data-[state=open]:bg-background data-[state=open]:text-foreground"
                                 >
                                   <MoreHorizontal className="size-3.5" />
                                 </button>
                               </DropdownMenuTrigger>
-                              </IconTip>
                               <DropdownMenuContent align="start" className="w-48">
                                 <DropdownMenuItem
                                   onSelect={() => openData(full)}
@@ -4325,13 +4328,13 @@ export default function Workspace({
                     <TooltipContent>Search data in tables (Ctrl+Shift+H)</TooltipContent>
                   </Tooltip>
                   <DropdownMenu>
-                    <IconTip label="Export / copy result">
                     <DropdownMenuTrigger asChild>
                       <Button
                         size="sm"
                         variant="ghost"
                         className={iconBtn}
                         aria-label="Export / copy result"
+                        title="Export / copy result"
                         disabled={
                           !q.result && !q.explainResult && !q.script?.length
                         }
@@ -4339,7 +4342,6 @@ export default function Workspace({
                         <Download className="size-3.5" />
                       </Button>
                     </DropdownMenuTrigger>
-                    </IconTip>
                     <DropdownMenuContent align="start" className="w-48">
                       {EXPORT_FORMATS.map((f) => (
                         <DropdownMenuItem
@@ -4529,7 +4531,7 @@ export default function Workspace({
                 ref={editorHost}
                 data-testid="sql-editor"
                 className={cn(
-                  "overflow-auto border-b border-border bg-[#0a0c10]",
+                  "overflow-auto border-b border-border bg-background",
                   (q.result || q.explainResult || q.script) && sqlVisible
                     ? "shrink-0"
                     : "min-h-0 flex-1",
@@ -5468,7 +5470,9 @@ export default function Workspace({
                     (activeTab?.kind === "sql" && q.editMeta
                       ? ` · editable (${shortTable(q.editMeta.table)})`
                       : "")
-                  : "No Data")}
+                  : activeTab?.kind === "structure" && details
+                    ? `${shortTable(activeTab.table)} · ${details.columns.length} columns`
+                    : "No Data")}
           </span>
         </div>
 
@@ -5571,7 +5575,6 @@ export default function Workspace({
             </Button>
             </IconTip>
             <DropdownMenu>
-              <IconTip label="Table actions">
               <DropdownMenuTrigger asChild>
                 <Button
                   size="sm"
@@ -5579,11 +5582,11 @@ export default function Workspace({
                   className="h-6 w-6 p-0"
                   disabled={busy}
                   aria-label="Table actions"
+                  title="Table actions"
                 >
                   <Settings className="size-3.5" />
                 </Button>
               </DropdownMenuTrigger>
-              </IconTip>
               {/* Bottom-right footer: open up + align end so the panel stays on-screen */}
               <DropdownMenuContent
                 side="top"
@@ -5702,7 +5705,7 @@ export default function Workspace({
         engine={engine}
         connectionId={connection.id}
         onClose={() => setEventOpen(false)}
-        onCreated={() => setStatus("Event created")}
+        onCreated={() => done("Event created")}
       />
       <TriggerDialog
         open={triggerOpen}
@@ -5711,7 +5714,7 @@ export default function Workspace({
         tables={Object.keys(tableKinds).filter((t) => tableKinds[t] !== "view")}
         defaultTable={selectedTable}
         onClose={() => setTriggerOpen(false)}
-        onCreated={() => setStatus("Trigger created")}
+        onCreated={() => done("Trigger created")}
       />
       <SchemaInspectorDialog
         open={schemaInspectOpen}
@@ -5731,7 +5734,7 @@ export default function Workspace({
         onClose={() => setDumpOpen(false)}
         onDone={(m) => {
           setError("");
-          setStatus(m);
+          done(m);
           markRan(connection.id);
           void loadSchema();
         }}
