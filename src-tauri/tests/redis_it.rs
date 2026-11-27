@@ -54,8 +54,18 @@ async fn set_scan_get_del() {
     assert_eq!(view.text, "ada");
     assert!(view.editable);
 
-    let page = redis::scan(&mut conn.conn, "0", &key).await.unwrap();
-    assert!(page.keys.iter().any(|k| k == &key));
+    // SCAN may return empty pages with a non-zero cursor on a populated db: follow the cursor.
+    let mut cursor = "0".to_string();
+    let mut found = false;
+    loop {
+        let page = redis::scan(&mut conn.conn, &cursor, &key).await.unwrap();
+        found |= page.keys.iter().any(|k| k == &key);
+        cursor = page.cursor;
+        if found || cursor == "0" {
+            break;
+        }
+    }
+    assert!(found, "key not found by SCAN");
 
     let (op, args) = redis::prepare(&format!("GET {key}")).unwrap();
     assert_eq!(op, OpKind::Read);
