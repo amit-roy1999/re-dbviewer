@@ -8,20 +8,10 @@ use super::permissions::Permissions;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Category {
-    pub id: String,
-    pub name: String,
-    pub sort_order: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct SavedConnection {
     pub id: String,
     pub name: String,
     pub engine: String,
-    pub category_id: Option<String>,
-    pub category_name: Option<String>,
     pub is_favorite: bool,
     pub accent_color: String,
     pub config: ConnectionConfig,
@@ -47,17 +37,11 @@ impl AppStore {
     fn migrate(&self) -> Result<(), String> {
         self.conn
             .execute_batch(
-                "CREATE TABLE IF NOT EXISTS categories (
-                    id TEXT PRIMARY KEY,
-                    name TEXT NOT NULL UNIQUE,
-                    sort_order INTEGER NOT NULL DEFAULT 0
-                );
-                CREATE TABLE IF NOT EXISTS connections (
+                "CREATE TABLE IF NOT EXISTS connections (
                     id TEXT PRIMARY KEY,
                     name TEXT NOT NULL,
                     engine TEXT NOT NULL,
                     path TEXT,
-                    category_id TEXT REFERENCES categories(id) ON DELETE SET NULL,
                     is_favorite INTEGER NOT NULL DEFAULT 0,
                     accent_color TEXT NOT NULL DEFAULT '#2563eb',
                     config_json TEXT,
@@ -67,9 +51,6 @@ impl AppStore {
             .map_err(|e| e.to_string())?;
 
         // Add new columns if upgrading from v1
-        let _ = self
-            .conn
-            .execute("ALTER TABLE connections ADD COLUMN category_id TEXT", []);
         let _ = self.conn.execute(
             "ALTER TABLE connections ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0",
             [],
@@ -122,6 +103,7 @@ impl AppStore {
 
         // Older builds had path TEXT NOT NULL (SQLite-only). Rebuild so server engines can omit path.
         self.migrate_path_nullable()?;
+        self.migrate_drop_categories()?;
 
         Ok(())
     }
@@ -147,20 +129,19 @@ impl AppStore {
                     name TEXT NOT NULL,
                     engine TEXT NOT NULL,
                     path TEXT,
-                    category_id TEXT REFERENCES categories(id) ON DELETE SET NULL,
                     is_favorite INTEGER NOT NULL DEFAULT 0,
                     accent_color TEXT NOT NULL DEFAULT '#2563eb',
                     config_json TEXT,
                     permissions_json TEXT
                  );
                  INSERT INTO connections_new (
-                    id, name, engine, path, category_id, is_favorite,
+                    id, name, engine, path, is_favorite,
                     accent_color, config_json, permissions_json
                  )
                  SELECT
                     id, name, engine,
                     NULLIF(path, ''),
-                    category_id, is_favorite,
+                    is_favorite,
                     COALESCE(NULLIF(accent_color, ''), '#2563eb'),
                     config_json, permissions_json
                  FROM connections;
@@ -170,6 +151,50 @@ impl AppStore {
             )
             .map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    /// Removed the Categories feature: rebuild `connections` without `category_id`, then drop `categories`.
+    fn migrate_drop_categories(&self) -> Result<(), String> {
+        let has_col: i64 = self
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('connections') WHERE name = 'category_id'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if has_col > 0 {
+            self.conn
+                .execute_batch(
+                    "BEGIN;
+                     CREATE TABLE connections_new (
+                        id TEXT PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        engine TEXT NOT NULL,
+                        path TEXT,
+                        is_favorite INTEGER NOT NULL DEFAULT 0,
+                        accent_color TEXT NOT NULL DEFAULT '#2563eb',
+                        config_json TEXT,
+                        permissions_json TEXT
+                     );
+                     INSERT INTO connections_new (
+                        id, name, engine, path, is_favorite,
+                        accent_color, config_json, permissions_json
+                     )
+                     SELECT
+                        id, name, engine, NULLIF(path, ''), is_favorite,
+                        COALESCE(NULLIF(accent_color, ''), '#2563eb'),
+                        config_json, permissions_json
+                     FROM connections;
+                     DROP TABLE connections;
+                     ALTER TABLE connections_new RENAME TO connections;
+                     COMMIT;",
+                )
+                .map_err(|e| e.to_string())?;
+        }
+        self.conn
+            .execute_batch("DROP TABLE IF EXISTS categories;")
+            .map_err(|e| e.to_string())
     }
 
     fn seed_starter_if_empty(&self) -> Result<(), String> {
@@ -190,8 +215,8 @@ impl AppStore {
             serde_json::to_string(&Permissions::default()).map_err(|e| e.to_string())?;
         self.conn
             .execute(
-                "INSERT INTO connections (id, name, engine, path, category_id, is_favorite, accent_color, config_json, permissions_json)
-                 VALUES (?1, ?2, 'sqlite', ?3, NULL, 1, '#2563eb', ?4, ?5)",
+                "INSERT INTO connections (id, name, engine, path, is_favorite, accent_color, config_json, permissions_json)
+                 VALUES (?1, ?2, 'sqlite', ?3, 1, '#2563eb', ?4, ?5)",
                 params![
                     id,
                     "Starter SQLite",
@@ -205,10 +230,10 @@ impl AppStore {
     }
 
     fn map_row(r: &rusqlite::Row<'_>) -> Result<SavedConnection, rusqlite::Error> {
-        let config_json: Option<String> = r.get(6)?;
-        let permissions_json: Option<String> = r.get(7)?;
-        let path: Option<String> = r.get(8)?;
-        let accent: Option<String> = r.get(9)?;
+        let config_json: Option<String> = r.get(4)?;
+        let permissions_json: Option<String> = r.get(5)?;
+        let path: Option<String> = r.get(6)?;
+        let accent: Option<String> = r.get(7)?;
         let config = if let Some(j) = config_json.filter(|s| !s.is_empty()) {
             serde_json::from_str(&j).unwrap_or_default()
         } else if let Some(p) = path {
@@ -220,13 +245,11 @@ impl AppStore {
             .as_deref()
             .and_then(|j| serde_json::from_str(j).ok())
             .unwrap_or_default();
-        let fav: i64 = r.get(5)?;
+        let fav: i64 = r.get(3)?;
         Ok(SavedConnection {
             id: r.get(0)?,
             name: r.get(1)?,
             engine: r.get(2)?,
-            category_id: r.get(3)?,
-            category_name: r.get(4)?,
             is_favorite: fav != 0,
             accent_color: accent
                 .filter(|s| !s.is_empty())
@@ -240,11 +263,10 @@ impl AppStore {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT c.id, c.name, c.engine, c.category_id, cat.name,
+                "SELECT c.id, c.name, c.engine,
                         c.is_favorite, c.config_json, c.permissions_json, c.path,
                         c.accent_color
                  FROM connections c
-                 LEFT JOIN categories cat ON cat.id = c.category_id
                  ORDER BY c.is_favorite DESC, c.name COLLATE NOCASE",
             )
             .map_err(|e| e.to_string())?;
@@ -258,11 +280,10 @@ impl AppStore {
     pub fn get(&self, id: &str) -> Result<SavedConnection, String> {
         self.conn
             .query_row(
-                "SELECT c.id, c.name, c.engine, c.category_id, cat.name,
+                "SELECT c.id, c.name, c.engine,
                         c.is_favorite, c.config_json, c.permissions_json, c.path,
                         c.accent_color
                  FROM connections c
-                 LEFT JOIN categories cat ON cat.id = c.category_id
                  WHERE c.id = ?1",
                 params![id],
                 Self::map_row,
@@ -274,7 +295,6 @@ impl AppStore {
         &self,
         name: &str,
         engine: &str,
-        category_id: Option<&str>,
         is_favorite: bool,
         accent_color: &str,
         config: &ConnectionConfig,
@@ -289,14 +309,13 @@ impl AppStore {
         let accent = normalize_accent(accent_color);
         self.conn
             .execute(
-                "INSERT INTO connections (id, name, engine, path, category_id, is_favorite, accent_color, config_json, permissions_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                "INSERT INTO connections (id, name, engine, path, is_favorite, accent_color, config_json, permissions_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![
                     id,
                     name,
                     engine,
                     path,
-                    category_id,
                     if is_favorite { 1 } else { 0 },
                     accent,
                     cfg_json,
@@ -312,7 +331,6 @@ impl AppStore {
         id: &str,
         name: &str,
         engine: &str,
-        category_id: Option<&str>,
         is_favorite: bool,
         accent_color: &str,
         config: &ConnectionConfig,
@@ -325,13 +343,12 @@ impl AppStore {
         let n = self
             .conn
             .execute(
-                "UPDATE connections SET name=?1, engine=?2, path=?3, category_id=?4,
-                 is_favorite=?5, accent_color=?6, config_json=?7, permissions_json=?8 WHERE id=?9",
+                "UPDATE connections SET name=?1, engine=?2, path=?3,
+                 is_favorite=?4, accent_color=?5, config_json=?6, permissions_json=?7 WHERE id=?8",
                 params![
                     name,
                     engine,
                     config.path.as_deref().filter(|p| !p.is_empty()),
-                    category_id,
                     if is_favorite { 1 } else { 0 },
                     accent,
                     cfg_json,
@@ -363,74 +380,6 @@ impl AppStore {
     pub fn delete(&self, id: &str) -> Result<(), String> {
         self.conn
             .execute("DELETE FROM connections WHERE id = ?1", params![id])
-            .map_err(|e| e.to_string())?;
-        Ok(())
-    }
-
-    pub fn list_categories(&self) -> Result<Vec<Category>, String> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id, name, sort_order FROM categories ORDER BY sort_order, name")
-            .map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map([], |r| {
-                Ok(Category {
-                    id: r.get(0)?,
-                    name: r.get(1)?,
-                    sort_order: r.get(2)?,
-                })
-            })
-            .map_err(|e| e.to_string())?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())
-    }
-
-    pub fn save_category(&self, name: &str) -> Result<Category, String> {
-        let id = Uuid::new_v4().to_string();
-        let sort: i64 = self
-            .conn
-            .query_row(
-                "SELECT COALESCE(MAX(sort_order), 0) + 1 FROM categories",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap_or(1);
-        self.conn
-            .execute(
-                "INSERT INTO categories (id, name, sort_order) VALUES (?1, ?2, ?3)",
-                params![id, name.trim(), sort],
-            )
-            .map_err(|e| e.to_string())?;
-        Ok(Category {
-            id,
-            name: name.trim().to_string(),
-            sort_order: sort,
-        })
-    }
-
-    pub fn rename_category(&self, id: &str, name: &str) -> Result<(), String> {
-        let n = self
-            .conn
-            .execute(
-                "UPDATE categories SET name = ?1 WHERE id = ?2",
-                params![name.trim(), id],
-            )
-            .map_err(|e| e.to_string())?;
-        if n == 0 {
-            return Err("category not found".into());
-        }
-        Ok(())
-    }
-
-    pub fn delete_category(&self, id: &str) -> Result<(), String> {
-        self.conn
-            .execute(
-                "UPDATE connections SET category_id = NULL WHERE category_id = ?1",
-                params![id],
-            )
-            .map_err(|e| e.to_string())?;
-        self.conn
-            .execute("DELETE FROM categories WHERE id = ?1", params![id])
             .map_err(|e| e.to_string())?;
         Ok(())
     }
@@ -484,7 +433,90 @@ fn create_starter_db(path: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::validate_engine;
+    use super::{validate_engine, AppStore};
+    use rusqlite::Connection;
+    use std::path::PathBuf;
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("redb-appstore-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn seed_old(dir: &PathBuf, path_decl: &str) {
+        let c = Connection::open(dir.join("app.sqlite")).unwrap();
+        c.execute_batch(&format!(
+            "CREATE TABLE categories (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, sort_order INTEGER NOT NULL DEFAULT 0);
+             INSERT INTO categories VALUES ('cat1', 'Work', 1);
+             CREATE TABLE connections (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, engine TEXT NOT NULL, path {path_decl},
+                category_id TEXT REFERENCES categories(id) ON DELETE SET NULL,
+                is_favorite INTEGER NOT NULL DEFAULT 0,
+                accent_color TEXT NOT NULL DEFAULT '#2563eb', config_json TEXT, permissions_json TEXT);
+             INSERT INTO connections VALUES ('c1', 'Mine', 'sqlite', '/x/y.db', 'cat1', 1, '#ff0000',
+                '{{\"path\":\"/x/y.db\"}}', '{{}}');"
+        ))
+        .unwrap();
+    }
+
+    fn assert_migrated(dir: &PathBuf) {
+        let store = AppStore::open(dir.clone()).unwrap();
+        let n = |sql: &str| -> i64 { store.conn.query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(n("SELECT COUNT(*) FROM pragma_table_info('connections') WHERE name='category_id'"), 0);
+        assert_eq!(n("SELECT COUNT(*) FROM sqlite_master WHERE name='categories'"), 0);
+        let row: (String, String, String, Option<String>, i64, String, Option<String>, Option<String>) = store
+            .conn
+            .query_row(
+                "SELECT id, name, engine, path, is_favorite, accent_color, config_json, permissions_json FROM connections WHERE id='c1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
+            )
+            .unwrap();
+        assert_eq!(row.0, "c1");
+        assert_eq!(row.1, "Mine");
+        assert_eq!(row.2, "sqlite");
+        assert_eq!(row.3.as_deref(), Some("/x/y.db"));
+        assert_eq!(row.4, 1);
+        assert_eq!(row.5, "#ff0000");
+        assert!(row.6.unwrap().contains("/x/y.db"));
+        assert!(row.7.is_some());
+        assert_eq!(store.list().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn drops_categories_from_not_null_path_schema() {
+        let d = tmp("a");
+        seed_old(&d, "TEXT NOT NULL");
+        assert_migrated(&d);
+        assert_migrated(&d); // second open is a no-op
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn drops_categories_from_nullable_path_schema() {
+        let d = tmp("b");
+        seed_old(&d, "TEXT");
+        assert_migrated(&d);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn fresh_db_has_no_categories() {
+        let d = tmp("c");
+        let store = AppStore::open(d.clone()).unwrap();
+        let n: i64 = store
+            .conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM pragma_table_info('connections') WHERE name='category_id') + (SELECT COUNT(*) FROM sqlite_master WHERE name='categories')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 0);
+        drop(store);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn accepts_every_persisted_engine() {

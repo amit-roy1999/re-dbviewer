@@ -1092,8 +1092,6 @@ mod tests {
             id: "test".into(),
             name: "test".into(),
             engine: engine.into(),
-            category_id: None,
-            category_name: None,
             is_favorite: false,
             accent_color: "#2563eb".into(),
             config,

@@ -8,7 +8,7 @@ use db::{
     fake_data::{FakeDataPlan, FakeDataResult},
     keyring_store,
     vault::{self, VaultStatus},
-    test_engine, AppStore, Category, ConnectionConfig, Permissions, QueryResult, SavedConnection,
+    test_engine, AppStore, ConnectionConfig, Permissions, QueryResult, SavedConnection,
     SchemaNode, SessionState, TableDetails, TableFilter, TableSort,
 };
 use std::sync::Mutex;
@@ -107,7 +107,6 @@ fn persist_secured(
     id: &str,
     name: &str,
     engine: &str,
-    category_id: Option<&str>,
     is_favorite: bool,
     accent: &str,
     config: ConnectionConfig,
@@ -118,7 +117,6 @@ fn persist_secured(
         id,
         name,
         engine,
-        category_id,
         is_favorite,
         accent,
         &secured,
@@ -143,7 +141,6 @@ fn migrate_legacy_plaintext(
         &c.id,
         &c.name,
         &c.engine,
-        c.category_id.as_deref(),
         c.is_favorite,
         &c.accent_color,
         c.config.clone(),
@@ -169,51 +166,10 @@ fn list_connections(state: State<'_, AppState>) -> Result<Vec<SavedConnection>, 
 }
 
 #[tauri::command]
-fn list_categories(state: State<'_, AppState>) -> Result<Vec<Category>, String> {
-    state
-        .store
-        .lock()
-        .map_err(|e| e.to_string())?
-        .list_categories()
-}
-
-#[tauri::command]
-fn save_category(state: State<'_, AppState>, name: String) -> Result<Category, String> {
-    state
-        .store
-        .lock()
-        .map_err(|e| e.to_string())?
-        .save_category(&name)
-}
-
-#[tauri::command]
-fn rename_category(
-    state: State<'_, AppState>,
-    id: String,
-    name: String,
-) -> Result<(), String> {
-    state
-        .store
-        .lock()
-        .map_err(|e| e.to_string())?
-        .rename_category(&id, &name)
-}
-
-#[tauri::command]
-fn delete_category(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    state
-        .store
-        .lock()
-        .map_err(|e| e.to_string())?
-        .delete_category(&id)
-}
-
-#[tauri::command]
 fn save_connection(
     state: State<'_, AppState>,
     name: String,
     engine: String,
-    category_id: Option<String>,
     is_favorite: bool,
     accent_color: Option<String>,
     config: ConnectionConfig,
@@ -224,7 +180,6 @@ fn save_connection(
     let mut saved = store.save(
         &name,
         &engine,
-        category_id.as_deref(),
         is_favorite,
         accent,
         &ConnectionConfig {
@@ -240,7 +195,6 @@ fn save_connection(
         &saved.id,
         &name,
         &engine,
-        category_id.as_deref(),
         is_favorite,
         accent,
         config.clone(),
@@ -261,7 +215,6 @@ fn duplicate_connection(state: State<'_, AppState>, id: String) -> Result<SavedC
         state,
         format!("{} (copy)", src.name),
         src.engine.clone(),
-        src.category_id.clone(),
         false,
         Some(src.accent_color.clone()),
         src.config.clone(),
@@ -275,7 +228,6 @@ fn update_connection(
     id: String,
     name: String,
     engine: String,
-    category_id: Option<String>,
     is_favorite: bool,
     accent_color: Option<String>,
     config: ConnectionConfig,
@@ -296,7 +248,6 @@ fn update_connection(
         &id,
         &name,
         &engine,
-        category_id.as_deref(),
         is_favorite,
         accent_color.as_deref().unwrap_or("#2563eb"),
         cfg,
@@ -357,7 +308,6 @@ fn clear_connection_password(
         &id,
         &conn.name,
         &conn.engine,
-        conn.category_id.as_deref(),
         conn.is_favorite,
         &conn.accent_color,
         &conn.config,
@@ -627,10 +577,6 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             list_connections,
-            list_categories,
-            save_category,
-            rename_category,
-            delete_category,
             save_connection,
             update_connection,
             set_favorite,

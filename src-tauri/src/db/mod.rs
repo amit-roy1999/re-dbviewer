@@ -10,7 +10,7 @@ mod transfer;
 mod tunnel;
 mod types;
 
-pub use app_store::{AppStore, Category, SavedConnection};
+pub use app_store::{AppStore, SavedConnection};
 pub use config::ConnectionConfig;
 pub use secrets as keyring_store;
 pub use engines::mongo;
