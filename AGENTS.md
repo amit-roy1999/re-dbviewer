@@ -20,6 +20,12 @@ Single source of truth for every coding agent (Claude Code, Cursor, Codex, Copil
 - Run the relevant tests before calling work done; report failures plainly.
 - Never commit secrets, `.env`, or the vault.
 
+**Use the machine's resources (fast box: 16 cores, 22 GB RAM) — without crashing it**
+- Run independent work in parallel (separate background scripts/jobs, parallel tool calls, subagents): e.g. `npm test`, `npm run test:rust`, `npm run build`, and DB seeding for different engines don't depend on each other.
+- Guardrails: at most ~4 heavy jobs at once (cargo/rustc builds, Playwright, big seeds, `npm ci`); never two builds on the same `target/` or `node_modules`; keep ≥ 4 GB RAM and ≥ 2 cores free. Check `free -g` and `uptime` before launching a burst, and stagger if memory available < 6 GB or load > 12.
+- Cap tools that spawn their own workers (`cargo -j N`, `vitest --maxWorkers`, Playwright `--workers`) when running them side by side; long jobs go to the background and write logs to files.
+- If the system gets sluggish, stop launching, let jobs finish, then continue — never kill unrelated user processes.
+
 **Tauri / Rust**
 - Tauri v2 APIs only — no v1 patterns.
 - Every new `#[tauri::command]` must be added to `generate_handler![]` in `lib.rs` and get a typed wrapper in `src/lib/*Api.ts` (see `mongoApi.ts`, `redisApi.ts`).
