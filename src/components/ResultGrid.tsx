@@ -25,6 +25,7 @@ import type {
   ForeignKeyInfo,
   QueryResult,
   TableFilter,
+  ColumnValuesLoader,
   TableSort,
   UniqueValue,
 } from "@/types";
@@ -40,7 +41,9 @@ import {
   resultToInserts,
   resultToJson,
   resultToMarkdown,
+  resultToTsv,
 } from "@/lib/resultExport";
+import { csvFromResult } from "@/lib/csvFromResult";
 import {
   bytesToHexDump,
   bytesToImageDataUrl,
@@ -50,7 +53,7 @@ import { formatCellDisplay, formatCellPreview } from "@/lib/cellFormat";
 import { classifyGeo } from "@/lib/geoPreview";
 import { ColumnCopyDialog } from "@/components/ColumnCopyDialog";
 import { UniqueValuesDialog } from "@/components/UniqueValuesDialog";
-import { buildInClause } from "@/lib/columnCopy";
+import { COLUMN_VALUES_LIMIT, buildInClause } from "@/lib/columnCopy";
 import { notify } from "@/lib/notify";
 import { fkForColumn, fkTargetFromRow } from "@/lib/fkNavigate";
 
@@ -84,7 +87,20 @@ type Props = {
   /** Distinct values (with counts) for a column; enables "Show unique values…". */
   onLoadUnique?: (column: string) => Promise<UniqueValue[]>;
   onAddFilterValue?: (column: string, value: unknown) => void;
+  /** Loads every value of a column from the table; enables "Copy all values in table…". */
+  onLoadColumnValues?: ColumnValuesLoader;
+  onSortTo?: (column: string, dir: "asc" | "desc" | null) => void;
+  onHideColumn?: (column: string) => void;
+  onResetLayout?: () => void;
+  onFilterColumn?: (column: string) => void;
+  onSetNull?: (rowIndex: number, column: string) => void;
 };
+
+const MENU_ITEM =
+  "flex w-full items-center rounded px-2 py-1.5 text-left text-xs hover:bg-muted";
+const MENU_SEP = "my-1 h-px bg-border";
+const FIXED_WIDTH = 160;
+const clampWidth = (w: number) => Math.min(800, Math.max(60, Math.round(w)));
 
 const STATEMENT_ENGINES = ["sqlite", "postgres", "mysql", "mariadb", "mssql"];
 
@@ -125,6 +141,7 @@ type ContextMenuState =
       y: number;
       columnName: string;
       values: unknown[];
+      width: number;
     };
 
 function metaFor(columnsMeta: ColumnInfo[] | null | undefined, name: string) {
@@ -198,6 +215,12 @@ function ResultGridInner({
   onLoadReferenced,
   onLoadUnique,
   onAddFilterValue,
+  onLoadColumnValues,
+  onSortTo,
+  onHideColumn,
+  onResetLayout,
+  onFilterColumn,
+  onSetNull,
 }: Props) {
   const allCols = result.columns.map((name, index) => ({ name, index }));
   const cols = allCols.filter((c) => !hiddenColumns.includes(c.name));
@@ -208,7 +231,34 @@ function ResultGridInner({
   const [hexView, setHexView] = useState<string | null>(null);
   const [imageView, setImageView] = useState<string | null>(null);
   const [geoView, setGeoView] = useState<string | null>(null);
-  const [copyDlg, setCopyDlg] = useState<{ column: string; values: unknown[] } | null>(null);
+  const [copyDlg, setCopyDlg] = useState<{
+    column: string;
+    values: unknown[];
+    source: "loaded" | "all";
+  } | null>(null);
+  const [colWidths, setColWidths] = useState<Record<string, number>>({});
+  const drag = useRef<{ name: string; startX: number; startW: number } | null>(null);
+  const colKey = result.columns.join("\u0000");
+  useEffect(() => {
+    setColWidths({});
+  }, [colKey]);
+  const wStyle = (name: string) => {
+    const w = colWidths[name];
+    return w ? { width: w, minWidth: w, maxWidth: w } : undefined;
+  };
+  const fitWidth = (name: string) => {
+    const meta = metaFor(columnsMeta, name);
+    const idx = result.columns.indexOf(name);
+    let max = name.length + (meta?.dataType ? meta.dataType.length + 1 : 0);
+    for (const row of result.rows.slice(0, 200)) {
+      max = Math.max(max, cellToText(row[idx]).length);
+    }
+    return Math.min(600, Math.max(80, Math.ceil(max * 7.2) + 24));
+  };
+  const setAllWidths = (w: (name: string) => number) => {
+    setColWidths(Object.fromEntries(cols.map((c) => [c.name, w(c.name)])));
+    setContextMenu(null);
+  };
   const [uniqueDlg, setUniqueDlg] = useState<{ column: string } | null>(null);
   const [fkPeek, setFkPeek] = useState<FkPeekState | null>(null);
   const peekGen = useRef(0);
@@ -332,7 +382,10 @@ function ResultGridInner({
   };
 
   /** Copy a subset of rows (visible columns only) as JSON / Markdown / INSERTs. */
-  const copyRowsAs = (fmt: "json" | "markdown" | "inserts", rows: unknown[][]) => {
+  const copyRowsAs = (
+    fmt: "json" | "markdown" | "inserts" | "tsv" | "csv",
+    rows: unknown[][],
+  ) => {
     const subset: QueryResult = {
       columns: cols.map((c) => c.name),
       rows: rows.map((r) => cols.map((c) => r[c.index])),
@@ -343,11 +396,15 @@ function ResultGridInner({
         ? resultToJson(subset)
         : fmt === "markdown"
           ? resultToMarkdown(subset)
-          : resultToInserts(
-              subset,
-              exportContext?.table ?? "table_name",
-              exportContext?.engine ?? "sqlite",
-            );
+          : fmt === "tsv"
+            ? resultToTsv(subset)
+            : fmt === "csv"
+              ? csvFromResult(subset)
+              : resultToInserts(
+                  subset,
+                  exportContext?.table ?? "table_name",
+                  exportContext?.engine ?? "sqlite",
+                );
     handleCopy(text);
   };
 
@@ -359,6 +416,8 @@ function ResultGridInner({
           ["json", "JSON"],
           ["markdown", "Markdown"],
           ["inserts", "INSERTs"],
+          ["tsv", "TSV (Excel)"],
+          ["csv", "CSV"],
         ] as const
       ).map(([fmt, label]) => (
         <button
@@ -413,7 +472,11 @@ function ResultGridInner({
 
   return (
     <div data-testid="result-grid" className="min-h-0 flex-1 overflow-auto">
-      <Table className="border-separate border-spacing-0">
+      <Table
+        className="border-separate border-spacing-0"
+        // Once any column has an explicit width, size the table to its columns instead of stretching to 100%.
+        style={Object.keys(colWidths).length > 0 ? { width: "max-content" } : undefined}
+      >
         <TableHeader>
           <TableRow className="hover:bg-transparent">
             <TableHead className="sticky top-0 z-10 w-10 border-b bg-muted/95 px-2 text-center font-mono text-xs text-muted-foreground">
@@ -426,9 +489,10 @@ function ResultGridInner({
                 <TableHead
                   key={c.name}
                   className={cn(
-                    "sticky top-0 z-10 border-b bg-muted/95 px-3 font-normal",
+                    "sticky top-0 z-10 relative border-b bg-muted/95 px-3 font-normal",
                     onSort && "cursor-pointer select-none hover:bg-muted",
                   )}
+                  style={wStyle(c.name)}
                   aria-sort={active ? (sort?.desc ? "descending" : "ascending") : "none"}
                   onClick={() => onSort?.(c.name)}
                   onContextMenu={(e) => {
@@ -440,6 +504,7 @@ function ResultGridInner({
                       y: e.clientY,
                       columnName: c.name,
                       values,
+                      width: e.currentTarget.offsetWidth,
                     });
                   }}
                 >
@@ -472,6 +537,46 @@ function ResultGridInner({
                       )
                     ) : null}
                   </Label>
+                  <span
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label={`Resize column ${c.name}`}
+                    data-testid={`col-resize-${c.name}`}
+                    className="absolute right-0 top-0 h-full w-1.5 cursor-col-resize select-none touch-none hover:bg-primary/40"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      e.preventDefault();
+                    }}
+                    onContextMenu={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      setColWidths((p) => ({ ...p, [c.name]: fitWidth(c.name) }));
+                    }}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      e.preventDefault();
+                      e.currentTarget.setPointerCapture?.(e.pointerId);
+                      drag.current = {
+                        name: c.name,
+                        startX: e.clientX,
+                        startW:
+                          colWidths[c.name] ??
+                          (e.currentTarget.parentElement?.offsetWidth || FIXED_WIDTH),
+                      };
+                    }}
+                    onPointerMove={(e) => {
+                      const d = drag.current;
+                      if (!d) return;
+                      const w = clampWidth(d.startW + e.clientX - d.startX);
+                      setColWidths((p) => ({ ...p, [d.name]: w }));
+                    }}
+                    onPointerUp={() => {
+                      drag.current = null;
+                    }}
+                    onPointerCancel={() => {
+                      drag.current = null;
+                    }}
+                  />
                 </TableHead>
               );
             })}
@@ -523,13 +628,16 @@ function ResultGridInner({
                 return (
                   <TableCell
                     key={`${i}-${c.name}`}
+                    style={wStyle(c.name)}
                     className={cn(
-                      "group/fk relative max-w-80 border-b border-border/60 px-3 py-1.5 font-mono text-xs",
+                      "group/fk relative max-w-80 overflow-hidden text-ellipsis whitespace-nowrap border-b border-border/60 px-3 py-1.5 font-mono text-xs",
                       isActive && "bg-primary/15",
                       queued !== undefined && "bg-amber-500/25",
                     )}
                     onContextMenu={(e) => {
                       e.preventDefault();
+                      // Without this the row's onContextMenu (a parent) runs next and replaces the cell menu.
+                      e.stopPropagation();
                       setContextMenu({
                         kind: "cell",
                         x: e.clientX,
@@ -720,6 +828,7 @@ function ResultGridInner({
               {cols.map((c) => (
                 <TableCell
                   key={`draft-${c.name}`}
+                  style={wStyle(c.name)}
                   className="border-b border-border/60 p-0"
                 >
                   <input
@@ -864,6 +973,22 @@ function ResultGridInner({
                   onClick={() => promptCellEdit(contextMenu.rowIndex, contextMenu.columnName, contextMenu.value)}
                 >
                   Edit cell
+                </button>
+              ) : null}
+              {onSetNull &&
+              !metaFor(columnsMeta, contextMenu.columnName)?.isPk &&
+              metaFor(columnsMeta, contextMenu.columnName)?.nullable !== false &&
+              (contextMenu.row[allCols.find((c) => c.name === contextMenu.columnName)?.index ?? -1] ??
+                null) !== null ? (
+                <button
+                  type="button" role="menuitem"
+                  className={MENU_ITEM}
+                  onClick={() => {
+                    onSetNull(contextMenu.rowIndex, contextMenu.columnName);
+                    setContextMenu(null);
+                  }}
+                >
+                  Set as NULL
                 </button>
               ) : null}
               {resolveFkTarget(contextMenu.columnName, contextMenu.row) &&
@@ -1013,12 +1138,32 @@ function ResultGridInner({
                 type="button" role="menuitem"
                 className="flex w-full items-center rounded px-2 py-1.5 text-left text-xs hover:bg-muted"
                 onClick={() => {
-                  setCopyDlg({ column: contextMenu.columnName, values: contextMenu.values });
+                  setCopyDlg({
+                    column: contextMenu.columnName,
+                    values: contextMenu.values,
+                    source: "loaded",
+                  });
                   setContextMenu(null);
                 }}
               >
                 Custom copy…
               </button>
+              {onLoadColumnValues ? (
+                <button
+                  type="button" role="menuitem"
+                  className={MENU_ITEM}
+                  onClick={() => {
+                    setCopyDlg({
+                      column: contextMenu.columnName,
+                      values: contextMenu.values,
+                      source: "all",
+                    });
+                    setContextMenu(null);
+                  }}
+                >
+                  Copy all values in table…
+                </button>
+              ) : null}
               {onLoadUnique ? (
                 <button
                   type="button" role="menuitem"
@@ -1029,6 +1174,124 @@ function ResultGridInner({
                   }}
                 >
                   Show unique values…
+                </button>
+              ) : null}
+              {onSortTo ? (
+                <>
+                  <div className={MENU_SEP} />
+                  {(
+                    [
+                      ["asc", "Sort ascending"],
+                      ["desc", "Sort descending"],
+                    ] as const
+                  ).map(([dir, label]) => {
+                    const on =
+                      sort?.column === contextMenu.columnName && sort.desc === (dir === "desc");
+                    return (
+                      <button
+                        key={dir}
+                        type="button"
+                        role="menuitem"
+                        className={MENU_ITEM}
+                        onClick={() => {
+                          onSortTo(contextMenu.columnName, dir);
+                          setContextMenu(null);
+                        }}
+                      >
+                        {on ? "✓ " : ""}
+                        {label}
+                      </button>
+                    );
+                  })}
+                  {sort?.column === contextMenu.columnName ? (
+                    <button
+                      type="button" role="menuitem"
+                      className={MENU_ITEM}
+                      onClick={() => {
+                        onSortTo(contextMenu.columnName, null);
+                        setContextMenu(null);
+                      }}
+                    >
+                      Clear sort
+                    </button>
+                  ) : null}
+                </>
+              ) : null}
+              <div className={MENU_SEP} />
+              <button
+                type="button" role="menuitem"
+                className={MENU_ITEM}
+                onClick={() => {
+                  const w = clampWidth(
+                    colWidths[contextMenu.columnName] || contextMenu.width || FIXED_WIDTH,
+                  );
+                  setAllWidths(() => w);
+                }}
+              >
+                Resize all columns to match
+              </button>
+              <button
+                type="button" role="menuitem"
+                className={MENU_ITEM}
+                onClick={() => setAllWidths(fitWidth)}
+              >
+                Resize all columns to fit content
+              </button>
+              <button
+                type="button" role="menuitem"
+                className={MENU_ITEM}
+                onClick={() => setAllWidths(() => FIXED_WIDTH)}
+              >
+                Resize all columns to fixed width
+              </button>
+              <button
+                type="button" role="menuitem"
+                className={MENU_ITEM}
+                onClick={() => {
+                  setColWidths({});
+                  onResetLayout?.();
+                  setContextMenu(null);
+                }}
+              >
+                Reset layout
+              </button>
+              {onHideColumn || (hiddenColumns.length > 0 && onResetLayout) || onFilterColumn ? (
+                <div className={MENU_SEP} />
+              ) : null}
+              {onHideColumn ? (
+                <button
+                  type="button" role="menuitem"
+                  className={MENU_ITEM}
+                  onClick={() => {
+                    onHideColumn(contextMenu.columnName);
+                    setContextMenu(null);
+                  }}
+                >
+                  Hide "{contextMenu.columnName}"
+                </button>
+              ) : null}
+              {hiddenColumns.length > 0 && onResetLayout ? (
+                <button
+                  type="button" role="menuitem"
+                  className={MENU_ITEM}
+                  onClick={() => {
+                    onResetLayout();
+                    setContextMenu(null);
+                  }}
+                >
+                  Show all columns ({hiddenColumns.length} hidden)
+                </button>
+              ) : null}
+              {onFilterColumn ? (
+                <button
+                  type="button" role="menuitem"
+                  className={MENU_ITEM}
+                  onClick={() => {
+                    onFilterColumn(contextMenu.columnName);
+                    setContextMenu(null);
+                  }}
+                >
+                  Filter by this column
                 </button>
               ) : null}
               {exportButtons(result.rows, "all rows")}
@@ -1043,6 +1306,12 @@ function ResultGridInner({
         column={copyDlg?.column ?? ""}
         values={copyDlg?.values ?? []}
         engine={exportContext?.engine}
+        initialSource={copyDlg?.source}
+        loadAll={
+          onLoadColumnValues && copyDlg
+            ? (mode) => onLoadColumnValues(copyDlg.column, mode, COLUMN_VALUES_LIMIT)
+            : undefined
+        }
       />
       {onLoadUnique ? (
         <UniqueValuesDialog

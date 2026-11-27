@@ -111,3 +111,130 @@ describe("ResultGrid column menu", () => {
     expect(onAddFilterValue).toHaveBeenCalledWith("name", "Alan");
   });
 });
+
+describe("ResultGrid column menu extras", () => {
+  afterEach(cleanup);
+  const openMenu = () => fireEvent.contextMenu(screen.getByText("name"));
+  const item = (name: string | RegExp) => screen.getByRole("menuitem", { name });
+  const none = (name: string | RegExp) =>
+    expect(screen.queryByRole("menuitem", { name })).toBeNull();
+
+  it("hides optional items without their props", () => {
+    render(<ResultGrid result={sampleResult} />);
+    openMenu();
+    none(/Sort ascending/);
+    none(/^Hide/);
+    none("Filter by this column");
+    none("Copy all values in table…");
+    none(/^Show all columns/);
+    expect(item("Reset layout")).toBeInTheDocument();
+    expect(item("Resize all columns to fit content")).toBeInTheDocument();
+  });
+
+  it("sort / hide / filter / show-all call their handlers", async () => {
+    const onSortTo = vi.fn();
+    const onHideColumn = vi.fn();
+    const onFilterColumn = vi.fn();
+    const onResetLayout = vi.fn();
+    render(
+      <ResultGrid
+        result={sampleResult}
+        sort={{ column: "name", desc: false }}
+        hiddenColumns={["x"]}
+        onSortTo={onSortTo}
+        onHideColumn={onHideColumn}
+        onFilterColumn={onFilterColumn}
+        onResetLayout={onResetLayout}
+      />,
+    );
+    openMenu();
+    await userEvent.click(item("Sort descending"));
+    expect(onSortTo).toHaveBeenCalledWith("name", "desc");
+    openMenu();
+    await userEvent.click(item(/Sort ascending/));
+    expect(onSortTo).toHaveBeenCalledWith("name", "asc");
+    openMenu();
+    await userEvent.click(item("Clear sort"));
+    expect(onSortTo).toHaveBeenCalledWith("name", null);
+    openMenu();
+    await userEvent.click(item('Hide "name"'));
+    expect(onHideColumn).toHaveBeenCalledWith("name");
+    openMenu();
+    await userEvent.click(item("Filter by this column"));
+    expect(onFilterColumn).toHaveBeenCalledWith("name");
+    openMenu();
+    await userEvent.click(item("Show all columns (1 hidden)"));
+    expect(onResetLayout).toHaveBeenCalledTimes(1);
+  });
+
+  it("resizes columns and resets layout", async () => {
+    const onResetLayout = vi.fn();
+    render(<ResultGrid result={sampleResult} onResetLayout={onResetLayout} />);
+    const th = () => screen.getByText("name").closest("th")!;
+    openMenu();
+    await userEvent.click(item("Resize all columns to fixed width"));
+    expect(th().style.width).toBe("160px");
+    openMenu();
+    await userEvent.click(item("Resize all columns to fit content"));
+    expect(parseInt(th().style.width)).toBeGreaterThanOrEqual(80);
+    openMenu();
+    await userEvent.click(item("Reset layout"));
+    expect(th().style.width).toBe("");
+    expect(onResetLayout).toHaveBeenCalled();
+  });
+
+  it("Copy all values in table opens the dialog and loads all", async () => {
+    const onLoadColumnValues = vi
+      .fn()
+      .mockResolvedValue({ values: ["a", "b"], truncated: false });
+    render(<ResultGrid result={sampleResult} onLoadColumnValues={onLoadColumnValues} />);
+    openMenu();
+    await userEvent.click(item("Copy all values in table…"));
+    await waitFor(() =>
+      expect(onLoadColumnValues).toHaveBeenCalledWith("name", "all", 100000),
+    );
+    expect(screen.getByTestId("column-copy-preview")).toBeInTheDocument();
+  });
+
+  it("Copy all rows as TSV / CSV include the header", async () => {
+    render(<ResultGrid result={sampleResult} />);
+    openMenu();
+    await userEvent.click(item("Copy all rows as TSV (Excel)"));
+    expect(invoke).toHaveBeenCalledWith("write_clipboard", {
+      text: "id\tname\n1\tAda\n2\tAlan",
+    });
+    openMenu();
+    await userEvent.click(item("Copy all rows as CSV"));
+    expect(invoke).toHaveBeenCalledWith("write_clipboard", {
+      text: "id,name\n1,Ada\n2,Alan",
+    });
+  });
+});
+
+describe("ResultGrid Set as NULL", () => {
+  afterEach(cleanup);
+  const meta = (pk: boolean) => [
+    { name: "id", dataType: "int", nullable: false, defaultValue: null, isPk: pk },
+    { name: "name", dataType: "text", nullable: true, defaultValue: null, isPk: false },
+  ];
+
+  it("calls onSetNull for a nullable non-PK cell", async () => {
+    const onSetNull = vi.fn();
+    render(<ResultGrid result={sampleResult} columnsMeta={meta(true)} onSetNull={onSetNull} />);
+    fireEvent.contextMenu(screen.getByText("Alan"));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Set as NULL" }));
+    expect(onSetNull).toHaveBeenCalledWith(1, "name");
+  });
+
+  it("is hidden for PK columns and without the prop", () => {
+    const { unmount } = render(
+      <ResultGrid result={sampleResult} columnsMeta={meta(true)} onSetNull={vi.fn()} />,
+    );
+    fireEvent.contextMenu(screen.getByText("Ada").closest("tr")!.querySelectorAll("td")[1]);
+    expect(screen.queryByRole("menuitem", { name: "Set as NULL" })).toBeNull();
+    unmount();
+    render(<ResultGrid result={sampleResult} columnsMeta={meta(false)} />);
+    fireEvent.contextMenu(screen.getByText("Ada"));
+    expect(screen.queryByRole("menuitem", { name: "Set as NULL" })).toBeNull();
+  });
+});
