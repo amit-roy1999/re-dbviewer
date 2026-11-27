@@ -55,7 +55,6 @@ export function EerDiagram({
   const [model, setModel] = useState<EerModel | null>(null);
   const [baseline, setBaseline] = useState<EerModel | null>(null);
   const [error, setError] = useState("");
-  const [msg, setMsg] = useState("");
   const [loading, setLoading] = useState(false);
   const [showIssues, setShowIssues] = useState(false);
   const [showDdl, setShowDdl] = useState(false);
@@ -168,7 +167,6 @@ export function EerDiagram({
         foreignKeys: [...t.details.foreignKeys, fk],
       },
     }));
-    setMsg(`Added FK ${fk.name}`);
     notify.success(`Added FK ${fk.name}`);
     setError("");
   }
@@ -219,7 +217,6 @@ export function EerDiagram({
       });
       if (!path) return;
       await invoke("write_text_file", { path, contents: xml });
-      setMsg(`Diagram saved → ${path}`);
       notify.success("Diagram saved");
     } catch (e) {
       setError(String(e));
@@ -233,7 +230,6 @@ export function EerDiagram({
       onClose();
     } else {
       await invoke("write_clipboard", { text: sql });
-      setMsg("Query tab unavailable; SQL copied to clipboard.");
       notify.info("Query tab unavailable; SQL copied to clipboard.");
     }
   }
@@ -302,7 +298,6 @@ export function EerDiagram({
             onClick={async () => {
               if (!model) return;
               await invoke("write_clipboard", { text: generateCreateSql(model) });
-              setMsg("CREATE script copied.");
               notify.success("CREATE script copied");
             }}
           >
@@ -314,11 +309,6 @@ export function EerDiagram({
       {error ? (
         <Alert variant="destructive">
           <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      ) : null}
-      {msg ? (
-        <Alert>
-          <AlertDescription>{msg}</AlertDescription>
         </Alert>
       ) : null}
       {showIssues ? (

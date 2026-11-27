@@ -376,10 +376,8 @@ export function RelationQueryBuilder({
   async function copySql() {
     try {
       await copyText(sql);
-      setMsg("SQL copied");
       notify.success("SQL copied");
     } catch (e) {
-      setError(String(e));
       notify.error(String(e));
     }
   }

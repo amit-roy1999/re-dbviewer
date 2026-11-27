@@ -6,17 +6,35 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { AdminPanel } from "@/components/tools/AdminPanel";
-import { EerDiagram } from "@/components/tools/EerDiagram";
-import { SchemaCompare } from "@/components/tools/SchemaCompare";
-import { MigrationWizard } from "@/components/tools/MigrationWizard";
-import { FakeDataFactory } from "@/components/tools/FakeDataFactory";
 import { VisualQueryBuilder } from "@/components/tools/VisualQueryBuilder";
-import { DataCompare } from "@/components/tools/DataCompare";
-import { SchemaDataSync } from "@/components/tools/SchemaDataSync";
-import { PivotTool } from "@/components/tools/PivotTool";
-import { QueryNotebook } from "@/components/tools/QueryNotebook";
 
+const AdminPanel = lazy(() =>
+  import("@/components/tools/AdminPanel").then((m) => ({ default: m.AdminPanel })),
+);
+const EerDiagram = lazy(() =>
+  import("@/components/tools/EerDiagram").then((m) => ({ default: m.EerDiagram })),
+);
+const SchemaCompare = lazy(() =>
+  import("@/components/tools/SchemaCompare").then((m) => ({ default: m.SchemaCompare })),
+);
+const MigrationWizard = lazy(() =>
+  import("@/components/tools/MigrationWizard").then((m) => ({ default: m.MigrationWizard })),
+);
+const FakeDataFactory = lazy(() =>
+  import("@/components/tools/FakeDataFactory").then((m) => ({ default: m.FakeDataFactory })),
+);
+const DataCompare = lazy(() =>
+  import("@/components/tools/DataCompare").then((m) => ({ default: m.DataCompare })),
+);
+const SchemaDataSync = lazy(() =>
+  import("@/components/tools/SchemaDataSync").then((m) => ({ default: m.SchemaDataSync })),
+);
+const PivotTool = lazy(() =>
+  import("@/components/tools/PivotTool").then((m) => ({ default: m.PivotTool })),
+);
+const QueryNotebook = lazy(() =>
+  import("@/components/tools/QueryNotebook").then((m) => ({ default: m.QueryNotebook })),
+);
 const VisualizeData = lazy(() =>
   import("@/components/tools/VisualizeData").then((m) => ({ default: m.VisualizeData })),
 );
@@ -75,6 +93,7 @@ export function ToolsHost({
           </DialogTitle>
         </DialogHeader>
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <Suspense fallback={null}>
           {connection && tool === "admin" ? <AdminPanel connection={connection} /> : null}
           {connection && tool === "eer" ? (
             <EerDiagram connection={connection} onClose={onClose} />
@@ -91,12 +110,10 @@ export function ToolsHost({
             <FakeDataFactory connection={connection} />
           ) : null}
           {connection && tool === "visualize" ? (
-            <Suspense fallback={null}>
-              <VisualizeData
-                connection={connection}
-                onMovedToTab={onClose}
-              />
-            </Suspense>
+            <VisualizeData
+              connection={connection}
+              onMovedToTab={onClose}
+            />
           ) : null}
           {connection && tool === "vqb" ? (
             <VisualQueryBuilder connection={connection} />
@@ -107,6 +124,7 @@ export function ToolsHost({
           {connection && tool === "notebook" ? (
             <QueryNotebook connection={connection} />
           ) : null}
+          </Suspense>
         </div>
       </DialogContent>
     </Dialog>

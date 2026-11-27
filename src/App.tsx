@@ -1,10 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Home as HomeIcon, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import Home from "@/pages/Home";
-import Workspace from "@/pages/Workspace";
-import MongoWorkspace from "@/components/mongo/MongoWorkspace";
-import RedisWorkspace from "@/components/redis/RedisWorkspace";
 import { engineFamily } from "@/lib/engineCaps";
 import { AppMenuBar } from "@/components/AppMenuBar";
 import { PreferencesDialog } from "@/components/PreferencesDialog";
@@ -41,6 +38,10 @@ import {
 } from "@/components/ui/context-menu";
 import { cn } from "@/lib/utils";
 import { installDiagnosticsListeners, logError } from "@/lib/diagnostics";
+
+const Workspace = lazy(() => import("@/pages/Workspace"));
+const MongoWorkspace = lazy(() => import("@/components/mongo/MongoWorkspace"));
+const RedisWorkspace = lazy(() => import("@/components/redis/RedisWorkspace"));
 
 export default function App() {
   // Multi-connection: every open connection keeps its own mounted Workspace; one is in front.
@@ -304,6 +305,7 @@ export default function App() {
           </div>
         ) : null}
         <div className="relative min-h-0 flex-1">
+          <Suspense fallback={null}>
           {conns.map((c) => (
             <div
               key={c.id}
@@ -346,6 +348,7 @@ export default function App() {
               )}
             </div>
           ))}
+          </Suspense>
           {activeId === null ? <Home onOpen={onOpen} /> : null}
         </div>
       </div>
