@@ -27,7 +27,6 @@ describe("Home", () => {
     invoke.mockReset();
     invoke.mockImplementation(async (cmd: string) => {
       if (cmd === "list_connections") return [];
-      if (cmd === "list_categories") return [];
       if (cmd === "vault_status") return vaultUnlocked;
       return null;
     });
@@ -64,7 +63,6 @@ describe("Home", () => {
 
     invoke.mockImplementation(async (cmd: string, args?: { config?: { storePassword?: boolean } }) => {
       if (cmd === "list_connections") return [];
-      if (cmd === "list_categories") return [];
       if (cmd === "vault_status") return vaultUnlocked;
       if (cmd === "save_connection") {
         expect(args?.config?.storePassword).toBe(false);
@@ -72,8 +70,6 @@ describe("Home", () => {
           id: "c1",
           name: "Vaulted",
           engine: "mysql",
-          categoryId: null,
-          categoryName: null,
           isFavorite: false,
           accentColor: "#2563eb",
           config: args?.config ?? {},
@@ -104,7 +100,6 @@ describe("Home", () => {
     const user = userEvent.setup();
     invoke.mockImplementation(async (cmd: string) => {
       if (cmd === "list_connections") return [];
-      if (cmd === "list_categories") return [];
       if (cmd === "vault_status") {
         return { exists: false, unlocked: false, keyringAvailable: false };
       }
@@ -136,7 +131,6 @@ describe("Home", () => {
     const user = userEvent.setup();
     invoke.mockImplementation(async (cmd: string) => {
       if (cmd === "list_connections") return [];
-      if (cmd === "list_categories") return [];
       if (cmd === "vault_status") return vaultUnlocked;
       if (cmd === "save_connection" || cmd === "test_connection") {
         throw new Error("unsupported engine: mongodb");
@@ -177,8 +171,6 @@ describe("Home", () => {
       id: "c-stored",
       name: "Stored",
       engine: "mysql",
-      categoryId: null,
-      categoryName: null,
       isFavorite: false,
       accentColor: "#2563eb",
       config: {
@@ -199,7 +191,6 @@ describe("Home", () => {
     };
     invoke.mockImplementation(async (cmd: string, args?: { id?: string }) => {
       if (cmd === "list_connections") return [stored];
-      if (cmd === "list_categories") return [];
       if (cmd === "vault_status") return vaultUnlocked;
       if (cmd === "clear_connection_password") {
         expect(args?.id).toBe("c-stored");
@@ -229,8 +220,6 @@ describe("Home", () => {
       id: `c${i}`,
       name,
       engine,
-      categoryId: null,
-      categoryName: null,
       isFavorite: false,
       accentColor: "#2563eb",
       config: { host: "127.0.0.1", database: "d" },
@@ -251,7 +240,6 @@ describe("Home", () => {
     ];
     invoke.mockImplementation(async (cmd: string) => {
       if (cmd === "list_connections") return conns;
-      if (cmd === "list_categories") return [];
       if (cmd === "vault_status") return vaultUnlocked;
       return null;
     });
@@ -269,5 +257,56 @@ describe("Home", () => {
     expect(screen.getByText(/No connections match/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Clear" }));
     expect(screen.getByText("Alpha")).toBeInTheDocument();
+  });
+
+  async function fillMysql(user: ReturnType<typeof userEvent.setup>) {
+    render(<Home onOpen={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("home-root")).toBeInTheDocument());
+    await user.click(screen.getByTestId("btn-new-connection"));
+    const dialog = screen.getByRole("dialog");
+    await user.selectOptions(within(dialog).getByTestId("conn-engine"), "mysql");
+    await user.type(within(dialog).getByLabelText(/^name$/i), "Access");
+    await user.type(within(dialog).getByPlaceholderText("127.0.0.1"), "127.0.0.1");
+    return dialog;
+  }
+
+  function savedArgs() {
+    const call = invoke.mock.calls.find((c) => c[0] === "save_connection");
+    return call?.[1] as {
+      permissions: Record<string, boolean>;
+      config: { safeMode?: boolean };
+    };
+  }
+
+  it("custom access is collapsed by default and presets drive the saved permissions", async () => {
+    const user = userEvent.setup();
+    const dialog = await fillMysql(user);
+    const access = within(dialog).getByTestId("custom-access");
+    expect(within(dialog).getByTestId("access-summary")).toHaveTextContent("Full access");
+    expect(within(dialog).queryByTestId("perm-allowSelect")).not.toBeInTheDocument();
+    await user.click(within(access).getByRole("button", { name: /Custom access/ }));
+    await user.click(within(dialog).getByRole("button", { name: "Read-only" }));
+    expect(within(dialog).getByTestId("access-summary")).toHaveTextContent("Read-only");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(savedArgs()).toBeDefined());
+    expect(savedArgs().permissions).toEqual({
+      allowSelect: true,
+      allowInsert: false,
+      allowUpdate: false,
+      allowDelete: false,
+      allowDdl: false,
+    });
+  });
+
+  it("safe mode switch sets config.safeMode", async () => {
+    const user = userEvent.setup();
+    const dialog = await fillMysql(user);
+    const sw = within(dialog).getByTestId("safe-mode-checkbox");
+    expect(sw).not.toBeChecked();
+    await user.click(sw);
+    expect(sw).toBeChecked();
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(savedArgs()).toBeDefined());
+    expect(savedArgs().config.safeMode).toBe(true);
   });
 });

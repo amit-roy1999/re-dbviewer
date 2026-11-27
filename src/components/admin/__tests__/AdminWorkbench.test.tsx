@@ -22,8 +22,6 @@ const connection: SavedConnection = {
   id: "c1",
   name: "Demo",
   engine: "mysql",
-  categoryId: null,
-  categoryName: null,
   isFavorite: false,
   accentColor: "#2563eb",
   config: { host: "127.0.0.1", port: 3306 },

@@ -3,8 +3,6 @@ export const DEMO_CONNECTION = {
   id: "conn-mysql-1",
   name: "Demo MySQL",
   engine: "mysql",
-  categoryId: null,
-  categoryName: null,
   isFavorite: false,
   accentColor: "#2563eb",
   config: {
@@ -29,8 +27,6 @@ export const RESTRICTED_CONNECTION = {
   id: "conn-mysql-restricted",
   name: "Restricted MySQL",
   engine: "mysql",
-  categoryId: null,
-  categoryName: null,
   isFavorite: false,
   accentColor: "#dc2626",
   config: {
@@ -53,8 +49,6 @@ export const MONGO_CONNECTION = {
   id: "conn-mongo-1",
   name: "Demo Mongo",
   engine: "mongodb",
-  categoryId: null,
-  categoryName: null,
   isFavorite: false,
   accentColor: "#16a34a",
   config: {
@@ -78,8 +72,6 @@ export const REDIS_CONNECTION = {
   id: "conn-redis-1",
   name: "Demo Redis",
   engine: "redis",
-  categoryId: null,
-  categoryName: null,
   isFavorite: false,
   accentColor: "#dc2626",
   config: {
@@ -241,7 +233,6 @@ export function tauriInitScriptSource(): string {
     const store = {
       connections: [structuredClone(DEMO), structuredClone(RESTRICTED), structuredClone(MONGO), structuredClone(REDIS)],
       redisKeys: { "user:1": "ada" },
-      categories: [],
       openIds: [],
       vaultExists: false,
       vaultUnlocked: false,
@@ -286,16 +277,6 @@ export function tauriInitScriptSource(): string {
       switch (cmd) {
         case "list_connections":
           return store.connections.map((c) => structuredClone(c));
-        case "list_categories":
-          return store.categories.map((c) => structuredClone(c));
-        case "save_category": {
-          const cat = { id: "cat-" + (++idSeq), name: (args && args.name) || "Cat" };
-          store.categories.push(cat);
-          return structuredClone(cat);
-        }
-        case "delete_category":
-          store.categories = store.categories.filter((c) => c.id !== args.id);
-          return null;
         case "list_open_connections":
           return [...store.openIds];
         case "open_connection": {
@@ -319,8 +300,6 @@ export function tauriInitScriptSource(): string {
             id: "conn-" + (++idSeq),
             name: args.name,
             engine: args.engine,
-            categoryId: args.categoryId ?? null,
-            categoryName: null,
             isFavorite: !!args.isFavorite,
             accentColor: args.accentColor || "#2563eb",
             config: args.config || {},
@@ -336,7 +315,6 @@ export function tauriInitScriptSource(): string {
             ...store.connections[i],
             name: args.name,
             engine: args.engine,
-            categoryId: args.categoryId ?? null,
             isFavorite: !!args.isFavorite,
             accentColor: args.accentColor || store.connections[i].accentColor,
             config: args.config || store.connections[i].config,

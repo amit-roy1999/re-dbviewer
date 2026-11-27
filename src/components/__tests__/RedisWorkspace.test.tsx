@@ -26,8 +26,6 @@ const connection: SavedConnection = {
   id: "r1",
   name: "Local Redis",
   engine: "redis",
-  categoryId: null,
-  categoryName: null,
   isFavorite: false,
   accentColor: "#dc2626",
   config: { host: "127.0.0.1", port: 6379, dbIndex: 0 },

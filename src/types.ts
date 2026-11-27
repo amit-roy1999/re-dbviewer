@@ -61,18 +61,10 @@ export type Permissions = {
   allowDdl: boolean;
 };
 
-export type Category = {
-  id: string;
-  name: string;
-  sortOrder: number;
-};
-
 export type SavedConnection = {
   id: string;
   name: string;
   engine: Engine | string;
-  categoryId: string | null;
-  categoryName: string | null;
   isFavorite: boolean;
   accentColor: string;
   config: ConnectionConfig;

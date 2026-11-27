@@ -7,16 +7,15 @@ import {
   Plus,
   Database,
   Star,
-  FolderOpen,
   HardDrive,
   Server,
   Leaf,
   Zap,
   Search,
+  ChevronDown,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type {
-  Category,
   ConnectionConfig,
   Engine,
   Permissions,
@@ -41,6 +40,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import { ACCESS_PRESETS, describeAccess } from "@/lib/accessPresets";
 import {
   Card,
   CardDescription,
@@ -86,7 +92,6 @@ type Draft = {
   id?: string;
   name: string;
   engine: Engine;
-  categoryId: string | null;
   isFavorite: boolean;
   accentColor: string;
   url: string;
@@ -110,7 +115,6 @@ function emptyDraft(): Draft {
   return {
     name: "",
     engine,
-    categoryId: null,
     isFavorite: false,
     accentColor: DEFAULT_ACCENT,
     url: buildConnectionUrl(engine, config),
@@ -133,7 +137,6 @@ function fromSaved(c: SavedConnection): Draft {
     id: c.id,
     name: c.name,
     engine,
-    categoryId: c.categoryId,
     isFavorite: c.isFavorite,
     accentColor: c.accentColor || DEFAULT_ACCENT,
     url: buildConnectionUrl(engine, config),
@@ -148,11 +151,7 @@ function syncUrl(d: Draft): Draft {
 
 export default function Home({ onOpen }: Props) {
   const [list, setList] = useState<SavedConnection[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [filterCat, setFilterCat] = useState<string | "all" | "none">("all");
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [catDialog, setCatDialog] = useState(false);
-  const [newCatName, setNewCatName] = useState("");
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [dialogStatus, setDialogStatus] = useState("");
@@ -173,12 +172,7 @@ export default function Home({ onOpen }: Props) {
   }
 
   async function reload() {
-    const [conns, cats] = await Promise.all([
-      invoke<SavedConnection[]>("list_connections"),
-      invoke<Category[]>("list_categories"),
-    ]);
-    setList(conns);
-    setCategories(cats);
+    setList(await invoke<SavedConnection[]>("list_connections"));
     await reloadVault();
   }
 
@@ -189,15 +183,12 @@ export default function Home({ onOpen }: Props) {
   const favorites = useMemo(() => list.filter((c) => c.isFavorite), [list]);
   const [connQuery, setConnQuery] = useState("");
   const library = useMemo(() => {
-    let l = list;
-    if (filterCat === "none") l = list.filter((c) => !c.categoryId);
-    else if (filterCat !== "all") l = list.filter((c) => c.categoryId === filterCat);
     const q = connQuery.trim().toLowerCase();
-    if (!q || list.length <= 4) return l;
-    return l.filter((c) =>
-      [c.name, c.engine, c.categoryName, c.config.host, c.config.database].some((v) => v?.toLowerCase().includes(q)),
+    if (!q || list.length <= 4) return list;
+    return list.filter((c) =>
+      [c.name, c.engine, c.config.host, c.config.database].some((v) => v?.toLowerCase().includes(q)),
     );
-  }, [list, filterCat, connQuery]);
+  }, [list, connQuery]);
 
   async function pickFile() {
     const file = await open({
@@ -299,7 +290,6 @@ export default function Home({ onOpen }: Props) {
       const payload = {
         name: draft.name.trim(),
         engine: draft.engine,
-        categoryId: draft.categoryId,
         isFavorite: draft.isFavorite,
         accentColor: draft.accentColor,
         config: {
@@ -477,33 +467,6 @@ export default function Home({ onOpen }: Props) {
     }
   }
 
-  async function addCategory() {
-    if (!newCatName.trim()) return;
-    setBusy(true);
-    try {
-      await invoke("save_category", { name: newCatName.trim() });
-      setNewCatName("");
-      await reload();
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function removeCategory(id: string) {
-    setBusy(true);
-    try {
-      await invoke("delete_category", { id });
-      if (filterCat === id) setFilterCat("all");
-      await reload();
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   function renderConnCard(c: SavedConnection) {
     const accent = c.accentColor || DEFAULT_ACCENT;
     return (
@@ -539,7 +502,6 @@ export default function Home({ onOpen }: Props) {
               ) : null}
             </CardTitle>
             <CardDescription className="truncate font-mono text-xs">
-              {c.categoryName ? `${c.categoryName} · ` : ""}
               {connectionSummary(c)}
             </CardDescription>
           </div>
@@ -847,7 +809,7 @@ export default function Home({ onOpen }: Props) {
       ? "Store in Vault (OS Keychain / Credential Manager)"
       : "Store in Vault (encrypted app vault)";
     return (
-      <div className="grid gap-1.5 sm:col-span-2">
+      <div className="grid gap-1.5 md:col-span-2">
         <label className="flex items-center gap-2 text-sm">
           <input
             type="checkbox"
@@ -911,19 +873,11 @@ export default function Home({ onOpen }: Props) {
             re-dbviewer
           </h1>
           <p className="text-sm text-muted-foreground">
-            Favorites, categories, and multi-engine connections.
+            Favorites and multi-engine connections.
           </p>
         </div>
         <div className="flex items-center gap-2">
           <ThemeToggle />
-          <Button
-            variant="outline"
-            disabled={busy}
-            onClick={() => setCatDialog(true)}
-          >
-            <FolderOpen className="size-4" />
-            Categories
-          </Button>
           <Button
             data-testid="btn-new-connection"
             disabled={busy}
@@ -969,33 +923,6 @@ export default function Home({ onOpen }: Props) {
           <h2 className="mr-2 text-sm font-medium text-muted-foreground">
             Library
           </h2>
-          <Button
-            size="sm"
-            variant={filterCat === "all" ? "default" : "outline"}
-            aria-pressed={filterCat === "all"}
-            onClick={() => setFilterCat("all")}
-          >
-            All
-          </Button>
-          <Button
-            size="sm"
-            variant={filterCat === "none" ? "default" : "outline"}
-            aria-pressed={filterCat === "none"}
-            onClick={() => setFilterCat("none")}
-          >
-            Uncategorized
-          </Button>
-          {categories.map((cat) => (
-            <Button
-              key={cat.id}
-              size="sm"
-              variant={filterCat === cat.id ? "default" : "outline"}
-            aria-pressed={filterCat === cat.id}
-              onClick={() => setFilterCat(cat.id)}
-            >
-              {cat.name}
-            </Button>
-          ))}
         </div>
         {list.length > 4 ? (
           <div className="relative">
@@ -1033,81 +960,76 @@ export default function Home({ onOpen }: Props) {
       </section>
 
       <Dialog open={draft != null} onOpenChange={(o) => !o && setDraft(null)}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
-          <DialogHeader>
+        <DialogContent className="flex max-h-[90vh] flex-col gap-0 p-0 sm:max-w-3xl">
+          <DialogHeader className="px-4 pt-4 pb-3">
             <DialogTitle>
               {draft?.id ? "Edit connection" : "New connection"}
             </DialogTitle>
           </DialogHeader>
           {error ? (
-            <Alert variant="destructive" role="alert" aria-live="assertive">
+            <Alert variant="destructive" role="alert" aria-live="assertive" className="mx-4 mb-2 w-auto">
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           ) : null}
           {dialogStatus && !error ? (
-            <Alert role="status" aria-live="polite">
+            <Alert role="status" aria-live="polite" className="mx-4 mb-2 w-auto">
               <AlertDescription>{dialogStatus}</AlertDescription>
             </Alert>
           ) : null}
           {draft ? (
-            <div className="flex flex-col gap-3">
-              <div className="grid gap-1.5">
-                <Label htmlFor="conn-name">Name</Label>
-                <Input
-                  id="conn-name"
-                  value={draft.name}
-                  onChange={(e) =>
-                    setDraft({ ...draft, name: e.target.value })
-                  }
-                  placeholder="My database"
-                />
-              </div>
-
-              <div className="grid gap-1.5">
-                <Label htmlFor="conn-engine">Connection</Label>
-                <NativeSelect
-                  id="conn-engine"
-                  data-testid="conn-engine"
-                  className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30 dark:[color-scheme:dark]"
-                  value={draft.engine}
-                  onChange={(e) => setEngine(e.target.value as Engine)}
-                >
-                  {ENGINES.map((engine) => (
-                    <option key={engine.id} value={engine.id} className="bg-popover text-popover-foreground">
-                      {engine.label}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </div>
-
-              <div className="grid gap-1.5">
-                <Label htmlFor="conn-url">Connection URL</Label>
-                <Input
-                  id="conn-url"
-                  className="font-mono text-xs"
-                  value={draft.url}
-                  onChange={(e) =>
-                    setDraft({ ...draft, url: e.target.value })
-                  }
-                  onBlur={(e) => {
-                    if (e.target.value.trim()) applyUrl(e.target.value);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      applyUrl(draft.url);
-                    }
-                  }}
-                  placeholder="postgresql://user:pass@host:5432/dbname"
-                />
-                <p className="text-xs text-muted-foreground">
-                  Paste a URL and press Enter / blur to fill fields. Supports
-                  postgresql, mysql, mariadb, mssql, sqlite, mongodb,
-                  mongodb+srv, redis, and rediss.
-                </p>
-              </div>
-
-              <div className="grid gap-1.5">
+            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-3">
+              <section className="grid grid-cols-1 gap-x-4 gap-y-3 md:grid-cols-2">
+                <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase md:col-span-2">Connection</h3>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="conn-name">Name</Label>
+                  <Input
+                    id="conn-name"
+                    value={draft.name}
+                    onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                    placeholder="My database"
+                  />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="conn-engine">Engine</Label>
+                  <NativeSelect
+                    id="conn-engine"
+                    data-testid="conn-engine"
+                    className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30 dark:[color-scheme:dark]"
+                    value={draft.engine}
+                    onChange={(e) => setEngine(e.target.value as Engine)}
+                  >
+                    {ENGINES.map((engine) => (
+                      <option key={engine.id} value={engine.id} className="bg-popover text-popover-foreground">
+                        {engine.label}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </div>
+                <div className="grid gap-1.5 md:col-span-2">
+                  <Label htmlFor="conn-url">Connection URL</Label>
+                  <Input
+                    id="conn-url"
+                    className="font-mono text-xs"
+                    value={draft.url}
+                    onChange={(e) => setDraft({ ...draft, url: e.target.value })}
+                    onBlur={(e) => {
+                      if (e.target.value.trim()) applyUrl(e.target.value);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        applyUrl(draft.url);
+                      }
+                    }}
+                    placeholder="postgresql://user:pass@host:5432/dbname"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Paste a URL and press Enter / blur to fill fields. Supports
+                    postgresql, mysql, mariadb, mssql, sqlite, mongodb,
+                    mongodb+srv, redis, and rediss.
+                  </p>
+                </div>
+              <div className="grid gap-1.5 md:col-span-2">
                 <Label>Accent color</Label>
                 <div className="flex flex-wrap items-center gap-2">
                   {ACCENT_PRESETS.map((color) => (
@@ -1139,8 +1061,20 @@ export default function Home({ onOpen }: Props) {
                 </div>
               </div>
 
-              {draft.engine === "sqlite" ? (
-                <div className="grid gap-1.5">
+                <div className="flex items-center gap-2">
+                  <Switch
+                    id="conn-favorite"
+                    checked={draft.isFavorite}
+                    onCheckedChange={(v) => setDraft({ ...draft, isFavorite: v })}
+                  />
+                  <Label htmlFor="conn-favorite">Favorite</Label>
+                </div>
+              </section>
+
+              <section className="grid grid-cols-1 gap-x-4 gap-y-3 border-t pt-3 md:grid-cols-2">
+                <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase md:col-span-2">Server</h3>
+                {draft.engine === "sqlite" ? (
+                <div className="grid gap-1.5 md:col-span-2">
                   <Label htmlFor="conn-path">SQLite path</Label>
                   <div className="flex gap-2">
                     <Input
@@ -1162,9 +1096,9 @@ export default function Home({ onOpen }: Props) {
                     </Button>
                   </div>
                 </div>
-              ) : (
-                <div className="grid gap-2 sm:grid-cols-2">
-                  <div className="grid gap-1.5 sm:col-span-2">
+                ) : (
+                <>
+                  <div className="grid gap-1.5 md:col-span-2">
                     <Label>Host</Label>
                     <Input
                       value={draft.config.host ?? ""}
@@ -1279,105 +1213,88 @@ export default function Home({ onOpen }: Props) {
                     />
                   </div>
                   {passwordStoreControls()}
-                </div>
-              )}
+                </>
+                )}
+                {draft.engine === "mongodb" ? <div className="md:col-span-2">{mongoFields()}</div> : null}
+                {draft.engine !== "sqlite" ? <div className="md:col-span-2">{networkFields()}</div> : null}
+              </section>
 
-              {draft.engine === "mongodb" ? mongoFields() : null}
-              {draft.engine !== "sqlite" ? networkFields() : null}
-
-              <div className="grid gap-1.5">
-                <Label htmlFor="conn-category">Category</Label>
-                <NativeSelect
-                  id="conn-category"
-                  className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30 dark:[color-scheme:dark]"
-                  value={draft.categoryId ?? ""}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      categoryId: e.target.value || null,
-                    })
-                  }
-                >
-                  <option value="" className="bg-popover text-popover-foreground">
-                    Uncategorized
-                  </option>
-                  {categories.map((cat) => (
-                    <option
-                      key={cat.id}
-                      value={cat.id}
-                      className="bg-popover text-popover-foreground"
-                    >
-                      {cat.name}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </div>
-
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={draft.isFavorite}
-                  onChange={(e) =>
-                    setDraft({ ...draft, isFavorite: e.target.checked })
-                  }
-                />
-                Favorite
-              </label>
-
-              {draft.engine !== "sqlite" ? (
-                <label className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    data-testid="safe-mode-checkbox"
-                    checked={!!draft.config.safeMode}
-                    onChange={(e) =>
-                      setDraft({
-                        ...draft,
-                        config: {
-                          ...draft.config,
-                          safeMode: e.target.checked,
-                        },
-                      })
-                    }
-                  />
-                  Safe mode (confirm INSERT / UPDATE / DELETE / DROP)
-                </label>
-              ) : null}
-
-              <div className="grid gap-1.5">
-                <Label>Allowed actions</Label>
-                <div className="grid grid-cols-2 gap-1.5 text-sm">
-                  {(
-                    [
-                      ["allowSelect", "SELECT / read"],
-                      ["allowInsert", "INSERT"],
-                      ["allowUpdate", "UPDATE"],
-                      ["allowDelete", "DELETE"],
-                      ["allowDdl", "DDL"],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <label key={key} className="flex items-center gap-2">
-                      <input
-                        type="checkbox"
-                        checked={draft.permissions[key]}
-                        onChange={(e) =>
-                          setDraft({
-                            ...draft,
-                            permissions: {
-                              ...draft.permissions,
-                              [key]: e.target.checked,
-                            },
-                          })
-                        }
-                      />
-                      {label}
-                    </label>
-                  ))}
-                </div>
-              </div>
+              <section className="grid gap-3 border-t pt-3">
+                <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Access</h3>
+                {draft.engine !== "sqlite" ? (
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="grid gap-0.5">
+                      <Label htmlFor="conn-safe-mode">Safe mode</Label>
+                      <p className="text-xs text-muted-foreground">
+                        Ask for confirmation before INSERT / UPDATE / DELETE / DROP
+                      </p>
+                    </div>
+                    <Switch
+                      id="conn-safe-mode"
+                      data-testid="safe-mode-checkbox"
+                      checked={!!draft.config.safeMode}
+                      onCheckedChange={(v) =>
+                        setDraft({ ...draft, config: { ...draft.config, safeMode: v } })
+                      }
+                    />
+                  </div>
+                ) : null}
+                <Collapsible data-testid="custom-access" className="rounded-md border border-border">
+                  <CollapsibleTrigger className="group flex w-full items-center justify-between gap-2 px-3 py-2 text-sm font-medium">
+                    Custom access
+                    <span className="flex items-center gap-2">
+                      <Badge variant="secondary" data-testid="access-summary" className="text-xs">
+                        {describeAccess(draft.permissions)}
+                      </Badge>
+                      <ChevronDown className="size-4 transition-transform group-data-[state=open]:rotate-180" />
+                    </span>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent className="grid gap-3 border-t px-3 py-3">
+                    <div className="flex flex-wrap gap-2">
+                      {ACCESS_PRESETS.map((pr) => (
+                        <Button
+                          key={pr.id}
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setDraft({ ...draft, permissions: { ...pr.permissions } })}
+                        >
+                          {pr.label}
+                        </Button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-2">
+                      {(
+                        [
+                          ["allowSelect", "SELECT / read"],
+                          ["allowInsert", "INSERT"],
+                          ["allowUpdate", "UPDATE"],
+                          ["allowDelete", "DELETE"],
+                          ["allowDdl", "DDL"],
+                        ] as const
+                      ).map(([key, label]) => (
+                        <div key={key} className="flex items-center gap-2">
+                          <Switch
+                            id={`perm-${key}`}
+                            data-testid={`perm-${key}`}
+                            checked={draft.permissions[key]}
+                            onCheckedChange={(v) =>
+                              setDraft({
+                                ...draft,
+                                permissions: { ...draft.permissions, [key]: v },
+                              })
+                            }
+                          />
+                          <Label htmlFor={`perm-${key}`}>{label}</Label>
+                        </div>
+                      ))}
+                    </div>
+                  </CollapsibleContent>
+                </Collapsible>
+              </section>
             </div>
           ) : null}
-          <DialogFooter>
+          <DialogFooter className="m-0 rounded-b-xl px-4 py-3">
             <Button
               type="button"
               variant="outline"
@@ -1451,45 +1368,6 @@ export default function Home({ onOpen }: Props) {
               {vault?.exists ? "Unlock" : "Create & unlock"}
             </Button>
           </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={catDialog} onOpenChange={setCatDialog}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Categories</DialogTitle>
-          </DialogHeader>
-          <div className="flex gap-2">
-            <Input
-              placeholder="New category name"
-              value={newCatName}
-              onChange={(e) => setNewCatName(e.target.value)}
-            />
-            <Button disabled={busy} onClick={addCategory}>
-              Add
-            </Button>
-          </div>
-          <ul className="flex flex-col gap-1">
-            {categories.map((cat) => (
-              <li
-                key={cat.id}
-                className="flex items-center justify-between rounded border px-3 py-2 text-sm"
-              >
-                <span>{cat.name}</span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() => removeCategory(cat.id)}
-                >
-                  Delete
-                </Button>
-              </li>
-            ))}
-            {categories.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No categories yet.</p>
-            ) : null}
-          </ul>
         </DialogContent>
       </Dialog>
     </div>

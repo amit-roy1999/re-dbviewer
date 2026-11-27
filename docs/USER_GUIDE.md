@@ -67,19 +67,13 @@ The home screen lists saved connections.
 
 ### Add or edit a connection
 
-1. Click **Add** (or edit an existing card).
-2. Set **name**, **engine**, optional **category**, **favorite**, and **accent color**.
-3. Enter either:
-   - a **connection URL**, or
-   - host / port / user / password / database (SQLite: file path + Browse).
-4. Optional **SSL, socket & SSH tunnel** section (server engines):
-   - **SSL mode** + CA / client cert / client key paths (PEM) with **Browse**. PostgreSQL uses all three; MySQL/MariaDB uses the CA only (client cert/key are saved but not used).
-   - **Unix socket** — MySQL socket file or PostgreSQL socket directory.
-   - **SSH host / user / port / private key** (Browse) — tunnel via system `ssh` (BatchMode). Optional **Prefer ssh-agent** when the key is already loaded.
-5. For server engines, optionally check **Store in Vault** (on by default). See [Password storage](#password-storage).
-6. Optionally enable **Safe mode** — always confirm INSERT / UPDATE / DELETE / DROP / TRUNCATE before running (banner shown in the workspace).
-7. Choose **Allowed actions** (permissions).
-8. **Test**, then **Save**.
+1. Click **Add** (or edit an existing card). The wide dialog has three sections; **Test** and **Save** stay pinned at the bottom while the body scrolls.
+2. **Connection** — set **name**, **engine**, **favorite** (toggle) and **accent color**. Either paste a **connection URL** (press Enter or leave the field to fill the rest) or use the fields below.
+3. **Server** — host / port / user / password / database (SQLite: file path + Browse). Server engines also have:
+   - **SSL, socket & SSH tunnel**: **SSL mode** + CA / client cert / client key paths (PEM) with **Browse** (PostgreSQL uses all three; MySQL/MariaDB uses the CA only, client cert/key are saved but not used); **Unix socket** (MySQL socket file or PostgreSQL socket directory); **SSH host / user / port / private key** (Browse) via system `ssh` (BatchMode), with optional **Prefer ssh-agent** when the key is already loaded.
+   - **Store in Vault** (on by default). See [Password storage](#password-storage).
+4. **Access** (server engines show the Safe mode toggle) — **Safe mode** always confirms INSERT / UPDATE / DELETE / DROP / TRUNCATE before running (banner shown in the workspace). **Custom access** (collapsed; its badge shows the current summary) sets what the connection may do. See [Permissions](#permissions-per-connection).
+5. **Test**, then **Save**.
 
 ### Password storage
 
@@ -112,7 +106,6 @@ URL and form fields stay in sync when you edit either.
 ### Library features
 
 - **Favorites** — pin connections; shown in a separate section.
-- **Categories** — organize connections; filter the library by category.
 - **Accent color** — left border / workspace accent for that connection.
 - **Engine icon** on each card, and a **Filter connections** box (shown when you have more than 4) that matches name, host or database.
 - Card menu: **Open**, **Test**, **Favorite**, **Edit**, **Duplicate**, **Copy URL**, **Delete**.
@@ -128,6 +121,8 @@ URL and form fields stay in sync when you edit either.
 | UPDATE | Inline cell edits |
 | DELETE | Delete rows; CSV replace (when offered) |
 | DDL | Create / alter / drop and other DDL |
+
+In the connection dialog, open **Custom access** (closed by default; the badge reads e.g. *Full access*, *Read-only*, *Read/write, no DDL* or *Custom: SELECT, INSERT*). Pick a preset (**Full access**, **Read/write, no DDL**, **Read-only**) or flip the five toggles individually.
 
 The backend enforces these on SQL; the UI also disables some actions when INSERT/DELETE are off.
 

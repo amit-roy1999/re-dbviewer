@@ -551,7 +551,8 @@ test("new MongoDB connection form exposes URL, auth, TLS, and safe mode", async 
   await expect(dialog.getByPlaceholder("rs0")).toHaveValue("rs0");
   await dialog.getByTestId("mongo-direct").check();
   await dialog.getByTestId("mongo-tls-insecure").check();
-  await dialog.getByRole("checkbox", { name: /Safe mode/ }).check();
+  await dialog.getByTestId("safe-mode-checkbox").click();
+  await expect(dialog.getByTestId("safe-mode-checkbox")).toHaveAttribute("aria-checked", "true");
   await dialog.locator("#conn-name").fill("Atlas");
   await clearInvokes(page);
   await dialog.getByRole("button", { name: "Save" }).click();
