@@ -83,6 +83,9 @@ export type QueryResult = {
   rowsAffected: number | null;
 };
 
+/** One distinct value of a column with how many rows have it (Show unique values). */
+export type UniqueValue = { value: unknown; count: number };
+
 export type ColumnInfo = {
   name: string;
   dataType: string;
