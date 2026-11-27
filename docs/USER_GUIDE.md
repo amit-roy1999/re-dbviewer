@@ -213,7 +213,7 @@ One statement at a time for permission checks; use **Import SQL file** for multi
 - **Context help** (book icon / View menu) — keyword help for the word under the cursor, with search and *Insert example*.
 - **Autocomplete** tags views and (MySQL / MariaDB) offers stored routines.
 - **Export / copy** — the toolbar download menu and the data-tab gear open **Export data…**; **Copy as …** items and grid right-click menus copy rows / all rows in the text formats.
-- **Cell viewers** — right-click JSON → **View as JSON**; binary → **View as hex** / **View as image** (PNG/JPEG/GIF/WebP); WKT/GeoJSON → **View as geometry**.
+- **Cell viewers** — right-click JSON → **View as JSON**; binary (`\x` hex, up to 64 KiB) → **View as hex** / **View as image** (PNG/JPEG/GIF/WebP); **Open in value panel** shows any cell in the side Value panel; WKT/GeoJSON → **View as geometry**.
 - **Pin / compare** — **Pin result** above a query result; later results can **Compare pinned** (column names, row-count difference).
 - **Bookmarks** — the Snippets panel has a *Bookmarks* tab: named SQL per connection, saved locally.
 - **Find in editor** — `Ctrl+F` (find / replace panel).
@@ -262,7 +262,18 @@ Click a column header: ascending → descending → unsorted.
 
 ### Grid
 
-- Row numbers; types and key icons in headers when metadata is loaded.
+- Row numbers; types and key icons in headers when metadata is loaded. Clicking a row number selects the whole row (Shift / Ctrl extend it).
+- **Cell and range selection:** click a cell to make it active, **Shift-click** or drag to select a range, **Ctrl+A** selects every cell, **Esc** collapses the range to the active cell. The grid is keyboard-focusable:
+  - Arrows move the active cell; **Shift+arrows** extend the range.
+  - **Home / End** jump to the first / last column; **Ctrl+Home / Ctrl+End** to the first / last cell; **PageUp / PageDown** move 20 rows.
+  - **Tab / Shift+Tab** move to the next / previous cell (wrapping rows); focus leaves the grid at the last / first cell.
+  - **Enter** or **F2** edits the active cell when the grid is editable (Enter in the editor commits and moves down, Esc cancels). Double-click edits only on editable grids.
+  - Keys are ignored while typing in an input or editor.
+- **Selection status strip:** below the grid, next to the row count, it shows the selection size and, for 2+ cells, **Count**, **Non-null** and **Distinct**. When every non-null value is numeric it also shows **Sum**, **Avg**, **Min** and **Max** (JavaScript number precision). Click an aggregate to copy it. Selections over 1,000,000 cells show only the count.
+- **Copy selection:** the strip's copy menu or the cell right-click menu copy the range as **TSV**, **CSV (with header)**, **JSON** or **Markdown** (visible columns only). **Ctrl+C** copies TSV, **Ctrl+Shift+C** TSV with a header row (**Cmd** on macOS).
+- **Record panel:** the strip's **Record view** button or **Shift+Enter** opens a side panel with every visible column of the active row. Edit a field (same edit / batch path as the grid), set it to NULL, open a foreign key's referenced row, step rows with the arrows or **Alt+Up / Alt+Down**, and copy the row as JSON or TSV. Primary-key fields and read-only results are not editable.
+- **Value panel:** the **Value panel** button, **Ctrl+Shift+V** or the cell menu **Open in value panel** shows the active cell in **Pretty**, **Raw**, **Tree** (JSON) or **Hex** (binary) with a **Wrap** toggle. Save goes through the normal edit path; invalid JSON asks before saving. Binary values are read-only. Panel size and tab are remembered.
+- **Value display:** PostgreSQL and SQL Server numeric / decimal / money, date / time / timestamp, uuid (and similar) types now show their real values instead of NULL. Binary values appear as `\x` hex and open in the hex / image viewers; blobs larger than 64 KiB are still shown as a `<blob N bytes>` placeholder.
 - **Foreign keys:** FK columns show a link icon. Hover a non-null FK cell for **Open referenced table** (opens that table with a matching filter) or **Peek referenced row** (expands the related row(s) under the current row). Same actions are on the cell context menu.
 - **Hide columns** via Settings → Hide columns.
 - **Inline edit:** change a cell (needs UPDATE + a primary key for WHERE).

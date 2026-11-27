@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
@@ -236,5 +236,191 @@ describe("ResultGrid Set as NULL", () => {
     render(<ResultGrid result={sampleResult} columnsMeta={meta(false)} />);
     fireEvent.contextMenu(screen.getByText("Ada"));
     expect(screen.queryByRole("menuitem", { name: "Set as NULL" })).toBeNull();
+  });
+});
+
+describe("ResultGrid cell selection, keyboard and panels", () => {
+  const numeric = {
+    columns: ["a", "b"],
+    rows: [
+      [12.5, 7],
+      ["40.00", null],
+    ],
+    rowsAffected: null,
+  };
+  const cellEl = (r: number, c: number) =>
+    document.querySelector<HTMLElement>(`[data-row="${r}"][data-col="${c}"]`)!;
+  const down = (r: number, c: number, init: MouseEventInit = {}) =>
+    fireEvent.mouseDown(cellEl(r, c), init);
+  const key = (k: string, init: KeyboardEventInit = {}) =>
+    fireEvent.keyDown(screen.getByRole("grid"), { key: k, ...init });
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.mocked(invoke).mockClear();
+  });
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+  });
+
+  it("click selects one cell and shows the selection label", () => {
+    const onSelectionChange = vi.fn();
+    render(<ResultGrid result={sampleResult} onSelectionChange={onSelectionChange} />);
+    down(1, 1);
+    expect(screen.getByTestId("grid-sel")).toHaveTextContent("Sel 1×1");
+    expect(cellEl(1, 1)).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByTestId("grid-agg-count")).toBeNull();
+    expect(onSelectionChange).toHaveBeenLastCalledWith([1]);
+  });
+
+  it("shift-click selects a range with aggregates for numeric cells", () => {
+    render(<ResultGrid result={numeric} />);
+    down(0, 0);
+    down(1, 1, { shiftKey: true });
+    expect(screen.getByTestId("grid-sel")).toHaveTextContent("Sel 2×2");
+    expect(screen.getByTestId("grid-agg-count")).toHaveTextContent("Count 4");
+    expect(screen.getByTestId("grid-agg-nonnull")).toHaveTextContent("Non-null 3");
+    expect(screen.getByTestId("grid-agg-sum")).toHaveTextContent("Sum 59.5");
+  });
+
+  it("omits numeric aggregates for text cells", () => {
+    render(<ResultGrid result={sampleResult} />);
+    down(0, 0);
+    down(1, 1, { shiftKey: true });
+    expect(screen.getByTestId("grid-agg-count")).toHaveTextContent("Count 4");
+    expect(screen.queryByTestId("grid-agg-sum")).toBeNull();
+  });
+
+  it("drag extends the range", () => {
+    render(<ResultGrid result={sampleResult} />);
+    down(0, 0);
+    fireEvent.mouseEnter(cellEl(1, 1));
+    fireEvent.mouseUp(document);
+    fireEvent.mouseEnter(cellEl(0, 1)); // after mouseup: no change
+    expect(screen.getByTestId("grid-sel")).toHaveTextContent("Sel 2×2");
+  });
+
+  it("arrow keys, shift-extend and Tab move the active cell", () => {
+    render(<ResultGrid result={sampleResult} />);
+    down(0, 0);
+    key("ArrowDown");
+    expect(cellEl(1, 0)).toHaveAttribute("aria-selected", "true");
+    key("ArrowRight");
+    expect(cellEl(1, 1)).toHaveAttribute("aria-selected", "true");
+    key("ArrowUp", { shiftKey: true });
+    expect(screen.getByTestId("grid-sel")).toHaveTextContent("Sel 2×1");
+    key("Escape");
+    expect(screen.getByTestId("grid-sel")).toHaveTextContent("Sel 1×1");
+    key("Tab", { shiftKey: true });
+    expect(cellEl(0, 0)).toHaveAttribute("aria-selected", "true");
+    key("Tab");
+    expect(cellEl(0, 1)).toHaveAttribute("aria-selected", "true");
+    key("End", { ctrlKey: true });
+    expect(cellEl(1, 1)).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("Ctrl+A then Ctrl+C copies TSV; Ctrl+Shift+C adds the header", () => {
+    render(<ResultGrid result={sampleResult} />);
+    down(0, 0);
+    key("a", { ctrlKey: true });
+    key("c", { ctrlKey: true });
+    expect(invoke).toHaveBeenLastCalledWith("write_clipboard", { text: "1\tAda\n2\tAlan" });
+    key("C", { ctrlKey: true, shiftKey: true });
+    expect(invoke).toHaveBeenLastCalledWith("write_clipboard", {
+      text: "id\tname\n1\tAda\n2\tAlan",
+    });
+  });
+
+  it("# cell selects the whole row", () => {
+    const onSelectionChange = vi.fn();
+    render(<ResultGrid result={sampleResult} onSelectionChange={onSelectionChange} />);
+    fireEvent.click(screen.getByTestId("row-header-1"));
+    expect(onSelectionChange).toHaveBeenLastCalledWith([1]);
+    expect(screen.getByTestId("grid-sel")).toHaveTextContent("Sel 1×2");
+  });
+
+  it("Copy selection menu copies the range as JSON", async () => {
+    render(<ResultGrid result={sampleResult} />);
+    down(0, 1);
+    down(1, 1, { shiftKey: true });
+    fireEvent.contextMenu(cellEl(1, 1));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Copy selection as JSON" }));
+    const call = vi.mocked(invoke).mock.calls[vi.mocked(invoke).mock.calls.length - 1]!;
+    expect(call[0]).toBe("write_clipboard");
+    expect(JSON.parse((call[1] as { text: string }).text)).toEqual([
+      { name: "Ada" },
+      { name: "Alan" },
+    ]);
+  });
+
+  it("record panel shows and follows the active row", async () => {
+    render(<ResultGrid result={sampleResult} />);
+    expect(screen.queryByTestId("grid-side-panel")).toBeNull();
+    await userEvent.click(screen.getByTestId("btn-grid-record"));
+    expect(screen.getByTestId("grid-side-panel")).toBeInTheDocument();
+    down(1, 1);
+    expect(screen.getByTestId("record-field-name")).toHaveValue("Alan");
+    await userEvent.click(screen.getByTestId("btn-grid-record"));
+    expect(screen.queryByTestId("grid-side-panel")).toBeNull();
+  });
+
+  it("value panel shows the active cell value", async () => {
+    render(<ResultGrid result={sampleResult} />);
+    await userEvent.click(screen.getByTestId("btn-grid-value"));
+    expect(screen.getByTestId("value-panel")).toHaveTextContent("Select a cell");
+    down(0, 1);
+    expect(screen.getByTestId("value-text")).toHaveValue("Ada");
+  });
+
+  it("Open in value panel opens the panel from the cell menu", async () => {
+    render(<ResultGrid result={sampleResult} />);
+    fireEvent.contextMenu(cellEl(0, 1));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Open in value panel" }));
+    expect(screen.getByTestId("value-text")).toHaveValue("Ada");
+  });
+
+  it("double-click edits only when onCellEdit is set (G2)", () => {
+    const { unmount } = render(<ResultGrid result={sampleResult} />);
+    fireEvent.doubleClick(cellEl(0, 1));
+    expect(screen.getByTestId("result-grid").querySelector("input")).toBeNull();
+    unmount();
+    render(<ResultGrid result={sampleResult} onCellEdit={vi.fn()} />);
+    fireEvent.doubleClick(cellEl(0, 1));
+    expect(screen.getByTestId("result-grid").querySelector("input")).not.toBeNull();
+  });
+
+  it("Copy row excludes hidden columns (G1)", async () => {
+    render(<ResultGrid result={sampleResult} hiddenColumns={["id"]} />);
+    fireEvent.contextMenu(screen.getByTestId("row-header-0"));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Copy row" }));
+    expect(invoke).toHaveBeenLastCalledWith("write_clipboard", { text: "name\tAda" });
+  });
+
+  it("Edit cell is seeded with the queued value (G3)", async () => {
+    render(
+      <ResultGrid
+        result={sampleResult}
+        onCellEdit={vi.fn()}
+        cellOverride={(r, c) => (r === 0 && c === "name" ? "Queued" : undefined)}
+      />,
+    );
+    fireEvent.contextMenu(cellEl(0, 1));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Edit cell" }));
+    expect(screen.getByTestId("result-grid").querySelector("input")).toHaveValue("Queued");
+  });
+
+  it("Enter opens the editor; Enter commits once and moves down", () => {
+    const onCellEdit = vi.fn();
+    render(<ResultGrid result={sampleResult} onCellEdit={onCellEdit} />);
+    down(0, 1);
+    key("Enter");
+    const input = screen.getByTestId("result-grid").querySelector("input")!;
+    expect(input).toHaveValue("Ada");
+    fireEvent.change(input, { target: { value: "Ada L" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onCellEdit).toHaveBeenCalledTimes(1);
+    expect(onCellEdit).toHaveBeenCalledWith(0, "name", "Ada L");
+    expect(cellEl(1, 1)).toHaveAttribute("aria-selected", "true");
   });
 });

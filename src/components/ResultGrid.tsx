@@ -1,6 +1,6 @@
 import { IconTip } from "@/components/ui/tooltip";
-import type { ComponentProps } from "react";
-import { Fragment, memo, useEffect, useRef, useState } from "react";
+import type { ComponentProps, KeyboardEvent as ReactKeyboardEvent } from "react";
+import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -56,6 +56,23 @@ import { UniqueValuesDialog } from "@/components/UniqueValuesDialog";
 import { COLUMN_VALUES_LIMIT, buildInClause } from "@/lib/columnCopy";
 import { notify } from "@/lib/notify";
 import { fkForColumn, fkTargetFromRow } from "@/lib/fkNavigate";
+import {
+  bounds,
+  clampPos,
+  inRange,
+  moveActive,
+  rangeStats,
+  rangeToResult,
+  rangeToText,
+  type CellPos,
+  type GridRange,
+  type NavKey,
+  type RangeCopyFormat,
+} from "@/lib/gridSelection";
+import { GridStatusStrip, type GridPanelState } from "@/components/grid/GridStatusStrip";
+import { RecordPanel } from "@/components/grid/RecordPanel";
+import { ValuePanel, prettyJson } from "@/components/grid/ValuePanel";
+import { ResizeHandle, clamp } from "@/components/ResizeHandle";
 
 type Props = {
   result: QueryResult;
@@ -126,6 +143,8 @@ type ContextMenuState =
       rowIndex: number;
       columnName: string;
       value: string;
+      /** Queued batch value when present, else the cell value (seeds Edit cell). */
+      rawValue: unknown;
       row: unknown[];
     }
   | {
@@ -152,27 +171,35 @@ function cellToText(value: unknown) {
   return formatCellDisplay(value);
 }
 
-/** Pretty-printed JSON when the cell is a JSON object/array (string or already parsed), else null. */
-function prettyJson(value: unknown): string | null {
+const PANEL_KEY = "re-dbviewer:grid-panel";
+const PANEL_W_KEY = "re-dbviewer:grid-panel-width";
+
+function readPanel(): GridPanelState {
   try {
-    if (value && typeof value === "object") return JSON.stringify(value, null, 2);
-    if (typeof value !== "string") return null;
-    const t = value.trim();
-    if (!/^[[{]/.test(t)) return null;
-    const parsed: unknown = JSON.parse(t);
-    return parsed && typeof parsed === "object" ? JSON.stringify(parsed, null, 2) : null;
+    const v = JSON.parse(localStorage.getItem(PANEL_KEY) ?? "null") as Partial<GridPanelState> | null;
+    if (v) return { open: v.open === true, tab: v.tab === "value" ? "value" : "record" };
   } catch {
-    return null;
+    /* storage unavailable */
   }
+  return { open: false, tab: "record" };
 }
 
+function readPanelW(): number {
+  try {
+    const n = Number(localStorage.getItem(PANEL_W_KEY));
+    if (Number.isFinite(n) && n > 0) return clamp(n, 240, 640);
+  } catch {
+    /* storage unavailable */
+  }
+  return 320;
+}
+
+const NAV_KEYS = new Set<string>([
+  "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown", "Tab",
+]);
+
 function rowToTsv(row: unknown[], columns: { name: string; index: number }[]) {
-  return row
-    .map((value, index) => {
-      const name = columns[index]?.name ?? `col${index + 1}`;
-      return `${name}\t${cellToText(value)}`;
-    })
-    .join("\n");
+  return columns.map((c) => `${c.name}\t${cellToText(row[c.index])}`).join("\n");
 }
 
 function rowToCsv(row: unknown[], columns: { name: string; index: number }[]) {
@@ -242,6 +269,111 @@ function ResultGridInner({
   useEffect(() => {
     setColWidths({});
   }, [colKey]);
+
+  // ---- cell-range selection (index based, see plan 02 §3.7) ----
+  const nRows = result.rows.length;
+  const nCols = cols.length;
+  const hiddenKey = hiddenColumns.join("\u0000");
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [range, setRange] = useState<GridRange | null>(null);
+  const rangeRef = useRef<GridRange | null>(null);
+  const [rowMode, setRowMode] = useState(false);
+  const dragging = useRef(false);
+  const selRef = useRef(onSelectionChange);
+  selRef.current = onSelectionChange;
+  const [panel, setPanel] = useState<GridPanelState>(readPanel);
+  const [panelW, setPanelW] = useState(readPanelW);
+  const editRef = useRef<CellEditState | null>(null);
+
+  /** Single place that changes the range; syncs the row selection used by Delete / Copy rows. */
+  const commitRange = (next: GridRange | null, rows = false) => {
+    rangeRef.current = next;
+    setRange(next);
+    setRowMode(rows);
+    if (next) {
+      const b = bounds(next);
+      selRef.current?.(Array.from({ length: b.r1 - b.r0 + 1 }, (_, k) => b.r0 + k));
+    }
+  };
+  const setCell = (pos: CellPos) => commitRange({ anchor: pos, focus: pos });
+
+  useEffect(() => {
+    commitRange(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset only on layout/page change
+  }, [colKey, offset, hiddenKey]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(PANEL_KEY, JSON.stringify(panel));
+      localStorage.setItem(PANEL_W_KEY, String(panelW));
+    } catch {
+      /* storage unavailable */
+    }
+  }, [panel, panelW]);
+
+  const eff =
+    range && nRows > 0 && nCols > 0
+      ? {
+          anchor: clampPos(range.anchor, nRows, nCols),
+          focus: clampPos(range.focus, nRows, nCols),
+        }
+      : null;
+  const rb = eff ? bounds(eff) : null;
+  const active = eff?.focus ?? null;
+  const multi = !!rb && (rb.r1 > rb.r0 || rb.c1 > rb.c0);
+  const sub = useMemo(
+    () => (rb ? rangeToResult(result, cols, rb) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- cols derives from result + hiddenKey
+    [result, hiddenKey, rb?.r0, rb?.r1, rb?.c0, rb?.c1],
+  );
+  const stats = multi && sub ? rangeStats(sub) : null;
+  const selLabel = rb ? `${rb.r1 - rb.r0 + 1}×${rb.c1 - rb.c0 + 1}` : null;
+
+  /** The only place that scrolls a cell into view; plan 06 replaces the body with the virtualizer. */
+  const scrollToCell = (pos: CellPos) => {
+    containerRef.current
+      ?.querySelector(`[data-row="${pos.row}"][data-col="${pos.col}"]`)
+      ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  };
+
+  const togglePanel = (tab: "record" | "value") =>
+    setPanel((p) => (p.open && p.tab === tab ? { ...p, open: false } : { open: true, tab }));
+
+  // Drag-select: extend from the cell under the pointer; auto-scroll near the container edges.
+  // ponytail: scrolls only while the pointer moves; add a timer if holding still at the edge matters.
+  useEffect(() => {
+    const up = () => {
+      dragging.current = false;
+    };
+    const move = (e: PointerEvent) => {
+      if (!dragging.current) return;
+      const el = containerRef.current;
+      if (el) {
+        const r = el.getBoundingClientRect();
+        const EDGE = 24;
+        const STEP = 24;
+        const dy = e.clientY < r.top + EDGE ? -STEP : e.clientY > r.bottom - EDGE ? STEP : 0;
+        const dx = e.clientX < r.left + EDGE ? -STEP : e.clientX > r.right - EDGE ? STEP : 0;
+        if (dx || dy) el.scrollBy?.(dx, dy);
+      }
+      const t = document.elementFromPoint?.(e.clientX, e.clientY)?.closest<HTMLElement>(
+        "[data-row][data-col]",
+      );
+      if (t) extendTo({ row: Number(t.dataset.row), col: Number(t.dataset.col) });
+    };
+    document.addEventListener("mouseup", up);
+    document.addEventListener("pointermove", move);
+    return () => {
+      document.removeEventListener("mouseup", up);
+      document.removeEventListener("pointermove", move);
+    };
+  }, []);
+
+  const extendTo = (pos: CellPos) => {
+    const r = rangeRef.current;
+    if (!r || (r.focus.row === pos.row && r.focus.col === pos.col)) return;
+    commitRange({ anchor: r.anchor, focus: pos });
+  };
   const wStyle = (name: string) => {
     const w = colWidths[name];
     return w ? { width: w, minWidth: w, maxWidth: w } : undefined;
@@ -335,23 +467,28 @@ function ResultGridInner({
     rowIndex: number,
     event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean },
   ) => {
+    const last = Math.max(0, cols.length - 1);
     if (event.shiftKey && anchorRow !== null) {
       const start = Math.min(anchorRow, rowIndex);
       const end = Math.max(anchorRow, rowIndex);
-      const range = Array.from({ length: end - start + 1 }, (_, i) => start + i);
-      const next = Array.from(new Set([...selectedRowIndexes, ...range]));
-      selectRows(next);
+      const rangeRows = Array.from({ length: end - start + 1 }, (_, i) => start + i);
+      commitRange(
+        { anchor: { row: anchorRow, col: 0 }, focus: { row: rowIndex, col: last } },
+        true,
+      );
+      selectRows(Array.from(new Set([...selectedRowIndexes, ...rangeRows])));
       return;
     }
     if (event.ctrlKey || event.metaKey) {
       const next = isSelected(rowIndex)
         ? selectedRowIndexes.filter((index) => index !== rowIndex)
         : [...selectedRowIndexes, rowIndex];
+      commitRange(null);
       selectRows(next);
       setAnchorRow(rowIndex);
       return;
     }
-    selectRows([rowIndex]);
+    commitRange({ anchor: { row: rowIndex, col: 0 }, focus: { row: rowIndex, col: last } }, true);
     setAnchorRow(rowIndex);
   };
 
@@ -432,8 +569,13 @@ function ResultGridInner({
     </>
   );
 
+  const setEdit = (next: CellEditState | null) => {
+    editRef.current = next;
+    setEditingCell(next);
+  };
+
   const promptCellEdit = (rowIndex: number, columnName: string, value: unknown) => {
-    setEditingCell({
+    setEdit({
       rowIndex,
       columnName,
       value: value === null || value === undefined ? "" : formatCellDisplay(value),
@@ -441,10 +583,87 @@ function ResultGridInner({
     setContextMenu(null);
   };
 
-  const commitCellValue = (nextValue: string) => {
-    if (!editingCell) return;
-    onCellEdit?.(editingCell.rowIndex, editingCell.columnName, nextValue);
+  /** `fromKey`: Enter/Escape in the editor, so focus returns to the grid (Enter also moves down). */
+  const commitCellValue = (nextValue: string, fromKey?: "enter") => {
+    const cur = editRef.current;
+    if (!cur) return;
+    editRef.current = null; // before focus() below, which fires blur -> commit again
+    onCellEdit?.(cur.rowIndex, cur.columnName, nextValue);
     setEditingCell(null);
+    if (fromKey) {
+      containerRef.current?.focus({ preventScroll: true });
+      const ci = cols.findIndex((c) => c.name === cur.columnName);
+      if (ci >= 0 && cur.rowIndex + 1 < nRows) {
+        const pos = { row: cur.rowIndex + 1, col: ci };
+        setCell(pos);
+        scrollToCell(pos);
+      }
+    }
+  };
+
+  const copyRange = (fmt: RangeCopyFormat, header = false) => {
+    if (!sub) return;
+    handleCopy(rangeToText(sub, fmt, header));
+  };
+
+  const isEditableCol = (name: string) => !!onCellEdit && !metaFor(columnsMeta, name)?.isPk;
+
+  const handleKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const t = e.target as HTMLElement;
+    if (t.closest("input, textarea, select, [contenteditable='true'], .cm-editor")) return;
+    if (e.altKey) return;
+    const mod = e.ctrlKey || e.metaKey;
+    const key = e.key;
+    if (nRows === 0 || nCols === 0) return;
+    if (mod && !e.shiftKey && key.toLowerCase() === "a") {
+      e.preventDefault();
+      commitRange({
+        anchor: { row: 0, col: 0 },
+        focus: { row: nRows - 1, col: nCols - 1 },
+      });
+      return;
+    }
+    if (mod && key.toLowerCase() === "c") {
+      if (!sub) return;
+      e.preventDefault();
+      copyRange("tsv", e.shiftKey);
+      return;
+    }
+    if (mod && e.shiftKey && key.toLowerCase() === "v") {
+      e.preventDefault();
+      togglePanel("value");
+      return;
+    }
+    if (key === "Enter" && e.shiftKey) {
+      e.preventDefault();
+      togglePanel("record");
+      return;
+    }
+    if (key === "Escape") {
+      if (multi && active) setCell(active);
+      return;
+    }
+    if ((key === "Enter" || key === "F2") && active) {
+      const c = cols[active.col];
+      if (!c || !onCellEdit) return;
+      e.preventDefault();
+      promptCellEdit(
+        active.row,
+        c.name,
+        cellOverride?.(active.row, c.name) ?? result.rows[active.row]?.[c.index],
+      );
+      return;
+    }
+    if (!NAV_KEYS.has(key) || (mod && key === "Tab")) return;
+    const from = active ?? { row: 0, col: 0 };
+    const next = active
+      ? moveActive(from, key as NavKey, { ctrl: mod, shift: e.shiftKey }, nRows, nCols)
+      : from;
+    if (!next) return; // Tab left the grid: let focus move on
+    e.preventDefault();
+    if (e.shiftKey && key !== "Tab" && eff) commitRange({ anchor: eff.anchor, focus: next });
+    else setCell(next);
+    scrollToCell(next);
   };
 
   const renderCellValue = (value: unknown) => {
@@ -471,7 +690,17 @@ function ResultGridInner({
   };
 
   return (
-    <div data-testid="result-grid" className="min-h-0 flex-1 overflow-auto">
+    <div data-testid="result-grid" className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1">
+    <div
+      ref={containerRef}
+      tabIndex={0}
+      role="grid"
+      aria-rowcount={nRows + 1}
+      aria-colcount={nCols + 1}
+      onKeyDown={handleKeyDown}
+      className="min-h-0 min-w-0 flex-1 scroll-pt-8 overflow-auto focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+    >
       <Table
         className="border-separate border-spacing-0"
         // Once any column has an explicit width, size the table to its columns instead of stretching to 100%.
@@ -584,7 +813,8 @@ function ResultGridInner({
         </TableHeader>
         <TableBody>
           {result.rows.map((row, i) => {
-            const isActive = isSelected(i);
+            // Whole-row highlight only for row-mode selection (via #) or externally controlled selection.
+            const isActive = isSelected(i) && (rowMode || !eff);
             return (
               <Fragment key={i}>
               <TableRow
@@ -593,7 +823,6 @@ function ResultGridInner({
                   "select-none hover:bg-muted/40",
                   isActive && "bg-primary/15 hover:bg-primary/20",
                 )}
-                onClick={(e) => handleRowSelect(i, e)}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   handleRowSelect(i, e);
@@ -607,16 +836,20 @@ function ResultGridInner({
                 }}
               >
                 <TableCell
+                  data-testid={`row-header-${i}`}
+                  onClick={(e) => handleRowSelect(i, e)}
                   className={cn(
-                    "w-10 border-b border-border/60 px-2 text-center font-mono text-xs text-muted-foreground",
+                    "w-10 cursor-pointer border-b border-border/60 px-2 text-center font-mono text-xs text-muted-foreground",
                     isActive &&
                       "border-l-2 border-l-primary bg-primary/15 font-semibold text-primary",
                   )}
                 >
                   {offset + i + 1}
                 </TableCell>
-                {cols.map((c) => {
+                {cols.map((c, ci) => {
                 const cell = row[c.index];
+                const inSel = !!rb && inRange(rb, i, ci);
+                const isCur = active?.row === i && active.col === ci;
                 const queued = cellOverride?.(i, c.name);
                 const isEditing =
                   editingCell?.rowIndex === i && editingCell.columnName === c.name;
@@ -628,16 +861,34 @@ function ResultGridInner({
                 return (
                   <TableCell
                     key={`${i}-${c.name}`}
+                    data-row={i}
+                    data-col={ci}
+                    aria-selected={isCur}
                     style={wStyle(c.name)}
                     className={cn(
                       "group/fk relative max-w-80 overflow-hidden text-ellipsis whitespace-nowrap border-b border-border/60 px-3 py-1.5 font-mono text-xs",
-                      isActive && "bg-primary/15",
+                      (isActive || inSel) && "bg-primary/15",
+                      isCur && "ring-1 ring-inset ring-primary",
                       queued !== undefined && "bg-amber-500/25",
                     )}
+                    onMouseDown={(e) => {
+                      if (e.button !== 0 || isEditing) return;
+                      if ((e.target as HTMLElement).closest("[data-fk-actions]")) return;
+                      const pos = { row: i, col: ci };
+                      const r = rangeRef.current;
+                      commitRange(
+                        e.shiftKey && r ? { anchor: r.anchor, focus: pos } : { anchor: pos, focus: pos },
+                      );
+                      dragging.current = true;
+                    }}
+                    onMouseEnter={() => {
+                      if (dragging.current) extendTo({ row: i, col: ci });
+                    }}
                     onContextMenu={(e) => {
                       e.preventDefault();
                       // Without this the row's onContextMenu (a parent) runs next and replaces the cell menu.
                       e.stopPropagation();
+                      if (!(rb && inRange(rb, i, ci))) setCell({ row: i, col: ci });
                       setContextMenu({
                         kind: "cell",
                         x: e.clientX,
@@ -645,10 +896,13 @@ function ResultGridInner({
                         rowIndex: i,
                         columnName: c.name,
                         value: cellToText(cell),
+                        rawValue: queued ?? cell,
                         row,
                       });
                     }}
-                    onDoubleClick={() => promptCellEdit(i, c.name, queued ?? cell)}
+                    onDoubleClick={
+                      onCellEdit ? () => promptCellEdit(i, c.name, queued ?? cell) : undefined
+                    }
                   >
                     {isEditing ? (
                       <input
@@ -656,21 +910,22 @@ function ResultGridInner({
                         className="h-7 w-full rounded border border-border bg-background px-2 font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                         value={editingCell.value}
                         onChange={(e) =>
-                          setEditingCell((prev) =>
-                            prev
-                              ? { ...prev, value: e.target.value }
-                              : prev,
+                          setEdit(
+                            editRef.current
+                              ? { ...editRef.current, value: e.target.value }
+                              : null,
                           )
                         }
                         onBlur={() => commitCellValue(editingCell.value)}
                         onKeyDown={(e) => {
                           if (e.key === "Enter") {
                             e.preventDefault();
-                            commitCellValue(editingCell.value);
+                            commitCellValue(editingCell.value, "enter");
                           }
                           if (e.key === "Escape") {
                             e.preventDefault();
-                            setEditingCell(null);
+                            setEdit(null);
+                            containerRef.current?.focus({ preventScroll: true });
                           }
                         }}
                       />
@@ -681,6 +936,7 @@ function ResultGridInner({
                         </span>
                         {showFkActions ? (
                           <span
+                            data-fk-actions="true"
                             className="pointer-events-none absolute right-1 top-1/2 z-10 flex -translate-y-1/2 gap-0.5 rounded border border-border bg-popover p-0.5 opacity-0 shadow-sm group-hover/fk:pointer-events-auto group-hover/fk:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100"
                             onClick={(e) => e.stopPropagation()}
                           >
@@ -868,12 +1124,116 @@ function ResultGridInner({
           )}
         </div>
       ) : null}
-      {isDml ? null : (
-        <div className="px-3 py-1 text-xs text-muted-foreground" data-testid="result-summary">
-          {result.rows.length} {result.rows.length === 1 ? "row" : "rows"}
-          {offset > 0 ? " on this page" : ""}
-        </div>
-      )}
+    </div>
+    {panel.open && !isDml ? (
+      <>
+        <ResizeHandle
+          axis="x"
+          className="z-10"
+          onDelta={(d) => setPanelW((w) => clamp(w - d, 240, 640))}
+        />
+        <aside
+          data-testid="grid-side-panel"
+          style={{ width: panelW }}
+          className="flex min-h-0 shrink-0 flex-col border-l border-border bg-background"
+        >
+          <div className="flex items-center gap-1 border-b border-border px-2 py-1">
+            {(["record", "value"] as const).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                data-testid={`grid-panel-tab-${tab}`}
+                aria-pressed={panel.tab === tab}
+                className={cn(
+                  "rounded px-2 py-0.5 text-xs hover:bg-muted",
+                  panel.tab === tab && "bg-muted font-medium text-primary",
+                )}
+                onClick={() => setPanel({ open: true, tab })}
+              >
+                {tab === "record" ? "Record" : "Value"}
+              </button>
+            ))}
+            <button
+              type="button"
+              aria-label="Close panel"
+              data-testid="grid-panel-close"
+              className="ml-auto rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              onClick={() => setPanel((p) => ({ ...p, open: false }))}
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-auto">
+            {panel.tab === "record" ? (
+              <RecordPanel
+                result={result}
+                visibleCols={cols}
+                rowIndex={active?.row ?? -1}
+                offset={offset}
+                columnsMeta={columnsMeta}
+                foreignKeys={foreignKeys}
+                cellOverride={cellOverride}
+                onCellEdit={onCellEdit}
+                onSetNull={onSetNull}
+                onOpenReferenced={onOpenReferenced}
+                onNavigate={(row) => {
+                  const pos = { row, col: active?.col ?? 0 };
+                  setCell(pos);
+                  scrollToCell(pos);
+                }}
+                onFocusColumn={(col) => {
+                  const pos = { row: active?.row ?? 0, col };
+                  setCell(pos);
+                  scrollToCell(pos);
+                }}
+              />
+            ) : active && cols[active.col] ? (
+              (() => {
+                const c = cols[active.col];
+                const meta = metaFor(columnsMeta, c.name);
+                const cur = result.rows[active.row]?.[c.index];
+                return (
+                  <ValuePanel
+                    value={cellOverride?.(active.row, c.name) ?? cur}
+                    column={c.name}
+                    dataType={meta?.dataType}
+                    rowIndex={active.row}
+                    editable={isEditableCol(c.name)}
+                    onSave={(text) => onCellEdit?.(active.row, c.name, text)}
+                    onSetNull={
+                      onSetNull && !meta?.isPk && meta?.nullable !== false && cur != null
+                        ? () => onSetNull(active.row, c.name)
+                        : undefined
+                    }
+                  />
+                );
+              })()
+            ) : (
+              <p className="p-3 text-xs text-muted-foreground" data-testid="value-panel">
+                Select a cell
+              </p>
+            )}
+          </div>
+        </aside>
+      </>
+    ) : null}
+    </div>
+    {isDml ? null : (
+      <GridStatusStrip
+        rowCount={nRows}
+        offset={offset}
+        stats={stats}
+        selLabel={selLabel}
+        onCopy={(fmt) => copyRange(fmt)}
+        panel={panel}
+        onTogglePanel={togglePanel}
+      />
+    )}
+    {active && cols[active.col] ? (
+      <div className="sr-only" aria-live="polite">
+        {`Row ${offset + active.row + 1}, column ${cols[active.col].name}: ${cellToText(result.rows[active.row]?.[cols[active.col].index])}`}
+      </div>
+    ) : null}
 
       {contextMenu ? (
         <div
@@ -891,6 +1251,35 @@ function ResultGridInner({
                 onClick={() => handleCopy(contextMenu.value)}
               >
                 Copy cell
+              </button>
+              {multi
+                ? (
+                    [
+                      ["tsv", "TSV"],
+                      ["csv", "CSV"],
+                      ["json", "JSON"],
+                      ["markdown", "Markdown"],
+                    ] as const
+                  ).map(([fmt, label]) => (
+                    <button
+                      key={fmt}
+                      type="button" role="menuitem"
+                      className={MENU_ITEM}
+                      onClick={() => copyRange(fmt, fmt === "csv")}
+                    >
+                      Copy selection as {label}
+                    </button>
+                  ))
+                : null}
+              <button
+                type="button" role="menuitem"
+                className={MENU_ITEM}
+                onClick={() => {
+                  setPanel({ open: true, tab: "value" });
+                  setContextMenu(null);
+                }}
+              >
+                Open in value panel
               </button>
               <button
                 type="button" role="menuitem"
@@ -970,7 +1359,7 @@ function ResultGridInner({
                 <button
                   type="button" role="menuitem"
                   className="flex w-full items-center rounded px-2 py-1.5 text-left text-xs hover:bg-muted"
-                  onClick={() => promptCellEdit(contextMenu.rowIndex, contextMenu.columnName, contextMenu.value)}
+                  onClick={() => promptCellEdit(contextMenu.rowIndex, contextMenu.columnName, contextMenu.rawValue)}
                 >
                   Edit cell
                 </button>
