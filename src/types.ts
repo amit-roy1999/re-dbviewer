@@ -83,6 +83,14 @@ export type QueryResult = {
   rowsAffected: number | null;
 };
 
+/** Loads a column's values from the whole table (respecting active filters), at most `limit`. */
+export type ColumnValuesMode = "all" | "unique";
+export type ColumnValuesLoader = (
+  column: string,
+  mode: ColumnValuesMode,
+  limit: number,
+) => Promise<{ values: unknown[]; truncated: boolean }>;
+
 /** One distinct value of a column with how many rows have it (Show unique values). */
 export type UniqueValue = { value: unknown; count: number };
 

@@ -99,3 +99,6 @@ export function buildInClause(column: string, values: unknown[], engine: string)
   const inList = `${col} IN (${lits.join(", ")})`;
   return hasNull ? `(${inList} OR ${col} IS NULL)` : inList;
 }
+
+/** Max values fetched when copying/exporting a whole column from the table. */
+export const COLUMN_VALUES_LIMIT = 100000;
