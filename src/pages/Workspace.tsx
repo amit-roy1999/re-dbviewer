@@ -115,6 +115,17 @@ import {
   isReadSql,
 } from "@/lib/explainSql";
 import { splitStatements, sqlToExecute } from "@/lib/sqlStatement";
+import {
+  loadParamValues,
+  paramNames,
+  saveParamValues,
+  substituteParams,
+  type ParamValue,
+} from "@/lib/sqlParams";
+import {
+  QueryParamsDialog,
+  type QueryParamsRequest,
+} from "@/components/QueryParamsDialog";
 import { formatSql } from "@/lib/formatSql";
 import {
   loadHistory,
@@ -508,6 +519,10 @@ export default function Workspace({
     initialFormat?: ExportFormatId;
     filters: TableFilter[];
     sort: TableSort | null;
+  } | null>(null);
+  const [paramsReq, setParamsReq] = useState<{
+    request: QueryParamsRequest;
+    resolve: (v: Record<string, ParamValue> | null) => void;
   } | null>(null);
   const [structStats, setStructStats] = useState<{
     table: string;
@@ -1857,6 +1872,47 @@ export default function Workspace({
     );
   }
 
+  /** null = user cancelled (or refused). Unchanged when no params or the pref is off. */
+  async function resolveParams(
+    stmts: string[],
+    confirmLabel: string,
+  ): Promise<string[] | null> {
+    if (!loadPreferences().queryParams) return stmts;
+    const names = paramNames(stmts, engine);
+    if (!names.length) return stmts;
+    const saved = loadParamValues(connection.id);
+    const initial: Record<string, ParamValue> = {};
+    for (const n of names) {
+      initial[n] = saved[n] ?? { type: "auto", value: "", isNull: false };
+    }
+    const values = await new Promise<Record<string, ParamValue> | null>(
+      (resolve) =>
+        setParamsReq({
+          request: { names, initial, engine, stmts, confirmLabel },
+          resolve,
+        }),
+    );
+    setParamsReq(null);
+    if (!values) {
+      setStatus("Cancelled");
+      return null;
+    }
+    try {
+      saveParamValues(connection.id, { ...saved, ...values });
+      const out = stmts.map((st) => substituteParams(st, values, engine));
+      const usedRaw = names.some((n) => values[n]?.type === "raw" && !values[n].isNull);
+      if (usedRaw && out.some((st) => splitStatements(st).filter((x) => /\S/.test(x)).length > 1)) {
+        throw new Error("Raw parameter value produced several statements");
+      }
+      return out;
+    } catch (e) {
+      const m = e instanceof Error ? e.message : String(e);
+      setError(m);
+      notify.error(m);
+      return null;
+    }
+  }
+
   async function askNative(message: string, title = "Confirm"): Promise<boolean> {
     try {
       return await confirmNative(message, { title, kind: "warning" });
@@ -1978,8 +2034,10 @@ export default function Workspace({
       setStatus("Nothing to run");
       return;
     }
-    if (!(await confirmDestructive([stmt]))) return;
-    await execute(id, stmt);
+    const sub = (await resolveParams([stmt], "Run"))?.[0];
+    if (sub === undefined) return;
+    if (!(await confirmDestructive([sub]))) return;
+    await execute(id, sub);
   }
 
   /** Run every statement in the selection (or whole editor), continuing on errors. */
@@ -1991,15 +2049,17 @@ export default function Workspace({
     const text = sel.empty
       ? view.state.doc.toString()
       : view.state.sliceDoc(sel.from, sel.to);
-    const stmts = splitStatements(text).filter((st) =>
+    const parts = splitStatements(text).filter((st) =>
       /\S/.test(
         st.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--.*$/gm, ""),
       ),
     );
-    if (!stmts.length) {
+    if (!parts.length) {
       setStatus("Nothing to run");
       return;
     }
+    const stmts = await resolveParams(parts, "Run script");
+    if (!stmts) return;
     if (!(await confirmDestructive(stmts))) return;
     const token = ++runSeq.current;
     setBusy(true);
@@ -2101,11 +2161,13 @@ export default function Workspace({
   async function explainSql() {
     const id = ownerRef.current;
     if (!id) return;
-    const stmt = editorStatement();
-    if (!stmt.trim()) {
+    const raw = editorStatement();
+    if (!raw.trim()) {
       setStatus("Nothing to explain");
       return;
     }
+    const stmt = (await resolveParams([raw], "Explain"))?.[0];
+    if (stmt === undefined) return;
     const qs = queries[id] ?? EMPTY_Q;
     const token = ++runSeq.current;
     setBusy(true);
@@ -2367,7 +2429,7 @@ export default function Workspace({
   }
 
   /** Open the export dialog for the active data tab, or the query tab's current statement. */
-  function openExportForActive(initialFormat?: ExportFormatId) {
+  async function openExportForActive(initialFormat?: ExportFormatId) {
     if (activeTab?.kind === "data") {
       void openExport(activeTab.table, activeTab.filters, activeTab.sort, {
         initialFormat,
@@ -2390,6 +2452,9 @@ export default function Workspace({
       setError("No query to export — run a query first");
       return;
     }
+    const sub = (await resolveParams([sql.trim()], "Export…"))?.[0];
+    if (sub === undefined) return;
+    sql = sub;
     setExportDlg({
       source: {
         kind: "query",
@@ -5827,6 +5892,11 @@ export default function Workspace({
         schema={schema}
         onClose={() => setSchemaInspectOpen(false)}
         onOpenTable={(ref) => openData(ref)}
+      />
+      <QueryParamsDialog
+        request={paramsReq?.request ?? null}
+        onSubmit={(v) => paramsReq?.resolve(v)}
+        onCancel={() => paramsReq?.resolve(null)}
       />
       <ExportDataDialog
         open={exportDlg !== null}

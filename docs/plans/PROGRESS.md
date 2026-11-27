@@ -4,7 +4,7 @@ Legend: Planned · In progress · Done · Blocked · Deferred. Verification = ts
 
 | Plan | Status | Started | Finished | Commits | Verification |
 |------|--------|---------|----------|---------|--------------|
-| 01 Query parameters | Planned | | | | |
+| 01 Query parameters | **Done** | 2026-11-27 | 2026-11-27 | caadb50, (wiring commit) | tsc clean · vitest 363 · build · e2e 100/100 (5 new) |
 | 02 Grid power features | Planned | | | | |
 | 03 Import wizard | Planned | | | | |
 | 05 Editor intelligence | Planned | | | | |
@@ -20,3 +20,4 @@ Legend: Planned · In progress · Done · Blocked · Deferred. Verification = ts
 
 ## Log
 - 2026-11-27 — 13 plans written by Opus agents into `docs/plans/` (01–13); index + this log added. Next: implement plan 01 with Sonnet agents.
+- 2026-11-27 — Plan 01 implemented by Sonnet agents in 3 steps (lib+mssql literal / dialog+preference / Workspace wiring+e2e+docs). Lead fixed two defects found by tests via the verification pass: postgres dollar-quote branch swallowed `${name}` (one-line scanner fix) and four wrong test expectations (`a:x` is correctly not a parameter). Not covered by e2e (skipped by the agent, covered by unit tests): remembered-value prefill, script, Explain and Export call sites — follow-up if regressions appear.
