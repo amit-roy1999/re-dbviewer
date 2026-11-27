@@ -51,7 +51,7 @@ Top of the window:
 
 | Menu | Actions |
 |------|---------|
-| **File** | New Query Tab (`Ctrl+T`), Close Tab (`Ctrl+W`), Open SQL… (`Ctrl+O`), Save (`Ctrl+S`), Save As… (`Ctrl+Shift+S`), Export Result… (CSV / Excel / JSON / Markdown / HTML / XML / INSERTs), Dump Schema SQL…, Dump Selected Tables…, Restore SQL File…, Preferences… (`Ctrl+,`), Reconnect, Disconnect (`Ctrl+Shift+Q`), Exit. **New Window** (`Ctrl+Shift+N`) opens another Home window — windows share the single live DB session (not independent backends); use **Reconnect** if the heartbeat shows Down. SQL query tab text is restored per connection after restart. |
+| **File** | New Query Tab (`Ctrl+T`), Close Tab (`Ctrl+W`), Open SQL… (`Ctrl+O`), Save (`Ctrl+S`), Save As… (`Ctrl+Shift+S`), Export Result… (opens **Export data**), Dump Schema SQL…, Dump Selected Tables…, Restore SQL File…, Preferences… (`Ctrl+,`), Reconnect, Disconnect (`Ctrl+Shift+Q`), Exit. **New Window** (`Ctrl+Shift+N`) opens another Home window — windows share the single live DB session (not independent backends); use **Reconnect** if the heartbeat shows Down. SQL query tab text is restored per connection after restart. |
 | **Edit** | Format SQL (`Ctrl+Shift+F`), Undo / Redo (editor), Cut / Copy / Paste (act on the last focused editor or text field). |
 | **Query** | Run Script (`Ctrl+Shift+Enter`), Stop, Begin / Commit / Rollback. |
 | **View** | Toggle History, Snippets, Context Help; **Command palette…** (`Ctrl+K` — search app features/menus/settings, not DB rows); Search Data… (`Ctrl+Shift+H`); Inspect Table…; Schema Inspector…; Preferences…; **Keyboard shortcuts…**; Toggle theme. |
@@ -148,7 +148,7 @@ Click the **connection name** in the sidebar to switch between **Objects** and *
 
 - **Click** a table to open its data.
 - **Wrench** (or double-click) opens **Structure**.
-- **⋯** (or right-click) opens Beekeeper-style table actions: **View Data**, **View Structure**, **Edit table/view**, **Export To File…** (schema + data SQL), **Import from File…** (CSV append), **Copy Name**, **Hide** (session-only; **Show N hidden** in the Entities header restores them), **SQL: Create** / **SQL: Select Top** (new query tab), **Rename…** / **Drop…** / **Truncate…**, **Duplicate…** (`CREATE TABLE … AS SELECT *` / MSSQL `SELECT * INTO`), **View ERD** (Tools → EER).
+- **⋯** (or right-click) opens Beekeeper-style table actions: **View Data**, **View Structure**, **Edit table/view**, **Export data…** (whole table; see [Export data](#export-data)), **Import from File…** (CSV append), **Copy Name**, **Hide** (session-only; **Show N hidden** in the Entities header restores them), **SQL: Create** / **SQL: Select Top** (new query tab), **Rename…** / **Drop…** / **Truncate…**, **Duplicate…** (`CREATE TABLE … AS SELECT *` / MSSQL `SELECT * INTO`), **View ERD** (Tools → EER).
 - Long names truncate; wrench and `⋯` sit after the name (with a small gap) and appear on row hover (stay visible while the `⋯` menu is open).
 - Refresh / create / dump actions are also in the **Entities** header icons (and File / View menus where applicable).
 
@@ -179,7 +179,7 @@ Edit column name / type / nullability / default / PK, see the generated DDL, the
 - **Format** — pretty-prints the selection, or the whole editor if nothing is selected (whitespace / line breaks only; casing unchanged).
 - **Snippets** (toolbar / View menu) — side panel with built-in and saved snippets. Click to insert at the cursor (`${table}` becomes the selected table). **Save editor as snippet** stores the current editor text per connection.
 - **History** — **Output / History** panel at the bottom of the workspace (collapsed by default; View → Toggle History). Lists recent Run / Explain statements per connection with status and duration; click one to insert it at the cursor. The **Text** toggle beside **History** is a plain scrolling session log of OK / error lines appended on every Run / Explain / script (not saved; **Clear** empties it).
-- **Export result CSV** (toolbar download icon / File menu) — saves the current query result (or Explain plan) as CSV.
+- **Export result** (toolbar download icon → **Export data…** / File menu) — opens the Export data dialog for the current statement (see [Export data](#export-data)).
 - **Editable results** — if a `SELECT` reads a single known table (no joins / unions / grouping) and the result includes all of its primary-key columns, you can right-click a cell → **Edit cell** (needs UPDATE). The footer shows `editable (table)`. Other results are read-only.
 - **Explain** — shows the query plan without running the statement’s normal side effects (engine `EXPLAIN` / equivalent). Plan output is kept separate from Run results.
 - **Analyze** (checkbox) — when supported, uses `EXPLAIN ANALYZE` so the plan includes actual timings. Only applied for **SELECT** / **WITH** / **VALUES**; ignored for writes/DDL. Disabled on SQLite (uses `EXPLAIN QUERY PLAN` only) and on SQL Server.
@@ -211,7 +211,7 @@ One statement at a time for permission checks; use **Import SQL file** for multi
 - **Search data** (magnifier in the toolbar, `Ctrl+Shift+H`) — LIKE search over the first text columns of up to 20 tables (5 rows each). Click a table to open it filtered.
 - **Context help** (book icon / View menu) — keyword help for the word under the cursor, with search and *Insert example*.
 - **Autocomplete** tags views and (MySQL / MariaDB) offers stored routines.
-- **Export / copy** — the toolbar download menu and the data-tab gear export results as CSV, **Excel (.xlsx)**, JSON, Markdown or SQL INSERTs; grid right-click menus copy rows / all rows in the text formats.
+- **Export / copy** — the toolbar download menu and the data-tab gear open **Export data…**; **Copy as …** items and grid right-click menus copy rows / all rows in the text formats.
 - **Cell viewers** — right-click JSON → **View as JSON**; binary → **View as hex** / **View as image** (PNG/JPEG/GIF/WebP); WKT/GeoJSON → **View as geometry**.
 - **Pin / compare** — **Pin result** above a query result; later results can **Compare pinned** (column names, row-count difference).
 - **Bookmarks** — the Snippets panel has a *Bookmarks* tab: named SQL per connection, saved locally.
@@ -287,9 +287,7 @@ Click a column header: ascending → descending → unsorted.
 
 | Action | Behavior |
 |--------|----------|
-| Export whole table | CSV of full table (no filters) |
-| Export filtered view | CSV with current filters/sort |
-| Export loaded rows | CSV / JSON / Markdown / INSERTs of the rows currently loaded (current page) |
+| Export data… | Opens the Export data dialog with the applied filters / sort and visible columns |
 | Hide columns | Toggle column visibility in the grid |
 | Import CSV (append / replace all rows) | Append into the table, or delete existing rows first (confirmation; needs DELETE) |
 | Import SQL file | Run a `.sql` script statement-by-statement |
@@ -305,7 +303,7 @@ The structure header shows a stats line: **columns · indexes · FKs · rows · 
 
 Structure tab sections (Columns include a **Generated** expression when the engine reports one; **Checks** lists CHECK constraints on Postgres/MySQL):
 
-- **Columns** — name, type, nullable, default, primary key; filter columns; refresh; export schema SQL.
+- **Columns** — name, type, nullable, default, primary key; filter columns; refresh; **Export data…** (opens with SQL dump selected).
 - **Indexes** — name, unique, columns.
 - **Relations** — interactive join builder (not only a FK list):
   - Graph of the current table plus related tables in **both** directions (FKs from this table, and tables that reference it).
@@ -324,13 +322,26 @@ Metadata comes from the engine (`describe_table` / native DDL where available). 
 
 | Format | Direction | Notes |
 |--------|-----------|--------|
-| CSV | Export | Whole table or filtered view; save dialog |
+| Many | Export | **Export data** dialog (see below) |
 | CSV | Import | Header row = column names; append into open table |
 | JSON | Import | Gear → Import JSON: array of objects; keys matched to columns (case-insensitive), unknown keys ignored |
-| SQL | Export | Schema and/or data (`CREATE` + `INSERT`s) |
 | SQL | Import | Multi-statement file; each statement checked against permissions |
 
-Large files: imports over ~50MB are rejected. Exports cap at a large row limit on the backend.
+Large files: imports over ~50MB are rejected. 
+### Export data
+
+Open it from: the sidebar table **⋯** menu → **Export data…** (whole table, no filters); the data-tab gear → **Export data…** (applied filters / sort, hidden columns unchecked); the query toolbar download menu → **Export data…** or File → Export Result… (the current statement, or the selected statement of a script). It needs SELECT permission.
+
+Sections:
+
+- **Source & query** — shows the SELECT that will run. It is editable: a table source starts as **Generated** and becomes **Custom query** once you edit the text. Only a single `SELECT` / `WITH` statement is allowed. **Refresh** shows a preview of 20 rows.
+- **Columns** — pick the columns to export (table source). Unchecking a column regenerates the SQL.
+- **Format & options** — per-format options (delimiter, header, pretty-print, table name for INSERTs, and so on).
+- **Output** — file name, and a row limit: 100,000 by default, up to 1,000,000, or no limit (a warning is shown).
+
+Formats: CSV, TSV, Excel (.xlsx), JSON, JSON Lines, Markdown, HTML, XML, SQL INSERTs, and SQL dump (`CREATE TABLE` + `INSERT`s). The SQL dump always exports the whole table and ignores filters, column selection and the row limit, so it is disabled once you change columns or edit the query.
+
+Limits: on SQL Server a custom query must use `TOP` / `OFFSET` rather than a bare `ORDER BY` in subqueries, and its result is truncated client-side at the row limit. MongoDB keeps its own import / export dialog.
 
 ---
 

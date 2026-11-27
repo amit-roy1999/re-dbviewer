@@ -133,6 +133,8 @@ import {
 } from "@/lib/backupSchedule";
 import { suggestSql } from "@/lib/aiSqlAssist";
 import { csvFromResult } from "@/lib/csvFromResult";
+import { ExportDataDialog, type ExportSource } from "@/components/ExportDataDialog";
+import type { ExportFormatId } from "@/lib/exportData";
 import {
   EXPORT_FORMATS,
   formatResult,
@@ -499,6 +501,12 @@ export default function Workspace({
     "run" | "explain" | "script" | null
   >(null);
   const [details, setDetails] = useState<TableDetails | null>(null);
+  const [exportDlg, setExportDlg] = useState<{
+    source: ExportSource;
+    initialFormat?: ExportFormatId;
+    filters: TableFilter[];
+    sort: TableSort | null;
+  } | null>(null);
   const [structStats, setStructStats] = useState<{
     table: string;
     loading: boolean;
@@ -2263,39 +2271,6 @@ export default function Workspace({
     return { res, name: "query", table: qs?.editMeta?.table ?? "table_name" };
   }
 
-  async function exportQueryAs(fmt: ExportFormat) {
-    const { res, name, table } = currentResultInfo();
-    if (!res || !res.columns.length) {
-      setError("No result to export — run a query first");
-      return;
-    }
-    const f = EXPORT_FORMATS.find((x) => x.id === fmt)!;
-    const path = await save({
-      defaultPath: `${name}.${f.ext}`,
-      filters: [{ name: f.label, extensions: [f.ext] }],
-    });
-    if (!path) return;
-    try {
-      if (fmt === "xlsx") {
-        const { resultToXlsxBuffer } = await import("@/lib/excelExport");
-        const buf = resultToXlsxBuffer(res, name);
-        await invoke("write_bytes_file", {
-          path,
-          bytes: Array.from(new Uint8Array(buf)),
-        });
-      } else {
-        await invoke("write_text_file", {
-          path,
-          contents: formatResult(fmt, res, table, engine, csvFromResult),
-        });
-      }
-      setError("");
-      done(`Exported result ${f.label} → ${path}`);
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-
   async function copyQueryAs(fmt: ExportFormat) {
     const { res, table } = currentResultInfo();
     if (!res || !res.columns.length) {
@@ -2315,64 +2290,98 @@ export default function Workspace({
     }
   }
 
-  async function exportQueryCsv() {
-    await exportQueryAs("csv");
+  async function openExport(
+    table: string,
+    filters: TableFilter[],
+    sort: TableSort | null,
+    opts: { initialFormat?: ExportFormatId; hidden?: string[]; whole?: boolean } = {},
+  ) {
+    let cols: string[] | undefined;
+    try {
+      cols = (await fetchDetails(table)).columns.map((c) => c.name);
+    } catch {
+      cols = undefined;
+    }
+    const parts = [`Table ${table}`];
+    if (opts.whole) parts.push("all rows");
+    else {
+      if (filters.length) parts.push(`${filters.length} filter${filters.length > 1 ? "s" : ""}`);
+      if (sort) parts.push(`sorted by ${sort.column}`);
+    }
+    const hidden = opts.hidden ?? [];
+    setExportDlg({
+      source: {
+        kind: "table",
+        table,
+        defaultName: shortTable(table),
+        description: parts.join(" · "),
+        sql: tableExportSql(table, filters, sort, null, null),
+        tableColumns: cols,
+        selectedColumns: cols?.filter((c) => !hidden.includes(c)),
+      },
+      initialFormat: opts.initialFormat,
+      filters,
+      sort,
+    });
   }
 
-  async function exportCsv(filteredExport: boolean) {
-    const tab = tabs.find((t) => t.id === active);
-    if (tab?.kind !== "data") return;
-    const path = await save({
-      defaultPath: `${shortTable(tab.table)}.csv`,
-      filters: [{ name: "CSV", extensions: ["csv"] }],
-    });
-    if (!path) return;
-    setBusy(true);
-    setError("");
-    setStatus("");
-    try {
-      const csv = await invoke<string>("export_table_csv", {
-        table: tab.table,
-        filters: filteredExport ? tab.filters : [],
-        sort: filteredExport ? tab.sort : null,
-      });
-      await invoke("write_text_file", { path, contents: csv });
-      done(
-        filteredExport
-          ? `Exported filtered CSV → ${path}`
-          : `Exported table CSV → ${path}`,
-      );
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
+  function tableExportSql(
+    table: string,
+    filters: TableFilter[],
+    sort: TableSort | null,
+    columns: string[] | null,
+    limit: number | null,
+  ): string {
+    const cols = columns?.length ? columns.map(quoteIdent).join(", ") : "*";
+    let out = `SELECT ${cols} FROM ${quoteIdent(table)}${buildWhere(filters)}`;
+    if (sort) out += ` ORDER BY ${quoteIdent(sort.column)} ${sort.desc ? "DESC" : "ASC"}`;
+    else if (limit != null && engine === "mssql") out += " ORDER BY (SELECT NULL)";
+    if (limit != null) out += ` ${limitClause(limit)}`;
+    return out;
   }
 
-  async function exportSql(includeSchema: boolean, includeData: boolean) {
-    const tab = tabs.find((t) => t.id === active);
-    if (tab?.kind !== "data" && tab?.kind !== "structure") return;
-    const path = await save({
-      defaultPath: `${shortTable(tab.table)}.sql`,
-      filters: [{ name: "SQL", extensions: ["sql"] }],
-    });
-    if (!path) return;
-    setBusy(true);
-    setError("");
-    setStatus("");
-    try {
-      const sqlDump = await invoke<string>("export_table_sql", {
-        table: tab.table,
-        includeSchema,
-        includeData,
+  /** Open the export dialog for the active data tab, or the query tab's current statement. */
+  function openExportForActive(initialFormat?: ExportFormatId) {
+    if (activeTab?.kind === "data") {
+      void openExport(activeTab.table, activeTab.filters, activeTab.sort, {
+        initialFormat,
+        hidden: hiddenColumns,
       });
-      await invoke("write_text_file", { path, contents: sqlDump });
-      done(`Exported SQL → ${path}`);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
+      return;
     }
+    const id = targetSqlId();
+    const qs = queries[id];
+    let sql = qs?.script ? (qs.script[qs.scriptIdx]?.sql ?? "") : "";
+    if (!sql.trim()) {
+      sql = activeTab?.kind === "sql" ? editorStatement() : "";
+    }
+    if (!sql.trim()) {
+      const text = sqlRef.current[id] ?? "";
+      const stmts = splitStatements(text).filter((x) => /\S/.test(x));
+      sql = stmts[stmts.length - 1] ?? "";
+    }
+    if (!sql.trim()) {
+      setError("No query to export — run a query first");
+      return;
+    }
+    setExportDlg({
+      source: {
+        kind: "query",
+        defaultName: "query",
+        description: "Query result",
+        sql: sql.trim().replace(/;\s*$/, ""),
+      },
+      initialFormat,
+      filters: [],
+      sort: null,
+    });
+  }
+
+  async function exportRunSql(sql: string): Promise<QueryResult> {
+    if (!connection.permissions.allowSelect) {
+      throw new Error("SELECT is disabled for this connection");
+    }
+    return invoke<QueryResult>("run_sql", { sql });
   }
 
   async function importCsv(mode: "append" | "replace") {
@@ -2729,30 +2738,6 @@ export default function Workspace({
       setActive(id);
     } catch (e) {
       setError(String(e));
-    }
-  }
-
-  async function exportTableToFile(table: string) {
-    const path = await save({
-      defaultPath: `${shortTable(table)}.sql`,
-      filters: [{ name: "SQL", extensions: ["sql"] }],
-    });
-    if (!path) return;
-    setBusy(true);
-    setError("");
-    setStatus("");
-    try {
-      const sqlDump = await invoke<string>("export_table_sql", {
-        table,
-        includeSchema: true,
-        includeData: true,
-      });
-      await invoke("write_text_file", { path, contents: sqlDump });
-      done(`Exported ${table} → ${path}`);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
     }
   }
 
@@ -3453,7 +3438,7 @@ export default function Workspace({
         setSnippetsOpen((v) => !v);
       },
       reconnect: () => void reconnect(),
-      exportQueryCsv: () => void exportQueryCsv(),
+      exportQueryCsv: () => openExportForActive("csv"),
       runScript: () => void runScript(),
       stopQuery: stopRun,
       beginTx: () => void runTx("begin"),
@@ -4003,9 +3988,11 @@ export default function Workspace({
                                 )}
                                 <DropdownMenuItem
                                   disabled={busy}
-                                  onSelect={() => void exportTableToFile(full)}
+                                  onSelect={() =>
+                                    void openExport(full, [], null, { whole: true })
+                                  }
                                 >
-                                  Export To File…
+                                  Export data…
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
                                   disabled={
@@ -4409,14 +4396,9 @@ export default function Workspace({
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="start" className="w-48">
-                      {EXPORT_FORMATS.map((f) => (
-                        <DropdownMenuItem
-                          key={f.id}
-                          onSelect={() => void exportQueryAs(f.id)}
-                        >
-                          Export {f.label}…
-                        </DropdownMenuItem>
-                      ))}
+                      <DropdownMenuItem onSelect={() => openExportForActive()}>
+                        Export data…
+                      </DropdownMenuItem>
                       <DropdownMenuSeparator />
                       {EXPORT_FORMATS.filter((f) => f.id !== "csv" && f.id !== "xlsx").map((f) => (
                         <DropdownMenuItem
@@ -5237,26 +5219,20 @@ export default function Workspace({
                     >
                       <RefreshCw className="size-3.5" />
                     </Button>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button size="sm" variant="outline" className="h-8">
-                          <Download className="size-3.5" />
-                          Export
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem
-                          onClick={() => void exportSql(true, false)}
-                        >
-                          SQL schema
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() => void exportSql(true, true)}
-                        >
-                          SQL schema + data
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8"
+                      onClick={() =>
+                        void openExport(activeTab.table, [], null, {
+                          whole: true,
+                          initialFormat: "sqldump",
+                        })
+                      }
+                    >
+                      <Download className="size-3.5" />
+                      Export data…
+                    </Button>
                   </div>
                   <div className="min-h-0 flex-1 overflow-auto">
                     <Table>
@@ -5688,28 +5664,9 @@ export default function Workspace({
                 collisionPadding={12}
                 className="w-52"
               >
-                <DropdownMenuItem onClick={() => void exportCsv(false)}>
-                  Export whole table
+                <DropdownMenuItem onClick={() => openExportForActive()}>
+                  Export data…
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => void exportCsv(true)}>
-                  Export filtered view
-                </DropdownMenuItem>
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>Export loaded rows</DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent
-                    collisionPadding={12}
-                    className="w-40"
-                  >
-                    {EXPORT_FORMATS.map((f) => (
-                      <DropdownMenuItem
-                        key={f.id}
-                        onClick={() => void exportQueryAs(f.id)}
-                      >
-                        {f.label}
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger>
                     Hide columns
@@ -5816,6 +5773,31 @@ export default function Workspace({
         schema={schema}
         onClose={() => setSchemaInspectOpen(false)}
         onOpenTable={(ref) => openData(ref)}
+      />
+      <ExportDataDialog
+        open={exportDlg !== null}
+        onClose={() => setExportDlg(null)}
+        source={exportDlg?.source ?? null}
+        engine={engine}
+        initialFormat={exportDlg?.initialFormat}
+        runSql={exportRunSql}
+        buildTableSql={
+          exportDlg?.source.table
+            ? (cols, limit) =>
+                tableExportSql(exportDlg.source.table!, exportDlg.filters, exportDlg.sort, cols, limit)
+            : undefined
+        }
+        loadSqlDump={
+          exportDlg?.source.table
+            ? () =>
+                invoke<string>("export_table_sql", {
+                  table: exportDlg.source.table,
+                  includeSchema: true,
+                  includeData: true,
+                })
+            : undefined
+        }
+        onExported={({ path, rows }) => setStatus(`Exported ${rows} rows → ${path}`)}
       />
       <DumpTablesDialog
         open={dumpOpen}

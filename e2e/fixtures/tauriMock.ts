@@ -373,8 +373,21 @@ export function tauriInitScriptSource(): string {
           if (/COUNT\\(\\*\\) AS unique_count/i.test(sql)) {
             return { columns: ["unique_value", "unique_count"], rows: [["Ada", 3], ["Grace", 1]], rowsAffected: null };
           }
-          if (/^SELECT (DISTINCT )?\\S+ FROM \\S+( WHERE .+)? LIMIT 100001$/i.test(sql)) {
+          if (/^SELECT (DISTINCT )?(?!\\*)\\S+ FROM \\S+( WHERE .+)? LIMIT 100001$/i.test(sql)) {
             return { columns: ["name"], rows: [["Ada"], ["Grace"], ["Linus"]], rowsAffected: null };
+          }
+          if (/_export\\b|^SELECT (?!DISTINCT)[^;]* FROM [^ ]*users[^ ]*( WHERE | ORDER BY |\\s*LIMIT \\d+\\s*$|\\s*$)/i.test(sql) && !/OFFSET \\d+/i.test(sql.replace(/OFFSET 0 ROWS/i, ""))) {
+            const head = sql.split(/ FROM /i)[0];
+            const all = /\\*/.test(head);
+            const cols = [];
+            const rows = [[1, "Ada"], [2, "Grace"]];
+            if (all || /\\bid\\b/i.test(head)) cols.push(0);
+            if (all || /\\bname\\b/i.test(head)) cols.push(1);
+            return {
+              columns: cols.map((i) => ["id", "name"][i]),
+              rows: rows.map((r) => cols.map((i) => r[i])),
+              rowsAffected: null,
+            };
           }
           if (/VERSION\\s*\\(/i.test(sql)) {
             return { columns: ["VERSION()"], rows: [["8.0.36-e2e"]], rowsAffected: null };

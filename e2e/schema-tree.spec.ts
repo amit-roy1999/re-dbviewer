@@ -72,15 +72,11 @@ test("⋯ SQL: Create invokes export_table_sql", async ({ page }) => {
   expect(invokes.some((i) => i.cmd === "export_table_sql")).toBe(true);
 });
 
-test("⋯ Export To File uses save dialog mock", async ({ page }) => {
+test("⋯ Export data opens the export dialog", async ({ page }) => {
   await openDemoWorkspace(page);
-  await clearInvokes(page);
   await openTableMenu(page, "users");
-  await page.getByRole("menuitem", { name: "Export To File…" }).click();
-  await expect(page.getByTestId("workspace-status")).toContainText(/Exported/i);
-  const invokes = await lastInvokes(page);
-  expect(invokes.some((i) => i.cmd === "export_table_sql")).toBe(true);
-  expect(invokes.some((i) => i.cmd === "write_text_file")).toBe(true);
+  await page.getByRole("menuitem", { name: "Export data…" }).click();
+  await expect(page.getByTestId("export-data-dialog")).toBeVisible();
 });
 
 test("⋯ Import from File appends CSV", async ({ page }) => {
