@@ -53,7 +53,10 @@ const unescapeSep = (s: string) =>
 
 const isNil = (v: unknown) => v === null || v === undefined;
 
-export function formatValues(values: unknown[], opts: CopyOptions, column = "value"): string {
+type FilterOpts = Pick<CopyOptions, "unique" | "skipNull" | "skipEmpty" | "trim">;
+
+/** Applies the Trim / Skip NULL / Skip empty / Unique options (in that order). */
+export function applyValueFilters(values: unknown[], opts: FilterOpts): unknown[] {
   let items = values.map((v) => (opts.trim && typeof v === "string" ? v.trim() : v));
   if (opts.skipNull) items = items.filter((v) => !isNil(v));
   if (opts.skipEmpty) items = items.filter((v) => v !== "");
@@ -66,6 +69,11 @@ export function formatValues(values: unknown[], opts: CopyOptions, column = "val
       return true;
     });
   }
+  return items;
+}
+
+export function formatValues(values: unknown[], opts: CopyOptions, column = "value"): string {
+  const items = applyValueFilters(values, opts);
   const sep = unescapeSep(opts.separator);
   const q = QUOTE_CHAR[opts.quote];
   const parts = items.map((v) => {
@@ -102,3 +110,19 @@ export function buildInClause(column: string, values: unknown[], engine: string)
 
 /** Max values fetched when copying/exporting a whole column from the table. */
 export const COLUMN_VALUES_LIMIT = 100000;
+
+const csvField = (s: string) => (/[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
+
+/** One-column CSV: header = column name, one value per line, RFC-4180 quoting, LF line endings, NULL -> empty. */
+export function valuesToCsv(column: string, values: unknown[]): string {
+  return [column, ...values.map((v) => (isNil(v) ? "" : formatCellDisplay(v)))].map(csvField).join("\n");
+}
+
+/** Default file extension for the "text file" export of a copy preset. */
+export function extForPreset(presetId: string): string {
+  if (presetId === "json-array" || presetId === "json-objects") return "json";
+  if (presetId === "sql-list") return "sql";
+  if (presetId === "comma" || presetId === "quoted-comma") return "csv";
+  if (presetId === "tab") return "tsv";
+  return "txt";
+}

@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   COPY_PRESETS,
+  COLUMN_VALUES_LIMIT,
   DEFAULT_COPY_OPTIONS,
+  applyValueFilters,
+  extForPreset,
+  valuesToCsv,
   buildInClause,
   formatValues,
   type CopyOptions,
@@ -58,4 +62,25 @@ describe("buildInClause", () => {
   it("empty returns null", () => expect(buildInClause("n", [], "sqlite")).toBeNull());
   it("dedupes by type and text", () =>
     expect(buildInClause("n", ["1", 1, "1"], "sqlite")).toBe(`"n" IN ('1', 1)`));
+});
+
+describe("valuesToCsv / applyValueFilters / extForPreset", () => {
+  it("header, quoting, null", () => {
+    expect(valuesToCsv("c", ["a", 'b"c', "x,y", "l\nm", null, 2])).toBe('c\na\n"b""c"\n"x,y"\n"l\nm"\n\n2');
+    expect(valuesToCsv("a,b", [])).toBe('"a,b"');
+  });
+  it("filters", () => {
+    const o = { unique: true, skipNull: true, skipEmpty: true, trim: true };
+    expect(applyValueFilters([" a ", "a", null, "", "b"], o)).toEqual(["a", "b"]);
+    expect(applyValueFilters([1, null], { ...o, unique: false, skipNull: false })).toEqual([1, null]);
+  });
+  it("extensions", () => {
+    expect(extForPreset("json-array")).toBe("json");
+    expect(extForPreset("sql-list")).toBe("sql");
+    expect(extForPreset("comma")).toBe("csv");
+    expect(extForPreset("tab")).toBe("tsv");
+    expect(extForPreset("lines")).toBe("txt");
+    expect(extForPreset("custom")).toBe("txt");
+  });
+  it("limit", () => expect(COLUMN_VALUES_LIMIT).toBe(100000));
 });

@@ -77,6 +77,15 @@ export function resultToJson(result: QueryResult): string {
   return JSON.stringify(objs, null, 2);
 }
 
+/** Tab-separated: header row, then rows; tabs/CR/LF inside cells become a space; NULL -> empty; no trailing newline. */
+export function resultToTsv(result: QueryResult): string {
+  const cell = (v: unknown) =>
+    v === null || v === undefined ? "" : cellStr(v).replace(/[\t\r\n]+/g, " ");
+  return [result.columns.map(cell), ...result.rows.map((row) => result.columns.map((_, i) => cell(row[i])))]
+    .map((r) => r.join("\t"))
+    .join("\n");
+}
+
 function mdCell(v: unknown): string {
   return formatCellDisplay(v).replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
 }

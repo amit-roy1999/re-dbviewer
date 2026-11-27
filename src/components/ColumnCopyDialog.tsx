@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Loader2 } from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -14,12 +16,18 @@ import { Switch } from "@/components/ui/switch";
 import { copyText } from "@/lib/clipboard";
 import { notify } from "@/lib/notify";
 import {
+  COLUMN_VALUES_LIMIT,
   COPY_PRESETS,
   DEFAULT_COPY_OPTIONS,
+  applyValueFilters,
+  extForPreset,
   formatValues,
+  valuesToCsv,
   type CopyOptions,
   type CopyQuote,
 } from "@/lib/columnCopy";
+import { saveBytesFile, saveTextFile } from "@/lib/saveFile";
+import type { ColumnValuesMode, QueryResult } from "@/types";
 import { cn } from "@/lib/utils";
 
 type Props = {
@@ -28,9 +36,16 @@ type Props = {
   column: string;
   values: unknown[];
   engine?: string;
+  /** Fetch the whole column from the table (optionally distinct). Enables the source switch. */
+  loadAll?: (mode: ColumnValuesMode) => Promise<{ values: unknown[]; truncated: boolean }>;
+  initialSource?: Source;
 };
 
+type Source = "loaded" | "all" | "unique";
+
 const PREVIEW_MAX = 2000;
+/** Preview formats only this many values; Copy/Export use all of them. */
+const PREVIEW_VALUES = 500;
 
 const TOGGLES: [keyof CopyOptions, string][] = [
   ["unique", "Unique values"],
@@ -39,21 +54,70 @@ const TOGGLES: [keyof CopyOptions, string][] = [
   ["trim", "Trim whitespace"],
 ];
 
-export function ColumnCopyDialog({ open, onClose, column, values }: Props) {
+export function ColumnCopyDialog({
+  open,
+  onClose,
+  column,
+  values: loadedValues,
+  loadAll,
+  initialSource = "loaded",
+}: Props) {
   const [opts, setOpts] = useState<CopyOptions>(DEFAULT_COPY_OPTIONS);
   const [presetId, setPresetId] = useState<string>(COPY_PRESETS[0].id);
+  const [source, setSource] = useState<Source>("loaded");
+  const [fetched, setFetched] = useState<{ values: unknown[]; truncated: boolean } | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const reqId = useRef(0);
+  const loadAllRef = useRef(loadAll);
+  loadAllRef.current = loadAll;
+
+  const pickSource = (src: Source) => {
+    const req = ++reqId.current;
+    setSource(src);
+    setFetched(null);
+    setLoadError("");
+    const fn = loadAllRef.current;
+    if (src === "loaded" || !fn) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    fn(src)
+      .then((r) => {
+        if (req !== reqId.current) return;
+        setFetched(r);
+        setLoading(false);
+      })
+      .catch((e) => {
+        if (req !== reqId.current) return;
+        setLoadError(e instanceof Error ? e.message : String(e));
+        setLoading(false);
+      });
+  };
 
   useEffect(() => {
     if (open) {
       setOpts(DEFAULT_COPY_OPTIONS);
       setPresetId(COPY_PRESETS[0].id);
+      pickSource(initialSource);
+    } else {
+      reqId.current++; // drop any in-flight result
     }
+    return () => {
+      reqId.current++;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const text = useMemo(
-    () => (open ? formatValues(values, opts, column) : ""),
-    [open, values, opts, column],
-  );
+  const values = source === "loaded" ? loadedValues : (fetched?.values ?? []);
+
+  const preview = useMemo(() => {
+    if (!open) return "";
+    const t = formatValues(values.slice(0, PREVIEW_VALUES), opts, column);
+    return t.length > PREVIEW_MAX ? `${t.slice(0, PREVIEW_MAX)}…` : t;
+  }, [open, values, opts, column]);
+  const n = useMemo(() => (open ? applyValueFilters(values, opts).length : 0), [open, values, opts]);
 
   const pickPreset = (id: string) => {
     const p = COPY_PRESETS.find((x) => x.id === id);
@@ -74,20 +138,68 @@ export function ColumnCopyDialog({ open, onClose, column, values }: Props) {
     setOpts((o) => ({ ...o, json: undefined, nullText: undefined, ...patch }));
   };
 
-  const joined = open
-    ? formatValues(values, { ...opts, prefix: "", suffix: "", separator: "\u0001" }, column)
-    : "";
-  const n = joined === "" ? 0 : joined.split("\u0001").length;
-
   const apply = async () => {
     try {
-      await copyText(text);
+      await copyText(formatValues(values, opts, column));
       notify.success(`Copied ${n} values`);
       onClose();
     } catch (e) {
       notify.error(e instanceof Error ? e.message : String(e));
     }
   };
+
+  const exportWith = async (kind: "text" | "csv" | "xlsx") => {
+    try {
+      let path: string | null;
+      if (kind === "text") {
+        const ext = extForPreset(presetId);
+        path = await saveTextFile({
+          defaultName: `${column}.${ext}`,
+          extensions: [ext],
+          contents: formatValues(values, opts, column),
+        });
+      } else if (kind === "csv") {
+        path = await saveTextFile({
+          defaultName: `${column}.csv`,
+          extensions: ["csv"],
+          contents: valuesToCsv(column, applyValueFilters(values, opts)),
+        });
+      } else {
+        const { resultToXlsxBuffer } = await import("@/lib/excelExport");
+        const res: QueryResult = {
+          columns: [column],
+          rows: applyValueFilters(values, opts).map((v) => [v]),
+          rowsAffected: null,
+        };
+        path = await saveBytesFile({
+          defaultName: `${column}.xlsx`,
+          extensions: ["xlsx"],
+          bytes: resultToXlsxBuffer(res, column.slice(0, 31) || "Sheet1"),
+        });
+      }
+      if (path) notify.success(`Saved ${path}`);
+    } catch (e) {
+      notify.error(String(e));
+    }
+  };
+
+  const sourceBtn = (id: Source, label: string) => (
+    <button
+      key={id}
+      type="button"
+      data-testid={`copy-source-${id}`}
+      aria-pressed={source === id}
+      onClick={() => pickSource(id)}
+      className={cn(
+        "rounded-md border px-2 py-1 text-xs transition-colors focus-visible:ring-3 focus-visible:ring-ring/50",
+        source === id
+          ? "border-primary bg-primary text-primary-foreground"
+          : "border-input bg-background text-foreground hover:bg-muted",
+      )}
+    >
+      {label}
+    </button>
+  );
 
   const chip = (id: string, label: string) => (
     <button
@@ -116,6 +228,14 @@ export function ColumnCopyDialog({ open, onClose, column, values }: Props) {
             Choose a format for the values of column {column} and copy them.
           </DialogDescription>
         </DialogHeader>
+
+        {loadAll && (
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Value source">
+            {sourceBtn("loaded", `Loaded rows (${loadedValues.length.toLocaleString()})`)}
+            {sourceBtn("all", "Whole table")}
+            {sourceBtn("unique", "Whole table · unique")}
+          </div>
+        )}
 
         <div className="flex flex-wrap gap-1.5">
           {COPY_PRESETS.map((p) => chip(p.id, p.label))}
@@ -188,19 +308,46 @@ export function ColumnCopyDialog({ open, onClose, column, values }: Props) {
           </div>
         </div>
 
-        <div className="text-xs text-muted-foreground">{n} values</div>
+        {loading ? (
+          <div className="flex items-center gap-2 text-xs text-muted-foreground" role="status">
+            <Loader2 className="size-3.5 animate-spin" /> Running query…
+          </div>
+        ) : (
+          <div className="text-xs text-muted-foreground">{n} values</div>
+        )}
+        {loadError && (
+          <Alert variant="destructive">
+            <AlertDescription>{loadError}</AlertDescription>
+          </Alert>
+        )}
+        {source !== "loaded" && fetched?.truncated && (
+          <div className="text-xs text-muted-foreground" data-testid="copy-truncated">
+            Showing first {COLUMN_VALUES_LIMIT.toLocaleString()} — table has more
+          </div>
+        )}
         <pre
           data-testid="column-copy-preview"
           className="max-h-48 overflow-auto rounded border bg-muted/30 p-3 font-mono text-xs"
         >
-          {text.length > PREVIEW_MAX ? `${text.slice(0, PREVIEW_MAX)}…` : text}
+          {preview}
         </pre>
 
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>
-          <Button data-testid="column-copy-apply" onClick={() => void apply()}>
+          {(["text", "csv", "xlsx"] as const).map((k) => (
+            <Button
+              key={k}
+              variant="outline"
+              data-testid={`column-export-${k}`}
+              disabled={loading || n === 0}
+              onClick={() => void exportWith(k)}
+            >
+              {k === "text" ? "Export text" : k === "csv" ? "Export CSV" : "Export Excel"}
+            </Button>
+          ))}
+          <Button data-testid="column-copy-apply" disabled={loading} onClick={() => void apply()}>
             Copy
           </Button>
         </DialogFooter>
