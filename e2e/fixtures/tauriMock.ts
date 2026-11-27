@@ -651,7 +651,11 @@ export function tauriInitScriptSource(): string {
 
     window.isTauri = true;
     window.__TAURI_INTERNALS__ = {
-      invoke: async (cmd, args) => handleInvoke(cmd, args || {}),
+      invoke: async (cmd, args) => {
+        const slow = window.__E2E__ && window.__E2E__.flags && window.__E2E__.flags.slowRunSql;
+        if (cmd === "run_sql" && slow) await new Promise((r) => setTimeout(r, Number(slow)));
+        return handleInvoke(cmd, args || {});
+      },
       transformCallback: (callback, once) => {
         const id = nextCb++;
         callbacks.set(id, { callback, once: !!once });

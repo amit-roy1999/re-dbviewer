@@ -5,6 +5,7 @@ import {
   capSql,
   extForFormat,
   isReadOnlySelect,
+  planPages,
   previewSql,
   selectColumns,
   type ExportOptions,
@@ -126,5 +127,20 @@ describe("capSql / previewSql", () => {
   it("ext", () => {
     expect(extForFormat("markdown")).toBe("md");
     expect(extForFormat("sqldump")).toBe("sql");
+  });
+});
+
+describe("planPages", () => {
+  it("splits into pages with a short last page", () => {
+    expect(planPages(45000, 20000)).toEqual([
+      { offset: 0, limit: 20000 },
+      { offset: 20000, limit: 20000 },
+      { offset: 40000, limit: 5000 },
+    ]);
+  });
+  it("total 0, below a page, and exact multiple", () => {
+    expect(planPages(0, 20000)).toEqual([]);
+    expect(planPages(5, 20000)).toEqual([{ offset: 0, limit: 5 }]);
+    expect(planPages(40000, 20000)).toHaveLength(2);
   });
 });

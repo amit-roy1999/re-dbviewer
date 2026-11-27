@@ -31,11 +31,11 @@ export async function openTableMenu(page: Page, table: string) {
 
 export async function setE2eFlags(
   page: Page,
-  flags: Record<string, boolean>,
+  flags: Record<string, boolean | number>,
 ) {
   await page.evaluate((f) => {
     const w = window as unknown as {
-      __E2E__?: { flags: Record<string, boolean> };
+      __E2E__?: { flags: Record<string, boolean | number> };
     };
     w.__E2E__ = w.__E2E__ || { flags: {} };
     w.__E2E__.flags = { ...w.__E2E__.flags, ...f };

@@ -72,6 +72,8 @@ import type {
 } from "@/types";
 import { isRestricted } from "@/types";
 import { ResultGrid } from "@/components/ResultGrid";
+import { BusyBar, useElapsedSeconds } from "@/components/BusyBar";
+import { Progress } from "@/components/ui/progress";
 import { VisualExplain } from "@/components/VisualExplain";
 import { JsonResultView } from "@/components/JsonResultView";
 import { RelationQueryBuilder } from "@/components/RelationQueryBuilder";
@@ -532,6 +534,8 @@ export default function Workspace({
     if (m) notify.success(m);
   };
   const [busy, setBusy] = useState(false);
+  const [applyProg, setApplyProg] = useState<{ done: number; total: number } | null>(null);
+  const elapsed = useElapsedSeconds(busy);
   const [health, setHealth] = useState<"ok" | "bad" | "checking">("checking");
   const [hiddenColumns, setHiddenColumns] = useState<string[]>([]);
   const [selectedRowIndexes, setSelectedRowIndexes] = useState<number[]>([]);
@@ -1697,7 +1701,11 @@ export default function Workspace({
         await invoke("run_sql", { sql: engine === "mssql" ? "BEGIN TRAN" : "BEGIN" });
         started = true;
       }
-      for (const sql of stmts) await invoke("run_sql", { sql });
+      setApplyProg({ done: 0, total: stmts.length });
+      for (const [i, sql] of stmts.entries()) {
+        await invoke("run_sql", { sql });
+        setApplyProg({ done: i + 1, total: stmts.length });
+      }
       if (wrap) {
         await invoke("run_sql", { sql: "COMMIT" });
         started = false;
@@ -1724,6 +1732,7 @@ export default function Workspace({
       setError(`${String(e)}${started ? " — rolled back; edits kept" : ""}`);
       logLine("ERR", `Batch apply failed: ${String(e)}`);
     } finally {
+      setApplyProg(null);
       setBusy(false);
     }
   }
@@ -2297,8 +2306,11 @@ export default function Workspace({
     opts: { initialFormat?: ExportFormatId; hidden?: string[]; whole?: boolean } = {},
   ) {
     let cols: string[] | undefined;
+    let pkColumns: string[] | undefined;
     try {
-      cols = (await fetchDetails(table)).columns.map((c) => c.name);
+      const d = await fetchDetails(table);
+      cols = d.columns.map((c) => c.name);
+      pkColumns = d.columns.filter((c) => c.isPk).map((c) => c.name);
     } catch {
       cols = undefined;
     }
@@ -2318,6 +2330,7 @@ export default function Workspace({
         sql: tableExportSql(table, filters, sort, null, null),
         tableColumns: cols,
         selectedColumns: cols?.filter((c) => !hidden.includes(c)),
+        pkColumns,
       },
       initialFormat: opts.initialFormat,
       filters,
@@ -2331,9 +2344,22 @@ export default function Workspace({
     sort: TableSort | null,
     columns: string[] | null,
     limit: number | null,
+    page?: { offset: number; orderBy: string[] },
   ): string {
     const cols = columns?.length ? columns.map(quoteIdent).join(", ") : "*";
     let out = `SELECT ${cols} FROM ${quoteIdent(table)}${buildWhere(filters)}`;
+    if (page && limit != null) {
+      const order = [
+        ...(sort ? [`${quoteIdent(sort.column)} ${sort.desc ? "DESC" : "ASC"}`] : []),
+        ...page.orderBy.filter((c) => c !== sort?.column).map(quoteIdent),
+      ];
+      out += ` ORDER BY ${order.join(", ")}`;
+      out +=
+        engine === "mssql"
+          ? ` OFFSET ${page.offset} ROWS FETCH NEXT ${limit} ROWS ONLY`
+          : ` LIMIT ${limit} OFFSET ${page.offset}`;
+      return out;
+    }
     if (sort) out += ` ORDER BY ${quoteIdent(sort.column)} ${sort.desc ? "DESC" : "ASC"}`;
     else if (limit != null && engine === "mssql") out += " ORDER BY (SELECT NULL)";
     if (limit != null) out += ` ${limitClause(limit)}`;
@@ -4290,6 +4316,22 @@ export default function Workspace({
             </div>
           </div>
 
+          <BusyBar
+            active={busy || !!structStats?.loading}
+            label={busyAction === "run" || busyAction === "script" ? "Running query" : "Loading"}
+          />
+          {applyProg && applyProg.total > 1 ? (
+            <div className="border-b border-border bg-card px-2 py-1">
+              <Progress
+                value={applyProg.done}
+                max={applyProg.total}
+                label="Applying changes"
+                detail={`${applyProg.done}/${applyProg.total}`}
+                showPercent
+              />
+            </div>
+          ) : null}
+
           {/* SQL pane — keep mounted (single shared editor) */}
           <div
             className={
@@ -5527,7 +5569,9 @@ export default function Workspace({
             )}
           >
             {busy
-              ? "Working…"
+              ? busyAction && elapsed >= 1
+                ? `Running… ${elapsed}s`
+                : "Working…"
               : footerMsg ||
                 (footerResult
                   ? (footerResult.rowsAffected != null
@@ -5543,6 +5587,16 @@ export default function Workspace({
                     ? `${shortTable(activeTab.table)} · ${details.columns.length} columns`
                     : "No Data")}
           </span>
+          {busy && busyAction ? (
+            <button
+              type="button"
+              data-testid="status-cancel"
+              className="shrink-0 rounded px-1.5 text-xs text-destructive hover:bg-destructive/10"
+              onClick={stopRun}
+            >
+              Cancel
+            </button>
+          ) : null}
         </div>
 
         {activeTab?.kind === "data" ? (
@@ -5783,8 +5837,13 @@ export default function Workspace({
         runSql={exportRunSql}
         buildTableSql={
           exportDlg?.source.table
-            ? (cols, limit) =>
-                tableExportSql(exportDlg.source.table!, exportDlg.filters, exportDlg.sort, cols, limit)
+            ? (cols, limit, page) =>
+                tableExportSql(exportDlg.source.table!, exportDlg.filters, exportDlg.sort, cols, limit, page)
+            : undefined
+        }
+        buildCountSql={
+          exportDlg?.source.table
+            ? () => `SELECT COUNT(*) FROM ${quoteIdent(exportDlg.source.table!)}${buildWhere(exportDlg.filters)}`
             : undefined
         }
         loadSqlDump={

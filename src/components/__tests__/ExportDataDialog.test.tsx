@@ -7,7 +7,7 @@ vi.mock("@/lib/saveFile", () => ({
   saveTextFile: vi.fn().mockResolvedValue("/tmp/out"),
   saveBytesFile: vi.fn().mockResolvedValue("/tmp/out"),
 }));
-vi.mock("@/lib/notify", () => ({ notify: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("@/lib/notify", () => ({ notify: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 vi.mock("@/lib/excelExport", () => ({ resultToXlsxBuffer: vi.fn(() => new ArrayBuffer(4)) }));
 
 import { ExportDataDialog, type ExportSource } from "@/components/ExportDataDialog";
@@ -133,5 +133,109 @@ describe("ExportDataDialog", () => {
     await waitFor(() => expect(saveTextFile).toHaveBeenCalled());
     expect(loadSqlDump).toHaveBeenCalled();
     expect(vi.mocked(saveTextFile).mock.calls[0][0].contents).toBe("CREATE TABLE t();");
+  });
+
+  describe("progress", () => {
+    const pageRows = (n: number) => Array.from({ length: n }, (_, i) => [i, "n", null]);
+    const chunkSetup = (run: (sql: string) => Promise<QueryResult>, build = buildTableSql) => {
+      const buildCountSql = vi.fn(() => "SELECT COUNT(*) FROM t");
+      render(
+        <ExportDataDialog
+          open
+          onClose={() => {}}
+          source={{ ...source, pkColumns: ["id"] }}
+          engine="sqlite"
+          buildTableSql={build}
+          buildCountSql={buildCountSql}
+          runSql={run}
+        />,
+      );
+      return userEvent.setup();
+    };
+
+    it("fetches in pages with a real percentage", async () => {
+      const build = vi.fn(
+        (_c: string[] | null, limit: number | null, page?: { offset: number; orderBy: string[] }) =>
+          page ? `PAGE ${page.offset} ${limit}` : "SELECT * FROM t LIMIT 20",
+      );
+      let release: (() => void) | null = null;
+      const run = vi.fn(async (sql: string) => {
+        if (sql.startsWith("SELECT COUNT")) return res(["c"], [[45000]]);
+        if (sql === "PAGE 20000 20000") await new Promise<void>((r) => (release = r));
+        const m = /^PAGE (\d+) (\d+)$/.exec(sql);
+        if (m) return res(["id", "name", "note"], pageRows(Number(m[2])));
+        return res(["id", "name", "note"], [[1, "a", null]]);
+      });
+      const user = chunkSetup(run, build);
+      await waitFor(() => expect(screen.getByTestId("export-preview")).toBeInTheDocument());
+      await user.click(screen.getByTestId("export-run"));
+      await waitFor(() =>
+        expect(screen.getByTestId("export-progress").querySelector("[role=progressbar]")).toHaveAttribute(
+          "aria-valuenow",
+          "44",
+        ),
+      );
+      release!();
+      await waitFor(() => expect(saveTextFile).toHaveBeenCalled());
+      expect(build).toHaveBeenCalledWith(null, 20000, { offset: 0, orderBy: ["id"] });
+      expect(build).toHaveBeenCalledWith(null, 20000, { offset: 20000, orderBy: ["id"] });
+      expect(build).toHaveBeenCalledWith(null, 5000, { offset: 40000, orderBy: ["id"] });
+    });
+
+    it("cancel stops further pages and writes nothing", async () => {
+      let release: (() => void) | null = null;
+      const run = vi.fn(async (sql: string) => {
+        if (sql.startsWith("SELECT COUNT")) return res(["c"], [[45000]]);
+        if (sql.startsWith("PAGE")) {
+          await new Promise<void>((r) => (release = r));
+          return res(["id", "name", "note"], pageRows(20000));
+        }
+        return res(["id", "name", "note"], [[1, "a", null]]);
+      });
+      const build = vi.fn((_c: string[] | null, _l: number | null, page?: { offset: number }) =>
+        page ? `PAGE ${page.offset}` : "SELECT * FROM t LIMIT 20",
+      );
+      const user = chunkSetup(run, build);
+      await waitFor(() => expect(screen.getByTestId("export-preview")).toBeInTheDocument());
+      await user.click(screen.getByTestId("export-run"));
+      await waitFor(() => expect(release).not.toBeNull());
+      await user.click(screen.getByTestId("export-cancel"));
+      release!();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(run.mock.calls.filter(([q]) => q.startsWith("PAGE"))).toHaveLength(1);
+      expect(saveTextFile).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("export-cancel")).not.toBeInTheDocument();
+    });
+
+    it("custom query shows an indeterminate bar", async () => {
+      let release: (() => void) | null = null;
+      const run = vi.fn(async (sql: string) => {
+        if (sql.includes("_export LIMIT 100001")) {
+          await new Promise<void>((r) => (release = r));
+          return res(["x"], [[1]]);
+        }
+        return res(["x"], [[1]]);
+      });
+      render(
+        <ExportDataDialog
+          open
+          onClose={() => {}}
+          source={{ ...source, kind: "query", sql: "SELECT 1 AS x" }}
+          engine="sqlite"
+          runSql={run}
+        />,
+      );
+      const user = userEvent.setup();
+      await waitFor(() => expect(screen.getByTestId("export-col-x")).toBeInTheDocument());
+      await user.click(screen.getByTestId("export-run"));
+      const bar = await waitFor(() => {
+        const b = screen.getByTestId("export-progress").querySelector("[role=progressbar]");
+        expect(b).not.toBeNull();
+        return b!;
+      });
+      expect(bar).not.toHaveAttribute("aria-valuenow");
+      release!();
+      await waitFor(() => expect(saveTextFile).toHaveBeenCalled());
+    });
   });
 });

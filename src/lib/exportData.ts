@@ -212,3 +212,12 @@ export function previewSql(engine: string, sql: string, n = 20): string {
   if (engine === "mssql") return `SELECT TOP ${n} * FROM (${s}\n) AS _export`;
   return `SELECT * FROM (${s}\n) AS _export LIMIT ${n}`;
 }
+
+export const PAGE_SIZE = 20000;
+
+/** Split `total` rows into `{offset, limit}` pages of at most `pageSize`. */
+export function planPages(total: number, pageSize: number): { offset: number; limit: number }[] {
+  const out: { offset: number; limit: number }[] = [];
+  for (let offset = 0; offset < total; offset += pageSize) out.push({ offset, limit: Math.min(pageSize, total - offset) });
+  return out;
+}

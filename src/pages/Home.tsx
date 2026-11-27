@@ -37,6 +37,7 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 import { AppLogo } from "@/components/AppLogo";
 import { logError } from "@/lib/diagnostics";
 import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -156,6 +157,7 @@ export default function Home({ onOpen }: Props) {
   const [error, setError] = useState("");
   const [dialogStatus, setDialogStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  const [testing, setTesting] = useState(false);
   const [vault, setVault] = useState<VaultStatus | null>(null);
   const [unlockOpen, setUnlockOpen] = useState(false);
   const [masterPw, setMasterPw] = useState("");
@@ -378,6 +380,7 @@ export default function Home({ onOpen }: Props) {
   async function testDraft() {
     if (!draft) return;
     setBusy(true);
+    setTesting(true);
     setError("");
     setDialogStatus("");
     try {
@@ -392,6 +395,7 @@ export default function Home({ onOpen }: Props) {
       logError(`test_connection failed engine=${draft.engine}`);
     } finally {
       setBusy(false);
+      setTesting(false);
     }
   }
 
@@ -1292,6 +1296,11 @@ export default function Home({ onOpen }: Props) {
                   </CollapsibleContent>
                 </Collapsible>
               </section>
+            </div>
+          ) : null}
+          {busy ? (
+            <div className="px-4 pb-2">
+              <Progress indeterminate label={testing ? "Testing connection…" : "Saving…"} />
             </div>
           ) : null}
           <DialogFooter className="m-0 rounded-b-xl px-4 py-3">

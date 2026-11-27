@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Loader2 } from "lucide-react";
+import { useElapsedSeconds } from "@/components/BusyBar";
+import { Progress } from "@/components/ui/progress";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -21,12 +23,14 @@ import {
   DEFAULT_EXPORT_OPTIONS,
   DEFAULT_ROW_LIMIT,
   EXPORT_DATA_FORMATS,
+  PAGE_SIZE,
   ROW_LIMITS,
   buildExportBytes,
   buildExportText,
   capSql,
   extForFormat,
   isReadOnlySelect,
+  planPages,
   previewSql,
   selectColumns,
   stripTrailingSemicolon,
@@ -45,6 +49,8 @@ export type ExportSource = {
   sql: string;
   tableColumns?: string[];
   selectedColumns?: string[];
+  /** Primary-key columns (deterministic paging). Empty/undefined = no chunked fetch. */
+  pkColumns?: string[];
 };
 
 export type ExportDataDialogProps = {
@@ -52,7 +58,13 @@ export type ExportDataDialogProps = {
   onClose: () => void;
   source: ExportSource | null;
   engine: string;
-  buildTableSql?: (columns: string[] | null, limit: number | null) => string;
+  buildTableSql?: (
+    columns: string[] | null,
+    limit: number | null,
+    page?: { offset: number; orderBy: string[] },
+  ) => string;
+  /** `SELECT COUNT(*) FROM <table> <filters>`; enables the chunked fetch with a real percentage. */
+  buildCountSql?: () => string;
   runSql: (sql: string) => Promise<QueryResult>;
   loadSqlDump?: () => Promise<string>;
   initialFormat?: ExportFormatId;
@@ -90,7 +102,7 @@ const initialOptions = (s: ExportSource | null): ExportOptions => ({
 });
 
 export function ExportDataDialog(props: ExportDataDialogProps) {
-  const { open, onClose, source, engine, buildTableSql, runSql, loadSqlDump, initialFormat, onExported } = props;
+  const { open, onClose, source, engine, buildTableSql, buildCountSql, runSql, loadSqlDump, initialFormat, onExported } = props;
 
   const [customSql, setCustomSql] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -104,7 +116,8 @@ export function ExportDataDialog(props: ExportDataDialogProps) {
   const [preview, setPreview] = useState<QueryResult | null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
-  const [phase, setPhase] = useState<"idle" | "query" | "write">("idle");
+  const [phase, setPhase] = useState<"idle" | "query" | "fetch" | "format" | "write">("idle");
+  const [progress, setProgress] = useState<{ fetched: number; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const runId = useRef(0);
@@ -181,6 +194,7 @@ export function ExportDataDialog(props: ExportDataDialogProps) {
     setPreview(null);
     setPreviewError(null);
     setPhase("idle");
+    setProgress(null);
     setError(null);
     void refresh(source.kind === "table" && !!latest.current.buildTableSql, source.sql);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset only on open / new source
@@ -202,7 +216,19 @@ export function ExportDataDialog(props: ExportDataDialogProps) {
   };
 
   const busy = phase !== "idle";
+  const elapsed = useElapsedSeconds(phase === "query");
   const canExport = !busy && !!source && (fmt === "sqldump" || (selected.length > 0 && validity.ok && !!shown.trim()));
+
+  function cancelRun() {
+    runId.current++;
+    setPhase("idle");
+    setProgress(null);
+    notify.info("Export cancelled");
+  }
+  const handleClose = () => {
+    if (busy) cancelRun();
+    onClose();
+  };
 
   async function runExport() {
     if (!source || !canExport) return;
@@ -222,34 +248,71 @@ export function ExportDataDialog(props: ExportDataDialogProps) {
         setPhase("write");
         path = await saveTextFile({ defaultName: file, extensions: [ext], contents: text });
       } else {
-        let sql: string;
-        if (useGenerated && buildTableSql) {
-          sql = buildTableSql(allSelected ? null : selected, limit === null ? null : limit + 1);
-        } else if (limit === null) {
-          sql = stripTrailingSemicolon(shown);
-        } else {
-          sql = capSql(engine, shown, limit).sql; // always trimmed client-side below (limit+1 rows / mssql raw)
+        let res: QueryResult | null = null;
+        const pk = source.pkColumns ?? [];
+        if (useGenerated && buildTableSql && buildCountSql && pk.length && (limit === null || limit > PAGE_SIZE)) {
+          let n = NaN;
+          try {
+            n = Number((await runSql(buildCountSql())).rows[0]?.[0]);
+          } catch {
+            // fall back to the single query
+          }
+          if (stale()) return;
+          if (Number.isFinite(n) && n > PAGE_SIZE) {
+            const total = limit === null ? n : Math.min(n, limit);
+            if (total < n) note = ` (first ${total.toLocaleString()} rows — result was truncated)`;
+            const colsArg = allSelected ? null : selected;
+            let columns: string[] = [];
+            let rowsAcc: unknown[][] = [];
+            setPhase("fetch");
+            setProgress({ fetched: 0, total });
+            for (const p of planPages(total, PAGE_SIZE)) {
+              const page = await runSql(buildTableSql(colsArg, p.limit, { offset: p.offset, orderBy: pk }));
+              if (stale()) return;
+              columns = page.columns;
+              rowsAcc = rowsAcc.concat(page.rows);
+              setProgress({ fetched: Math.min(rowsAcc.length, total), total });
+              if (page.rows.length < p.limit) break;
+            }
+            res = { columns, rows: rowsAcc, rowsAffected: null };
+          }
         }
-        let res = await runSql(sql);
-        if (stale()) return;
+        if (!res) {
+          let sql: string;
+          if (useGenerated && buildTableSql) {
+            sql = buildTableSql(allSelected ? null : selected, limit === null ? null : limit + 1);
+          } else if (limit === null) {
+            sql = stripTrailingSemicolon(shown);
+          } else {
+            sql = capSql(engine, shown, limit).sql; // always trimmed client-side below (limit+1 rows / mssql raw)
+          }
+          res = await runSql(sql);
+          if (stale()) return;
+        }
         if (limit !== null && res.rows.length > limit) {
           res = { ...res, rows: res.rows.slice(0, limit) };
           note = ` (first ${limit.toLocaleString()} rows — result was truncated)`;
         }
         if (!useGenerated) res = selectColumns(res, selected);
         rows = res.rows.length;
-        setPhase("write");
+        setPhase("format");
+        setProgress(null);
+        await new Promise((r) => setTimeout(r, 0));
+        if (stale()) return;
         if (fmt === "xlsx") {
           const bytes = await buildExportBytes(res, opts);
           if (stale()) return;
+          setPhase("write");
           path = await saveBytesFile({ defaultName: file, extensions: [ext], bytes });
         } else {
           const contents = buildExportText(fmt, res, opts, { engine });
+          setPhase("write");
           path = await saveTextFile({ defaultName: file, extensions: [ext], contents });
         }
       }
       if (stale()) return;
       setPhase("idle");
+      setProgress(null);
       if (!path) return;
       notify.success(
         fmt === "sqldump" ? `Exported table dump → ${path}` : `Exported ${rows} rows → ${path}${note}`,
@@ -259,6 +322,7 @@ export function ExportDataDialog(props: ExportDataDialogProps) {
     } catch (e) {
       if (stale()) return;
       setPhase("idle");
+      setProgress(null);
       setError(msg(e));
       notify.error(msg(e));
     }
@@ -271,7 +335,7 @@ export function ExportDataDialog(props: ExportDataDialogProps) {
   const previewRows = preview?.rows.slice(0, 20) ?? [];
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+    <Dialog open={open} onOpenChange={(o) => !o && handleClose()}>
       <DialogContent
         className="flex max-h-[90vh] flex-col gap-0 p-0 sm:max-w-4xl"
         data-testid="export-data-dialog"
@@ -593,10 +657,31 @@ export function ExportDataDialog(props: ExportDataDialogProps) {
         <DialogFooter className="m-0 items-center rounded-b-xl border-t px-4 py-3 sm:justify-between">
           <div className="min-w-0 flex-1 text-xs text-muted-foreground">
             {busy ? (
-              <span className="flex items-center gap-2">
-                <Loader2 className="size-4 animate-spin" />
-                {phase === "query" ? "Running query…" : "Writing file…"}
-              </span>
+              <div className="flex items-center gap-3" data-testid="export-progress-row">
+                <Progress
+                  className="min-w-0 flex-1"
+                  data-testid="export-progress"
+                  {...(phase === "fetch" && progress
+                    ? {
+                        value: progress.fetched,
+                        max: progress.total,
+                        label: "Fetching rows…",
+                        detail: `${progress.fetched.toLocaleString()} / ${progress.total.toLocaleString()} rows`,
+                      }
+                    : {
+                        indeterminate: true,
+                        label:
+                          phase === "query"
+                            ? `Running query…${elapsed > 0 ? ` ${elapsed}s` : ""}`
+                            : phase === "format"
+                              ? "Formatting…"
+                              : "Writing file…",
+                      })}
+                />
+                <Button size="sm" variant="outline" data-testid="export-cancel" onClick={cancelRun}>
+                  Cancel
+                </Button>
+              </div>
             ) : error ? (
               <Alert variant="destructive">
                 <AlertDescription>{error}</AlertDescription>
@@ -604,8 +689,8 @@ export function ExportDataDialog(props: ExportDataDialogProps) {
             ) : null}
           </div>
           <div className="flex gap-2">
-            <Button variant="outline" onClick={onClose}>
-              Cancel
+            <Button variant="outline" onClick={handleClose}>
+              Close
             </Button>
             <Button data-testid="export-run" disabled={!canExport} onClick={() => void runExport()}>
               Export
