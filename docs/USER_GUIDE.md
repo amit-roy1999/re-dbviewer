@@ -25,19 +25,23 @@ Tagged versions (`v0.1.0`, …) build AppImage/deb, Windows, and macOS installer
 npm run tauri build -- --bundles appimage
 ```
 
-### Local MySQL for testing
+### Local test databases (MySQL, PostgreSQL, MongoDB, Redis)
+
+The companion project `re-dbviewer-seeds` (kept next to this repo) runs all four engines in Docker and fills them with fake data:
 
 ```bash
-docker compose up -d
+cd ../re-dbviewer-seeds
+bin/start.sh && bin/seed.sh        # bin/stop.sh keeps data, bin/destroy.sh deletes it
 ```
 
-Connection URL:
+Connection URLs (password `redev`):
 
 ```text
-mysql://root:redev@127.0.0.1:3306/re_dbviewer
+mysql://root:redev@127.0.0.1:3306/app_demo
+postgresql://postgres:redev@127.0.0.1:5432/app_demo
 ```
 
-Sample tables: `users`, `orders` (with foreign key). Stop with `docker compose down`.
+See that project's README for table layouts, data sizes (`--size small|medium|large`), and per-table row counts.
 
 ---
 
@@ -97,10 +101,10 @@ Passwords are **never** stored as plaintext in the connections SQLite database.
 |--------|---------|
 | SQLite | `sqlite:////path/to/file.db` or a bare path |
 | PostgreSQL | `postgresql://user:pass@127.0.0.1:5432/dbname` |
-| MySQL | `mysql://root:redev@127.0.0.1:3306/re_dbviewer` |
+| MySQL | `mysql://root:redev@127.0.0.1:3306/app_demo` |
 | MariaDB | `mariadb://user:pass@127.0.0.1:3306/dbname` |
 | SQL Server | `mssql://user:pass@127.0.0.1:1433/dbname` |
-| MongoDB | `mongodb://root:redev@127.0.0.1:27017/re_dbviewer?authSource=admin` |
+| MongoDB | `mongodb://root:redev@127.0.0.1:27017/app_demo?authSource=admin` |
 | MongoDB Atlas (SRV) | `mongodb+srv://user:pass@cluster0.abcde.mongodb.net/app` |
 
 URL and form fields stay in sync when you edit either.
@@ -546,14 +550,13 @@ Confirmations:
 
 ### Local MongoDB for testing
 
-```bash
-docker compose up -d mongo
-# mongodb://root:redev@127.0.0.1:27017/re_dbviewer?authSource=admin
+Start it with `re-dbviewer-seeds` (`bin/start.sh mongo && bin/seed.sh --engines mongo`):
+
+```text
+mongodb://root:redev@127.0.0.1:27017/app_demo?authSource=admin
 ```
 
-The supplied compose mapping is `27017:27017`; `127.0.0.1:27018` will not connect unless you change the host-side mapping.
-
-The seed script (`docker/mongo/init.js`) creates `users` and `orders` in the `re_dbviewer` database. `users` has a `$jsonSchema` validator, a unique email index, nested addresses, and arrays. `orders` has ObjectId references, `NumberDecimal` totals, and dates.
+The `re-dbviewer-seeds` seeder fills `app_demo` (and `app_demo_logs`) with `users` (`$jsonSchema` validator, unique email index, nested addresses, arrays), `orders` (ObjectId references, `NumberDecimal` totals, dates), plus text, geospatial and TTL indexes, views, a capped collection, a time-series collection, and a sample of every BSON type.
 
 Rust integration tests run against a live server when `REDBV_MONGO_URL` is set:
 
@@ -600,13 +603,14 @@ Redis opens its own workspace. SQL tools stay hidden.
 
 `SHUTDOWN`, `DEBUG`, `MIGRATE`, and replica commands are refused. Safe mode confirms every write.
 
-```bash
-docker compose up -d redis
-# redis://127.0.0.1:6379/0
+Start it with `re-dbviewer-seeds` (`bin/start.sh redis && bin/seed.sh --engines redis`):
+
+```text
+redis://default:redev@127.0.0.1:6379/0
 ```
 
 ```bash
-REDBV_REDIS_URL='redis://127.0.0.1:6379/0' npm run test:rust
+REDBV_REDIS_URL='redis://default:redev@127.0.0.1:6379/0' npm run test:rust
 ```
 
 Cluster mode, Redis modules, and editors for hashes and lists are not in this workspace yet. Use the console for those commands.

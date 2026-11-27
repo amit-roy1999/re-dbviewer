@@ -106,17 +106,21 @@ npm run test:e2e      # Playwright (mocked Tauri IPC)
 npm run test:all
 ```
 
-### Local MySQL / MongoDB / Redis (Docker)
+### Local test databases (Docker)
+
+MySQL, PostgreSQL, MongoDB and Redis with configurable fake data live in the companion project **`re-dbviewer-seeds`** (kept next to this repo):
 
 ```bash
-docker compose up -d
-# mysql://root:redev@127.0.0.1:3306/re_dbviewer
-# mongodb://root:redev@127.0.0.1:27017/re_dbviewer?authSource=admin
+cd ../re-dbviewer-seeds
+bin/start.sh          # start all four
+bin/seed.sh --size medium
+# mysql://root:redev@127.0.0.1:3306/app_demo
+# postgresql://postgres:redev@127.0.0.1:5432/app_demo
+# mongodb://root:redev@127.0.0.1:27017/app_demo?authSource=admin
+# redis://default:redev@127.0.0.1:6379/0
 ```
 
-The compose file publishes MongoDB on host port `27017`; use `27018` only if you deliberately change that port mapping. Redis is `redis://127.0.0.1:6379/0`.
-
-Set `REDBV_MONGO_URL` to run the live MongoDB integration tests (`src-tauri/tests/mongo_it.rs`). Set `REDBV_REDIS_URL` for `src-tauri/tests/redis_it.rs`.
+Set `REDBV_MONGO_URL` to run the live MongoDB integration tests (`src-tauri/tests/mongo_it.rs`) and `REDBV_REDIS_URL` for `src-tauri/tests/redis_it.rs` (e.g. `redis://default:redev@127.0.0.1:6379/0`).
 
 ---
 
