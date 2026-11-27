@@ -4,7 +4,7 @@ Legend: Planned · In progress · Done · Blocked · Deferred. Verification = ts
 
 | Plan | Status | Started | Finished | Commits | Verification |
 |------|--------|---------|----------|---------|--------------|
-| 01 Query parameters | **Done** | 2026-11-27 | 2026-11-27 | caadb50, (wiring commit) | tsc clean · vitest 363 · build · e2e 100/100 (5 new) |
+| 01 Query parameters | **Done** | 2026-11-27 | 2026-11-27 | caadb50, e84fbe2 | tsc clean · vitest 363 · build · e2e 100/100 (5 new) |
 | 02 Grid power features | Planned | | | | |
 | 03 Import wizard | Planned | | | | |
 | 05 Editor intelligence | Planned | | | | |
