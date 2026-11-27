@@ -12,6 +12,7 @@ import { ShortcutsDialog } from "@/components/ShortcutsDialog";
 import { CommandPalette } from "@/components/CommandPalette";
 import type { SavedConnection } from "@/types";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { Toaster } from "@/components/ui/sonner";
 import {
   WorkspaceActionsProvider,
   type WorkspaceActions,
@@ -361,6 +362,7 @@ export default function App() {
         ctx={commandCtx}
       />
       </WorkspaceActionsProvider>
+      <Toaster />
     </TooltipProvider>
   );
 }
