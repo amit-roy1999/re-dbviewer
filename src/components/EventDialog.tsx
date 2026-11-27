@@ -62,7 +62,7 @@ export function EventDialog({
               onChange={(e) => setBody(e.target.value)}
             />
             {ok ? (
-              <pre className="max-h-28 overflow-auto rounded border border-border bg-muted/30 p-2 font-mono text-[11px]">
+              <pre className="max-h-28 overflow-auto rounded border border-border bg-muted/30 p-2 font-mono text-xs">
                 {eventSql(name, schedule, body)}
               </pre>
             ) : null}

@@ -27,7 +27,7 @@ export function ResultPinBar({ current, currentSql, pinned, onPin, onUnpin }: Pr
   const delta = pinned ? current.rows.length - pinned.result.rows.length : 0;
 
   return (
-    <div className="flex shrink-0 items-center gap-1.5 border-b border-border bg-muted/20 px-3 py-0.5 text-[11px]">
+    <div className="flex shrink-0 items-center gap-1.5 border-b border-border bg-muted/20 px-3 py-0.5 text-xs">
       <Button size="xs" variant="ghost" onClick={onPin}>
         Pin result
       </Button>
@@ -61,7 +61,7 @@ export function ResultPinBar({ current, currentSql, pinned, onPin, onUnpin }: Pr
                       {label as string}: {(r as QueryResult).rows.length} rows,{" "}
                       {(r as QueryResult).columns.length} columns
                     </div>
-                    <div className="truncate font-mono text-[10px] text-muted-foreground">
+                    <div className="truncate font-mono text-xs text-muted-foreground">
                       {(sql as string).replace(/\s+/g, " ")}
                     </div>
                   </div>

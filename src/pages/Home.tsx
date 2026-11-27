@@ -1,3 +1,4 @@
+import { NativeSelect } from "@/components/ui/native-select";
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -7,7 +8,13 @@ import {
   Database,
   Star,
   FolderOpen,
+  HardDrive,
+  Server,
+  Leaf,
+  Zap,
+  Search,
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import type {
   Category,
   ConnectionConfig,
@@ -55,6 +62,16 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+
+const ENGINE_ICONS: Record<Engine, LucideIcon> = {
+  sqlite: HardDrive,
+  postgres: Database,
+  mysql: Server,
+  mariadb: Server,
+  mssql: Server,
+  mongodb: Leaf,
+  redis: Zap,
+};
 
 function needsVaultUnlock(err: unknown): boolean {
   const s = String(err).toLowerCase();
@@ -170,11 +187,17 @@ export default function Home({ onOpen }: Props) {
   }, []);
 
   const favorites = useMemo(() => list.filter((c) => c.isFavorite), [list]);
+  const [connQuery, setConnQuery] = useState("");
   const library = useMemo(() => {
-    if (filterCat === "all") return list;
-    if (filterCat === "none") return list.filter((c) => !c.categoryId);
-    return list.filter((c) => c.categoryId === filterCat);
-  }, [list, filterCat]);
+    let l = list;
+    if (filterCat === "none") l = list.filter((c) => !c.categoryId);
+    else if (filterCat !== "all") l = list.filter((c) => c.categoryId === filterCat);
+    const q = connQuery.trim().toLowerCase();
+    if (!q || list.length <= 4) return l;
+    return l.filter((c) =>
+      [c.name, c.config.host, c.config.database].some((v) => v?.toLowerCase().includes(q)),
+    );
+  }, [list, filterCat, connQuery]);
 
   async function pickFile() {
     const file = await open({
@@ -492,19 +515,25 @@ export default function Home({ onOpen }: Props) {
         <CardHeader className="flex flex-row items-center justify-between gap-3 px-4 py-0">
           <div className="min-w-0 flex-1">
             <CardTitle className="flex items-center gap-2 text-base">
-              <Database
-                className="size-4 shrink-0"
-                style={{ color: accent }}
-              />
+              {(() => {
+                const EngineIcon = ENGINE_ICONS[c.engine as Engine] ?? Database;
+                return (
+                  <EngineIcon
+                    className="size-4 shrink-0"
+                    style={{ color: accent }}
+                    aria-hidden="true"
+                  />
+                );
+              })()}
               <span className="truncate">{c.name}</span>
-              <Badge variant="secondary" className="font-mono text-[10px]">
+              <Badge variant="secondary" className="font-mono text-xs">
                 {c.engine}
               </Badge>
               {c.isFavorite ? (
                 <Star className="size-3.5 fill-amber-400 text-amber-400" />
               ) : null}
               {isRestricted(c.permissions) ? (
-                <Badge variant="outline" className="text-[10px]">
+                <Badge variant="outline" className="text-xs">
                   restricted
                 </Badge>
               ) : null}
@@ -667,8 +696,8 @@ export default function Home({ onOpen }: Props) {
         <div className="mt-2 grid gap-2 sm:grid-cols-2">
           <div className="grid gap-1.5 sm:col-span-2">
             <Label>SSL mode</Label>
-            <select
-              className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm text-foreground outline-none dark:bg-input/30 dark:[color-scheme:dark]"
+            <NativeSelect
+              className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30 dark:[color-scheme:dark]"
               value={draft.config.sslMode ?? ""}
               onChange={(e) =>
                 setDraft(
@@ -683,7 +712,7 @@ export default function Home({ onOpen }: Props) {
               <option value="require">require (no verify)</option>
               <option value="verify-ca">verify-ca</option>
               <option value="verify-full">verify-full</option>
-            </select>
+            </NativeSelect>
           </div>
           {cfgField("SSL CA file (PEM)", "sslCa", "/path/ca.pem", "text", true)}
           {cfgField(
@@ -737,7 +766,7 @@ export default function Home({ onOpen }: Props) {
             />
             Prefer ssh-agent (key must already be loaded; no password prompt)
           </label>
-          <p className="text-[11px] text-muted-foreground sm:col-span-2">
+          <p className="text-xs text-muted-foreground sm:col-span-2">
             {hasSsh
               ? "SSH tunnel uses system `ssh -N -L` (BatchMode). Browse for SSL/SSH files. MySQL client cert/key are stored but not applied by the driver."
               : "Optional. Leave SSH host empty for a direct connection. Use Browse for SSL PEMs."}{" "}
@@ -801,7 +830,7 @@ export default function Home({ onOpen }: Props) {
             "mongo-tls-insecure",
           )}
         </div>
-        <p className="text-[11px] text-muted-foreground sm:col-span-2">
+        <p className="text-xs text-muted-foreground sm:col-span-2">
           With SRV, the port is ignored and TLS is on by default. SSH tunnels
           need a plain host:port connection.
         </p>
@@ -837,7 +866,7 @@ export default function Home({ onOpen }: Props) {
           {storeLabel}
         </label>
         {stored ? (
-          <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <span>
               Password stored securely
               {draft.config.passwordInKeyring
@@ -850,7 +879,7 @@ export default function Home({ onOpen }: Props) {
                 type="button"
                 size="sm"
                 variant="ghost"
-                className="h-6 px-2 text-[11px]"
+                className="h-6 px-2 text-xs"
                 data-testid="clear-stored-password"
                 disabled={busy}
                 onClick={() => void clearStoredPassword()}
@@ -860,7 +889,7 @@ export default function Home({ onOpen }: Props) {
             ) : null}
           </div>
         ) : (
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             {storeOn
               ? "Password is never saved as plaintext. Leave blank when editing to keep the current stored secret."
               : "Password will not be persisted — enter it again when connecting."}
@@ -965,6 +994,18 @@ export default function Home({ onOpen }: Props) {
             </Button>
           ))}
         </div>
+        {list.length > 4 ? (
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              aria-label="Filter connections"
+              placeholder="Filter connections"
+              className="pl-8"
+              value={connQuery}
+              onChange={(e) => setConnQuery(e.target.value)}
+            />
+          </div>
+        ) : null}
         <ul className="flex flex-col gap-2">
           {library.map((c) => (
             <li key={c.id}>
@@ -1010,7 +1051,7 @@ export default function Home({ onOpen }: Props) {
 
               <div className="grid gap-1.5">
                 <Label htmlFor="conn-engine">Connection</Label>
-                <select
+                <NativeSelect
                   id="conn-engine"
                   data-testid="conn-engine"
                   className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30 dark:[color-scheme:dark]"
@@ -1022,7 +1063,7 @@ export default function Home({ onOpen }: Props) {
                       {engine.label}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               </div>
 
               <div className="grid gap-1.5">
@@ -1045,7 +1086,7 @@ export default function Home({ onOpen }: Props) {
                   }}
                   placeholder="postgresql://user:pass@host:5432/dbname"
                 />
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   Paste a URL and press Enter / blur to fill fields. Supports
                   postgresql, mysql, mariadb, mssql, sqlite, mongodb,
                   mongodb+srv, redis, and rediss.
@@ -1232,7 +1273,7 @@ export default function Home({ onOpen }: Props) {
 
               <div className="grid gap-1.5">
                 <Label htmlFor="conn-category">Category</Label>
-                <select
+                <NativeSelect
                   id="conn-category"
                   className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30 dark:[color-scheme:dark]"
                   value={draft.categoryId ?? ""}
@@ -1255,7 +1296,7 @@ export default function Home({ onOpen }: Props) {
                       {cat.name}
                     </option>
                   ))}
-                </select>
+                </NativeSelect>
               </div>
 
               <label className="flex items-center gap-2 text-sm">

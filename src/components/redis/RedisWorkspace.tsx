@@ -1,3 +1,4 @@
+import { notify } from "@/lib/notify";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -122,8 +123,10 @@ export default function RedisWorkspace({ connection, visible, onBack, onActionsR
       await api.set(selected, draft);
       await openKey(selected);
       setStatus("saved");
+      notify.success("Key saved");
     } catch (e) {
       setStatus(String(e));
+      notify.error(String(e));
     }
   }
 
@@ -137,8 +140,10 @@ export default function RedisWorkspace({ connection, visible, onBack, onActionsR
       setDraft("");
       await loadKeys("0", false);
       setStatus("deleted");
+      notify.success("Key deleted");
     } catch (e) {
       setStatus(String(e));
+      notify.error(String(e));
     }
   }
 
@@ -258,7 +263,7 @@ export default function RedisWorkspace({ connection, visible, onBack, onActionsR
           </div>
           <textarea
             data-testid="redis-value"
-            className="min-h-0 flex-1 resize-none rounded-lg border border-input bg-transparent p-2 font-mono text-xs outline-none focus-visible:border-ring"
+            className="min-h-0 flex-1 resize-none rounded-lg border border-input bg-transparent p-2 font-mono text-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
             value={draft}
             readOnly={!view?.editable}
             onChange={(e) => setDraft(e.target.value)}
@@ -275,7 +280,7 @@ export default function RedisWorkspace({ connection, visible, onBack, onActionsR
               data-testid="redis-console"
               aria-label="Redis command"
               rows={2}
-              className="min-w-0 flex-1 resize-none rounded-lg border border-input bg-transparent p-2 font-mono text-xs outline-none focus-visible:border-ring"
+              className="min-w-0 flex-1 resize-none rounded-lg border border-input bg-transparent p-2 font-mono text-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50"
               value={line}
               onChange={(e) => setLine(e.target.value)}
               onKeyDown={(e) => {
@@ -296,7 +301,7 @@ export default function RedisWorkspace({ connection, visible, onBack, onActionsR
       </div>
       <footer className="flex items-center gap-3 border-t border-border px-2 py-1">
         <SessionInfoStrip connection={connection} version={version} database={dbLabel} />
-        <span className="truncate text-[10px] text-muted-foreground">{status}</span>
+        <span className="truncate text-xs text-muted-foreground">{status}</span>
       </footer>
     </div>
   );

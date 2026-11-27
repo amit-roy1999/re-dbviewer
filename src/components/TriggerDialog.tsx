@@ -1,3 +1,4 @@
+import { NativeSelect } from "@/components/ui/native-select";
 import { useState } from "react";
 import { quoteIdent, runSql } from "@/lib/dbApi";
 import { isMysqlLike } from "@/lib/objectDdl";
@@ -76,17 +77,17 @@ export function TriggerDialog({
               onChange={(e) => setName(e.target.value)}
             />
             <div className="flex flex-wrap items-center gap-2">
-              <select className={sel} value={timing} onChange={(e) => setTiming(e.target.value)}>
+              <NativeSelect className={sel} value={timing} onChange={(e) => setTiming(e.target.value)}>
                 <option>BEFORE</option>
                 <option>AFTER</option>
-              </select>
-              <select className={sel} value={event} onChange={(e) => setEvent(e.target.value)}>
+              </NativeSelect>
+              <NativeSelect className={sel} value={event} onChange={(e) => setEvent(e.target.value)}>
                 <option>INSERT</option>
                 <option>UPDATE</option>
                 <option>DELETE</option>
-              </select>
+              </NativeSelect>
               <span className="text-muted-foreground">ON</span>
-              <select
+              <NativeSelect
                 className={`${sel} min-w-0 flex-1 font-mono`}
                 value={tbl}
                 onChange={(e) => setTable(e.target.value)}
@@ -94,7 +95,7 @@ export function TriggerDialog({
                 {tables.map((t) => (
                   <option key={t}>{t}</option>
                 ))}
-              </select>
+              </NativeSelect>
             </div>
             <textarea
               className="h-28 rounded-md border border-input bg-transparent p-2 font-mono text-xs"
@@ -103,7 +104,7 @@ export function TriggerDialog({
               onChange={(e) => setBody(e.target.value)}
             />
             {ok ? (
-              <pre className="max-h-28 overflow-auto rounded border border-border bg-muted/30 p-2 font-mono text-[11px]">
+              <pre className="max-h-28 overflow-auto rounded border border-border bg-muted/30 p-2 font-mono text-xs">
                 {triggerSql(engine, draft)}
               </pre>
             ) : null}

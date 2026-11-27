@@ -1,3 +1,5 @@
+import { notify } from "@/lib/notify";
+import { IconTip } from "@/components/ui/tooltip";
 import { memo, useMemo, useState } from "react";
 import { Copy, Pencil, Trash2 } from "lucide-react";
 import { ResultGrid } from "@/components/ResultGrid";
@@ -59,24 +61,24 @@ export function MongoResultView({ docs, mode, offset = 0, onEdit, onClone, onDel
         {docs.map((d, i) => (
           <div key={i} className="group relative rounded-md border border-border bg-muted/20">
             <div className="absolute right-1 top-1 flex gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
-              <Button size="icon" variant="ghost" className="size-6" title="Copy" onClick={() => void copyText(toShellText(d))}>
+              <IconTip label="Copy"><Button aria-label="Copy" size="icon" variant="ghost" className="size-6" onClick={() => void copyText(toShellText(d)).then(() => notify.success("Copied"), () => {})}>
                 <Copy className="size-3.5" />
-              </Button>
+              </Button></IconTip>
               {editable ? (
                 <>
-                  <Button size="icon" variant="ghost" className="size-6" title="Edit" onClick={() => onEdit?.(d)}>
+                  <IconTip label="Edit"><Button aria-label="Edit" size="icon" variant="ghost" className="size-6" onClick={() => onEdit?.(d)}>
                     <Pencil className="size-3.5" />
-                  </Button>
-                  <Button size="icon" variant="ghost" className="size-6" title="Clone" onClick={() => onClone?.(d)}>
+                  </Button></IconTip>
+                  <IconTip label="Clone"><Button aria-label="Clone" size="icon" variant="ghost" className="size-6" onClick={() => onClone?.(d)}>
                     <Copy className="size-3.5 rotate-90" />
-                  </Button>
-                  <Button size="icon" variant="ghost" className="size-6" title="Delete" onClick={() => onDelete?.([d])}>
+                  </Button></IconTip>
+                  <IconTip label="Delete"><Button aria-label="Delete" size="icon" variant="ghost" className="size-6" onClick={() => onDelete?.([d])}>
                     <Trash2 className="size-3.5" />
-                  </Button>
+                  </Button></IconTip>
                 </>
               ) : null}
             </div>
-            <pre className="overflow-x-auto p-2 font-mono text-[11px] leading-snug">{toShellText(d)}</pre>
+            <pre className="overflow-x-auto p-2 font-mono text-xs leading-snug">{toShellText(d)}</pre>
           </div>
         ))}
       </div>

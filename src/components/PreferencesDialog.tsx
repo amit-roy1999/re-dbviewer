@@ -196,7 +196,7 @@ export function PreferencesDialog({ open, onClose, onSaved }: Props) {
           </label>
           <div className="border-t border-border pt-3">
             <div className="mb-1 font-medium text-foreground">Diagnostics</div>
-            <p className="mb-2 text-[11px] text-muted-foreground">
+            <p className="mb-2 text-xs text-muted-foreground">
               Local error log only — no network upload. Export omits passwords,
               SQL, hostnames, and usernames.
             </p>
@@ -220,7 +220,7 @@ export function PreferencesDialog({ open, onClose, onSaved }: Props) {
                 Export diagnostics…
               </Button>
               {exportStatus ? (
-                <span className="text-[11px] text-muted-foreground">
+                <span className="text-xs text-muted-foreground">
                   {exportStatus}
                 </span>
               ) : null}

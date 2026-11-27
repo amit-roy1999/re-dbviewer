@@ -1,3 +1,5 @@
+import { notify } from "@/lib/notify";
+import { NativeSelect } from "@/components/ui/native-select";
 import { useCallback, useEffect, useState } from "react";
 import { Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -105,7 +107,7 @@ function SchemaView({ api, db, coll }: { api: MongoApi; db: string; coll: string
                       <div key={t} className={TYPE_COLORS[t] ?? "bg-zinc-500"} style={{ width: pct(share) }} title={`${t} ${pct(share)}`} />
                     ))}
                   </div>
-                  <div className="mt-0.5 text-[10px] text-muted-foreground">
+                  <div className="mt-0.5 text-xs text-muted-foreground">
                     {Object.entries(f.types)
                       .map(([t, share]) => `${t} ${pct(share)}`)
                       .join(" · ")}
@@ -257,6 +259,7 @@ function ValidationView({ api, db, coll, canDdl, safeMode }: { api: MongoApi; db
       if (!(await confirmMongo("write", `Update the validator on ${coll}?`, safeMode))) return;
       await api.setValidator(db, coll, v, level, action);
       setMsg("Validator saved.");
+      notify.success("Validator saved");
       await load();
     } catch (e) {
       setMsg(e instanceof Error ? e.message : String(e));
@@ -268,19 +271,19 @@ function ValidationView({ api, db, coll, canDdl, safeMode }: { api: MongoApi; db
       <div className="flex items-center gap-3">
         <label className="flex items-center gap-1">
           Level
-          <select className="h-6 rounded border border-border bg-background px-1" value={level} onChange={(e) => setLevel(e.target.value)} disabled={!canDdl}>
+          <NativeSelect className="h-6 rounded border border-border bg-background px-1" value={level} onChange={(e) => setLevel(e.target.value)} disabled={!canDdl}>
             {["off", "strict", "moderate"].map((l) => (
               <option key={l}>{l}</option>
             ))}
-          </select>
+          </NativeSelect>
         </label>
         <label className="flex items-center gap-1">
           Action
-          <select className="h-6 rounded border border-border bg-background px-1" value={action} onChange={(e) => setAction(e.target.value)} disabled={!canDdl}>
+          <NativeSelect className="h-6 rounded border border-border bg-background px-1" value={action} onChange={(e) => setAction(e.target.value)} disabled={!canDdl}>
             {["error", "warn"].map((l) => (
               <option key={l}>{l}</option>
             ))}
-          </select>
+          </NativeSelect>
         </label>
         {canDdl ? (
           <Button size="xs" onClick={() => void save()} disabled={!info}>
@@ -320,7 +323,7 @@ function StatsView({ api, db, coll }: { api: MongoApi; db: string; coll: string 
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
         {STAT_KEYS.map(([k, label]) => (
           <div key={k} className="rounded-md border border-border p-2">
-            <div className="text-[10px] uppercase tracking-wide text-muted-foreground">{label}</div>
+            <div className="text-xs uppercase tracking-wide text-muted-foreground">{label}</div>
             <div className="font-mono text-sm">{fmtNum(stats?.[k])}</div>
           </div>
         ))}
@@ -359,7 +362,7 @@ export function MongoStructure({ api, db, coll, view, onViewChange, permissions,
             {v}
           </button>
         ))}
-        <span className="ml-auto self-center font-mono text-[11px] text-muted-foreground">
+        <span className="ml-auto self-center font-mono text-xs text-muted-foreground">
           {db}.{coll}
         </span>
       </div>

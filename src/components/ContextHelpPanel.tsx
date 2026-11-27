@@ -28,7 +28,7 @@ export function ContextHelpPanel({ word, onInsert, onClose }: Props) {
   return (
     <aside className="flex w-64 shrink-0 flex-col border-l border-border bg-card">
       <div className="flex h-8 items-center justify-between border-b border-border px-2">
-        <span className="text-[11px] font-medium">Context help</span>
+        <span className="text-xs font-medium">Context help</span>
         <button
           type="button"
           className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -47,7 +47,7 @@ export function ContextHelpPanel({ word, onInsert, onClose }: Props) {
             setPicked(null);
           }}
         />
-        <div className="mt-1 text-[10px] text-muted-foreground">
+        <div className="mt-1 text-xs text-muted-foreground">
           Cursor word: <span className="font-mono">{word || "—"}</span>
         </div>
       </div>
@@ -55,13 +55,13 @@ export function ContextHelpPanel({ word, onInsert, onClose }: Props) {
         {entry ? (
           <div className="space-y-2">
             <div className="text-sm font-semibold">{entry.title}</div>
-            <pre className="rounded bg-muted/50 p-2 font-mono text-[11px] whitespace-pre-wrap">
+            <pre className="rounded bg-muted/50 p-2 font-mono text-xs whitespace-pre-wrap">
               {entry.syntax}
             </pre>
             <p className="text-muted-foreground">{entry.text}</p>
             {entry.example ? (
               <>
-                <pre className="rounded bg-muted/50 p-2 font-mono text-[11px] whitespace-pre-wrap">
+                <pre className="rounded bg-muted/50 p-2 font-mono text-xs whitespace-pre-wrap">
                   {entry.example}
                 </pre>
                 <Button
@@ -81,7 +81,7 @@ export function ContextHelpPanel({ word, onInsert, onClose }: Props) {
           </p>
         )}
         <div className="mt-3 border-t border-border pt-2">
-          <div className="mb-1 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+          <div className="mb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
             Topics
           </div>
           <ul className="flex flex-col">
@@ -89,7 +89,7 @@ export function ContextHelpPanel({ word, onInsert, onClose }: Props) {
               <li key={h.keyword}>
                 <button
                   type="button"
-                  className="w-full rounded px-1.5 py-1 text-left font-mono text-[11px] hover:bg-muted"
+                  className="w-full rounded px-1.5 py-1 text-left font-mono text-xs hover:bg-muted"
                   onClick={() => setPicked(h)}
                 >
                   {h.keyword}

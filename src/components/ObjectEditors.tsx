@@ -1,3 +1,4 @@
+import { NativeSelect } from "@/components/ui/native-select";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { RoutineKind } from "@/lib/objectDdl";
@@ -8,10 +9,10 @@ const taClass =
 function Preview({ ddl }: { ddl: string }) {
   return (
     <div className="border-t border-border">
-      <div className="flex h-7 items-center px-3 text-[11px] text-muted-foreground">
+      <div className="flex h-7 items-center px-3 text-xs text-muted-foreground">
         DDL preview
       </div>
-      <pre className="max-h-36 overflow-auto border-t border-border bg-muted/30 px-3 py-2 font-mono text-[11px] whitespace-pre-wrap">
+      <pre className="max-h-36 overflow-auto border-t border-border bg-muted/30 px-3 py-2 font-mono text-xs whitespace-pre-wrap">
         {ddl || "-- empty"}
       </pre>
     </div>
@@ -70,7 +71,7 @@ export function ViewEditor({
         </div>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-1 p-3">
-        <span className="text-[11px] text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           SELECT body (after <span className="font-mono">AS</span>)
         </span>
         <textarea
@@ -129,14 +130,14 @@ export function RoutineEditor({
               value={name}
               onChange={(e) => onName(e.target.value)}
             />
-            <select
+            <NativeSelect
               className="h-7 rounded-md border border-input bg-background px-2 text-xs dark:[color-scheme:dark]"
               value={kind}
               onChange={(e) => onKind(e.target.value as RoutineKind)}
             >
               <option value="procedure">Procedure</option>
               <option value="function">Function</option>
-            </select>
+            </NativeSelect>
           </>
         ) : (
           <span className="font-mono text-xs font-medium">
@@ -163,7 +164,7 @@ export function RoutineEditor({
         </div>
       ) : null}
       <div className="flex min-h-0 flex-1 flex-col gap-1 p-3">
-        <span className="text-[11px] text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           Everything after the name: parameters, characteristics and body
         </span>
         <textarea

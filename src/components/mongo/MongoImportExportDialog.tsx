@@ -1,3 +1,5 @@
+import { notify } from "@/lib/notify";
+import { NativeSelect } from "@/components/ui/native-select";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
@@ -84,9 +86,11 @@ export function MongoImportExportDialog({
       await invoke("write_text_file", { path, contents: text });
       const done = `Exported ${request.db}.${request.coll} → ${path}`;
       setMsg(done);
+      notify.success(done);
       onDone?.(done);
     } catch (e) {
       setMsg(String(e));
+      notify.error(String(e));
     } finally {
       setBusy(false);
     }
@@ -112,9 +116,11 @@ export function MongoImportExportDialog({
       const n = await api.importColl(request.db, request.coll, fmt, data, replace ? "replace" : "append");
       const done = `Imported ${n} document(s) into ${request.db}.${request.coll}`;
       setMsg(done);
+      notify.success(done);
       onDone?.(done);
     } catch (e) {
       setMsg(String(e));
+      notify.error(String(e));
     } finally {
       setBusy(false);
     }
@@ -140,11 +146,11 @@ export function MongoImportExportDialog({
             <>
               <label className="flex items-center gap-2">
                 Format
-                <select className="h-7 rounded border border-border bg-background px-1" value={format} onChange={(e) => setFormat(e.target.value as ExportFormat)}>
+                <NativeSelect className="h-7 rounded border border-border bg-background px-1" value={format} onChange={(e) => setFormat(e.target.value as ExportFormat)}>
                   <option value="json">JSON array</option>
                   <option value="ndjson">NDJSON</option>
                   <option value="csv">CSV (top-level fields)</option>
-                </select>
+                </NativeSelect>
               </label>
               <label className="flex items-center gap-2">
                 <input type="checkbox" checked={filtered && hasFilter} disabled={!hasFilter} onChange={(e) => setFiltered(e.target.checked)} />

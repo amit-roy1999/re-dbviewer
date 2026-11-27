@@ -183,22 +183,22 @@ export function JsonResultView({
           <Button size="xs" variant="secondary" onClick={() => applyFromView()}>
             Apply edits
           </Button>
-          <span className="text-[10px] text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             Ctrl/⌘ + Enter to apply · same row count required
           </span>
           {error ? (
-            <span className="ml-auto truncate text-[10px] text-destructive">
+            <span className="ml-auto truncate text-xs text-destructive">
               {error}
             </span>
           ) : status ? (
-            <span className="ml-auto truncate text-[10px] text-muted-foreground">
+            <span className="ml-auto truncate text-xs text-muted-foreground">
               {status}
             </span>
           ) : null}
         </div>
       ) : (
         <div className="flex shrink-0 items-center border-b border-border px-2 py-1">
-          <span className="text-[10px] text-muted-foreground">
+          <span className="text-xs text-muted-foreground">
             Read-only JSON
           </span>
         </div>

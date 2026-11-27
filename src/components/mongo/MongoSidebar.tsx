@@ -1,3 +1,4 @@
+import { IconTip } from "@/components/ui/tooltip";
 import { useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, Database, Eye, FileBox, Folder, Plus, RefreshCw, Table2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -94,13 +95,13 @@ export function MongoSidebar({
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
-        <Button size="icon-xs" variant="ghost" title="Refresh" onClick={onRefresh}>
+        <IconTip label="Refresh"><Button aria-label="Refresh" size="icon-xs" variant="ghost" onClick={onRefresh}>
           <RefreshCw />
-        </Button>
+        </Button></IconTip>
         {canDdl ? (
-          <Button size="icon-xs" variant="ghost" title="Create database" onClick={onCreateDatabase}>
+          <IconTip label="Create database"><Button aria-label="Create database" size="icon-xs" variant="ghost" onClick={onCreateDatabase}>
             <Plus />
-          </Button>
+          </Button></IconTip>
         ) : null}
       </div>
       <div className="min-h-0 flex-1 overflow-auto py-1 text-xs">
@@ -125,7 +126,7 @@ export function MongoSidebar({
                     {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
                     <Database className="size-3.5 text-muted-foreground" />
                     <span className="truncate">{d.name}</span>
-                    <span className="ml-auto text-[10px] text-muted-foreground">{fmtBytes(d.sizeOnDisk)}</span>
+                    <span className="ml-auto text-xs text-muted-foreground">{fmtBytes(d.sizeOnDisk)}</span>
                   </button>
                 </ContextMenuTrigger>
                 <ContextMenuContent className="w-48">
@@ -166,7 +167,7 @@ export function MongoSidebar({
                             <CollIcon c={c} />
                             <span className="truncate">{c.name}</span>
                             {c.estimatedCount != null ? (
-                              <span className="ml-auto text-[10px] tabular-nums text-muted-foreground">
+                              <span className="ml-auto text-xs tabular-nums text-muted-foreground">
                                 {c.estimatedCount.toLocaleString()}
                               </span>
                             ) : null}

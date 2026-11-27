@@ -523,7 +523,7 @@ export default function MongoWorkspace({ connection, visible, onBack, onActionsR
           </div>
         </div>
       </div>
-      <div className="flex h-6 shrink-0 items-center gap-3 border-t border-border px-2 text-[11px]">
+      <div className="flex h-6 shrink-0 items-center gap-3 border-t border-border px-2 text-xs">
         <span className={cn("size-2 rounded-full", healthy ? "bg-emerald-500" : "bg-destructive")} title={healthy ? "Connected" : "Heartbeat failed — try Reconnect"} />
         <SessionInfoStrip connection={connection} database={db} version={version ? `MongoDB ${version}` : version} />
         {safeMode ? <span className="rounded bg-amber-500/15 px-1 text-amber-700 dark:text-amber-300">safe mode</span> : null}

@@ -1,3 +1,5 @@
+import { notify } from "@/lib/notify";
+import { NativeSelect } from "@/components/ui/native-select";
 import { useCallback, useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { AdminTable } from "@/components/tools/AdminTable";
@@ -115,6 +117,7 @@ export function MongoAdmin({ api, databases, db: initialDb, view, onViewChange, 
       await api.createUser(db, newUser.user, newUser.pwd, [{ role: newUser.role, db }]);
       setNewUser({ user: "", pwd: "", role: newUser.role });
       await load();
+      notify.success(`User ${newUser.user} created`);
     } catch (e) {
       setError(String(e));
     }
@@ -125,6 +128,7 @@ export function MongoAdmin({ api, databases, db: initialDb, view, onViewChange, 
     try {
       await api.dropUser(db, user);
       await load();
+      notify.success(`User ${user} dropped`);
     } catch (e) {
       setError(String(e));
     }
@@ -157,11 +161,11 @@ export function MongoAdmin({ api, databases, db: initialDb, view, onViewChange, 
         <div className="flex items-center gap-2">
           <span className="font-medium">{VIEWS.find((v) => v[0] === view)?.[1]}</span>
           {needsDb ? (
-            <select className="h-6 rounded border border-border bg-background px-1" value={db} onChange={(e) => setDb(e.target.value)} aria-label="Database">
+            <NativeSelect className="h-6 rounded border border-border bg-background px-1" value={db} onChange={(e) => setDb(e.target.value)} aria-label="Database">
               {(databases.includes(db) ? databases : [db, ...databases]).map((d) => (
                 <option key={d}>{d}</option>
               ))}
-            </select>
+            </NativeSelect>
           ) : null}
           <Button size="icon-xs" variant="ghost" aria-label="Refresh" onClick={() => void load()}>
             <RefreshCw />
@@ -172,7 +176,7 @@ export function MongoAdmin({ api, databases, db: initialDb, view, onViewChange, 
           <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
             {serverStatusCards(data).map(([k, v]) => (
               <div key={k} className="rounded-md border border-border p-2">
-                <div className="text-[10px] uppercase tracking-wide text-muted-foreground">{k}</div>
+                <div className="text-xs uppercase tracking-wide text-muted-foreground">{k}</div>
                 <div className="truncate font-mono text-sm" title={v}>
                   {v}
                 </div>
@@ -238,11 +242,11 @@ export function MongoAdmin({ api, databases, db: initialDb, view, onViewChange, 
                   value={newUser.pwd}
                   onChange={(e) => setNewUser({ ...newUser, pwd: e.target.value })}
                 />
-                <select className="h-7 rounded border border-border bg-background px-1" value={newUser.role} onChange={(e) => setNewUser({ ...newUser, role: e.target.value })}>
+                <NativeSelect className="h-7 rounded border border-border bg-background px-1" value={newUser.role} onChange={(e) => setNewUser({ ...newUser, role: e.target.value })}>
                   {["read", "readWrite", "dbAdmin", "dbOwner", "userAdmin"].map((r) => (
                     <option key={r}>{r}</option>
                   ))}
-                </select>
+                </NativeSelect>
                 <Button size="xs" disabled={!newUser.user || !newUser.pwd} onClick={() => void createUser()}>
                   Create user
                 </Button>
@@ -271,7 +275,7 @@ export function MongoAdmin({ api, databases, db: initialDb, view, onViewChange, 
           <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
             {["collections", "views", "objects", "avgObjSize", "dataSize", "storageSize", "indexes", "indexSize"].map((k) => (
               <div key={k} className="rounded-md border border-border p-2">
-                <div className="text-[10px] uppercase tracking-wide text-muted-foreground">{k}</div>
+                <div className="text-xs uppercase tracking-wide text-muted-foreground">{k}</div>
                 <div className="font-mono text-sm">{show(data[k])}</div>
               </div>
             ))}

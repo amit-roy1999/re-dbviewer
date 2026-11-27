@@ -40,7 +40,7 @@ type Props = {
 };
 
 const menuBtn =
-  "h-7 rounded-sm px-2.5 text-xs text-muted-foreground outline-none hover:bg-muted hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground";
+  "h-7 rounded-sm px-2.5 text-xs text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring hover:bg-muted hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground";
 
 export function AppMenuBar({
   connected,

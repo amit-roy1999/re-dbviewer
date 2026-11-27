@@ -1,3 +1,5 @@
+import { notify } from "@/lib/notify";
+import { IconTip } from "@/components/ui/tooltip";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, Gauge, Loader2, Plus, RotateCcw, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -128,6 +130,7 @@ export function MongoCollectionTab({
       await api.insert(db, coll, list);
     }
     await run(skip);
+    notify.success(m === "edit" ? "Document saved" : `Inserted ${list.length} document(s)`);
   }
 
   async function replaceInline(doc: MongoDoc) {
@@ -135,8 +138,10 @@ export function MongoCollectionTab({
     try {
       await api.updateOne(db, coll, doc);
       await run(skip);
+      notify.success("Document saved");
     } catch (e) {
       setError(String(e));
+      notify.error(String(e));
     }
   }
 
@@ -150,14 +155,16 @@ export function MongoCollectionTab({
     try {
       await api.deleteByIds(db, coll, ids);
       await run(skip);
+      notify.success(`Deleted ${ids.length} document(s)`);
     } catch (e) {
       setError(String(e));
+      notify.error(String(e));
     }
   }
 
   const field = (key: keyof FindQuery, label: string, placeholder: string, grow = false) => (
     <label className={grow ? "flex min-w-0 flex-1 items-center gap-1" : "flex min-w-0 items-center gap-1"}>
-      <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{label}</span>
+      <span className="shrink-0 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{label}</span>
       <Input
         data-testid={`mongo-${key}`}
         className="h-7 min-w-0 flex-1 font-mono text-xs"
@@ -183,14 +190,14 @@ export function MongoCollectionTab({
             {loading ? <Loader2 className="size-3.5 animate-spin" /> : null} Find
           </Button>
           {loading ? (
-            <Button size="sm" variant="outline" onClick={() => void api.cancel()} title="Cancel (killOp)">
+            <IconTip label="Cancel (killOp)"><Button aria-label="Cancel (killOp)" size="sm" variant="outline" onClick={() => void api.cancel()}>
               <Square className="size-3.5" />
-            </Button>
+            </Button></IconTip>
           ) : null}
-          <Button
+          <IconTip label="Reset"><Button aria-label="Reset"
             size="sm"
             variant="ghost"
-            title="Reset"
+           
             onClick={() => {
               const q = { filter: "", project: "", sort: "" };
               setQuery(q);
@@ -198,13 +205,13 @@ export function MongoCollectionTab({
             }}
           >
             <RotateCcw className="size-3.5" />
-          </Button>
+          </Button></IconTip>
         </div>
         <div className="flex items-center gap-2">
           {field("project", "Project", "{ name: 1, email: 1 }", true)}
           {field("sort", "Sort", "{ createdAt: -1 }", true)}
           <label className="flex items-center gap-1">
-            <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Limit</span>
+            <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Limit</span>
             <Input
               type="number"
               className="h-7 w-16 text-xs"

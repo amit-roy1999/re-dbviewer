@@ -64,7 +64,7 @@ export function SessionInfoStrip({
   return (
     <div
       className={cn(
-        "min-w-0 truncate font-mono text-[10px] text-muted-foreground",
+        "min-w-0 truncate font-mono text-xs text-muted-foreground",
         className,
       )}
       title={title}

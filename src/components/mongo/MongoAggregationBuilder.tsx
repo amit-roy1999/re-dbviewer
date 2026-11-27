@@ -1,3 +1,4 @@
+import { NativeSelect } from "@/components/ui/native-select";
 import { useState } from "react";
 import { ArrowDown, ArrowUp, Copy, Loader2, Play, Plus, SquareTerminal, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -100,7 +101,7 @@ export function MongoAggregationBuilder({
     <div className="flex h-full min-h-0" data-testid="mongo-aggregation">
       <div className="flex w-[46%] min-w-80 flex-col border-r border-border">
         <div className="flex shrink-0 items-center gap-1 border-b border-border px-2 py-1 text-xs">
-          <select
+          <NativeSelect
             aria-label="Collection"
             className="h-6 rounded border border-border bg-background px-1 text-xs"
             value={coll}
@@ -109,7 +110,7 @@ export function MongoAggregationBuilder({
             {(collections.includes(coll) ? collections : [coll, ...collections]).map((c) => (
               <option key={c}>{c}</option>
             ))}
-          </select>
+          </NativeSelect>
           <Button size="xs" onClick={() => void run(null)} disabled={running} data-testid="mongo-agg-run">
             {running ? <Loader2 className="animate-spin" /> : <Play />} Run
           </Button>
@@ -147,8 +148,8 @@ export function MongoAggregationBuilder({
               )}
             >
               <div className="flex items-center gap-1 border-b border-border px-1.5 py-1">
-                <span className="w-5 text-center text-[10px] text-muted-foreground">{i + 1}</span>
-                <select
+                <span className="w-5 text-center text-xs text-muted-foreground">{i + 1}</span>
+                <NativeSelect
                   aria-label={`Stage ${i + 1} operator`}
                   className="h-6 rounded border border-border bg-background px-1 font-mono text-xs"
                   value={s.op}
@@ -157,8 +158,8 @@ export function MongoAggregationBuilder({
                   {STAGE_OPS.map((op) => (
                     <option key={op}>{op}</option>
                   ))}
-                </select>
-                <label className="ml-1 flex items-center gap-1 text-[11px] text-muted-foreground">
+                </NativeSelect>
+                <label className="ml-1 flex items-center gap-1 text-xs text-muted-foreground">
                   <input type="checkbox" checked={s.enabled} onChange={(e) => update(i, { enabled: e.target.checked })} />
                   on
                 </label>
@@ -193,7 +194,7 @@ export function MongoAggregationBuilder({
               <textarea
                 aria-label={`Stage ${i + 1} body`}
                 spellCheck={false}
-                className="block min-h-16 w-full resize-y bg-transparent p-2 font-mono text-xs outline-none"
+                className="block min-h-16 w-full resize-y bg-transparent p-2 font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                 value={s.body}
                 onChange={(e) => update(i, { body: e.target.value })}
                 onKeyDown={(e) => {

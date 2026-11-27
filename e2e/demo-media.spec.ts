@@ -33,9 +33,9 @@ async function applyManyFilters(page: import("@playwright/test").Page) {
   await selects.nth(1).selectOption({ label: "like" });
   await filterBar.getByPlaceholder("Enter Value").nth(0).fill("%a%");
 
-  await page.getByTitle("Add filter").click();
-  await page.getByTitle("Add filter").click();
-  await page.getByTitle("Add filter").click();
+  await page.getByLabel("Add filter", { exact: true }).click();
+  await page.getByLabel("Add filter", { exact: true }).click();
+  await page.getByLabel("Add filter", { exact: true }).click();
 
   selects = filterBar.locator("select");
   const values = filterBar.getByPlaceholder("Enter Value");
@@ -55,7 +55,7 @@ async function applyManyFilters(page: import("@playwright/test").Page) {
   await selects.nth(7).selectOption({ label: "not null" });
 
   await page.getByTitle("Toggle AND / OR").first().click();
-  await page.getByTitle("Apply filters").click();
+  await page.getByLabel("Apply filters", { exact: true }).click();
   await expect(page.getByTestId("result-grid")).toBeVisible();
 }
 

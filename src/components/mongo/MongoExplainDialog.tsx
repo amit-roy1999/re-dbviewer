@@ -19,7 +19,7 @@ export function MongoExplainDialog({
   const s = useMemo(() => (explain ? summarizeExplain(explain) : null), [explain]);
   const stat = (label: string, v: number | null) => (
     <div className="rounded-md border border-border p-2">
-      <div className="text-[10px] uppercase tracking-wide text-muted-foreground">{label}</div>
+      <div className="text-xs uppercase tracking-wide text-muted-foreground">{label}</div>
       <div className="font-mono text-sm">{v ?? "—"}</div>
     </div>
   );
@@ -59,7 +59,7 @@ export function MongoExplainDialog({
             </div>
             <details>
               <summary className="cursor-pointer text-muted-foreground">Raw explain</summary>
-              <pre className="mt-1 max-h-[40vh] overflow-auto rounded-md bg-muted/30 p-2 font-mono text-[11px]">
+              <pre className="mt-1 max-h-[40vh] overflow-auto rounded-md bg-muted/30 p-2 font-mono text-xs">
                 {JSON.stringify(explain, null, 2)}
               </pre>
             </details>

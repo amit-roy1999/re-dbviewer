@@ -148,11 +148,11 @@ function NodeView({ node, accent }: { node: PlanNode; accent: string }) {
           className="size-1.5 shrink-0 translate-y-[-1px] rounded-full"
           style={{ backgroundColor: accent }}
         />
-        <span className="font-mono text-[11px]" title={node.label}>
+        <span className="font-mono text-xs" title={node.label}>
           {node.label}
         </span>
         {node.detail ? (
-          <span className="font-mono text-[10px] text-muted-foreground">
+          <span className="font-mono text-xs text-muted-foreground">
             {node.detail}
           </span>
         ) : null}
@@ -183,7 +183,7 @@ export function ExplainTree({
   }
   return (
     <div className="px-3 py-3">
-      <p className="mb-2 text-[11px] text-muted-foreground">Plan tree</p>
+      <p className="mb-2 text-xs text-muted-foreground">Plan tree</p>
       <ul>
         {roots.map((n, i) => (
           <NodeView key={i} node={n} accent={accent} />

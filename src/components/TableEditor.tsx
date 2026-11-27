@@ -1,3 +1,4 @@
+import { NativeSelect } from "@/components/ui/native-select";
 import { useMemo, useState } from "react";
 import type {
   EditableColumn,
@@ -226,7 +227,7 @@ export function TableEditor({
                   </td>
                   <td className="py-1">
                     {ix.locked ? (
-                      <span className="text-[10px] text-muted-foreground">
+                      <span className="text-xs text-muted-foreground">
                         system
                       </span>
                     ) : (
@@ -356,7 +357,7 @@ export function TableEditor({
                   />
                 </td>
                 <td className="py-1 pr-2">
-                  <select
+                  <NativeSelect
                     className="h-7 w-full min-w-[8rem] cursor-pointer appearance-none rounded-md border border-input bg-background px-2 font-mono text-xs text-foreground outline-none hover:bg-muted/40 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30 dark:bg-input/30 dark:[color-scheme:dark]"
                     value={c.dataType}
                     onChange={(e) => update(i, { dataType: e.target.value })}
@@ -366,7 +367,7 @@ export function TableEditor({
                         {t}
                       </option>
                     ))}
-                  </select>
+                  </NativeSelect>
                 </td>
                 <td className="py-1 pr-2">
                   <input
@@ -419,20 +420,20 @@ export function TableEditor({
       <div className="border-t border-border">
         <button
           type="button"
-          className="flex h-7 w-full items-center px-3 text-[11px] text-muted-foreground hover:bg-muted/40"
+          className="flex h-7 w-full items-center px-3 text-xs text-muted-foreground hover:bg-muted/40"
           onClick={() => setShowDdl((v) => !v)}
         >
           DDL preview {showDdl ? "▾" : "▸"}
         </button>
         {showDdl ? (
-          <pre className="max-h-36 overflow-auto border-t border-border bg-muted/30 px-3 py-2 font-mono text-[11px] whitespace-pre-wrap">
+          <pre className="max-h-36 overflow-auto border-t border-border bg-muted/30 px-3 py-2 font-mono text-xs whitespace-pre-wrap">
             {ddlPreview || "-- empty"}
           </pre>
         ) : null}
         <button
           type="button"
           data-testid="table-editor-ddl-diff"
-          className="flex h-7 w-full items-center px-3 text-[11px] text-muted-foreground hover:bg-muted/40"
+          className="flex h-7 w-full items-center px-3 text-xs text-muted-foreground hover:bg-muted/40"
           onClick={() => setShowDiff((v) => !v)}
         >
           Review DDL diff {showDiff ? "▾" : "▸"}
@@ -440,7 +441,7 @@ export function TableEditor({
         {showDiff ? (
           <pre
             data-testid="table-editor-ddl-diff-body"
-            className="max-h-36 overflow-auto border-t border-border bg-muted/30 px-3 py-2 font-mono text-[11px] whitespace-pre-wrap"
+            className="max-h-36 overflow-auto border-t border-border bg-muted/30 px-3 py-2 font-mono text-xs whitespace-pre-wrap"
           >
             {ddlDiff || " (no changes)"}
           </pre>

@@ -77,7 +77,7 @@ export function MongoSearchDialog({
                 <span className="ml-auto text-muted-foreground">{h.docs.length} match(es)</span>
               </button>
               {h.docs.map((d, i) => (
-                <div key={i} className="truncate px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+                <div key={i} className="truncate px-2 py-0.5 font-mono text-xs text-muted-foreground">
                   {toShellInline(d)}
                 </div>
               ))}

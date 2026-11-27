@@ -47,7 +47,7 @@ test("edits a document through the editor", async ({ page }) => {
   await tab.getByTestId("mongo-view-json").click();
   const card = tab.getByTestId("mongo-json-view").locator("div.group").first();
   await card.hover();
-  await card.getByTitle("Edit").click();
+  await card.getByLabel("Edit", { exact: true }).click();
   const editor = page.getByTestId("mongo-doc-editor-text").locator(".cm-content");
   await editor.click();
   await page.keyboard.press("ControlOrMeta+a");
@@ -111,14 +111,14 @@ test("collection query bar sorts, projects, pages, and explains", async ({ page 
   await expect(tab.getByTestId("result-grid").getByRole("row").nth(1)).toContainText("Grace");
   await expect(tab.getByTestId("result-grid")).not.toContainText("36");
 
-  await tab.getByTitle("Reset").click();
+  await tab.getByLabel("Reset", { exact: true }).click();
   await expect(tab.getByTestId("mongo-sort")).toHaveValue("");
   await expect(tab.getByTestId("result-grid")).toContainText("36");
 
   await tab.getByTestId("mongo-filter").fill("{ age:");
   await tab.getByTestId("mongo-filter").press("Enter");
   await expect(tab.getByRole("alert")).toBeVisible();
-  await tab.getByTitle("Reset").click();
+  await tab.getByLabel("Reset", { exact: true }).click();
   await expect(tab.getByRole("alert")).toHaveCount(0);
 
   await tab.getByRole("spinbutton", { name: "Limit" }).fill("1");
@@ -171,9 +171,9 @@ test("inserts, edits, clones, and deletes documents", async ({ page }) => {
   const card = tab.getByTestId("mongo-json-view").locator("div.group").first();
   await card.hover();
   await clearInvokes(page);
-  await card.getByTitle("Copy").click();
+  await card.getByLabel("Copy", { exact: true }).click();
   expect((await lastInvokes(page)).some((i) => i.cmd === "write_clipboard")).toBe(true);
-  await card.getByTitle("Delete").click();
+  await card.getByLabel("Delete", { exact: true }).click();
 
   await tab.getByTestId("mongo-insert").click();
   await expect(page.getByRole("dialog")).toContainText("Insert document");
@@ -333,7 +333,7 @@ test("sidebar filters, creates, renames, and drops", async ({ page }) => {
   await expect(page.getByTestId("mongo-coll-shop.users")).toBeVisible();
 
   await clearInvokes(page);
-  await side.getByTitle("Refresh").click();
+  await side.getByLabel("Refresh", { exact: true }).click();
   expect((await lastInvokes(page)).some((i) => i.cmd === "mongo_list_databases")).toBe(true);
 
   await page.getByTestId("mongo-db-shop").click({ button: "right" });
@@ -355,13 +355,13 @@ test("sidebar filters, creates, renames, and drops", async ({ page }) => {
   await page.getByRole("menuitem", { name: "Drop…" }).click();
   await expect(page.getByTestId("mongo-coll-shop.reviews2")).toHaveCount(0);
 
-  await side.getByTitle("Create database").click();
+  await side.getByLabel("Create database", { exact: true }).click();
   dialog = page.getByRole("dialog");
   await dialog.getByRole("textbox").fill("nodot");
   await dialog.getByRole("button", { name: "Create" }).click();
   await expect(page.getByTestId("mongo-status")).toContainText("Use database.collection");
 
-  await side.getByTitle("Create database").click();
+  await side.getByLabel("Create database", { exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText("first collection");
   await page.getByRole("dialog").getByRole("textbox").fill("newdb.items");
   await page.getByRole("dialog").getByRole("button", { name: "Create" }).click();

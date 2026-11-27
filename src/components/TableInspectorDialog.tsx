@@ -31,7 +31,7 @@ export function TableInspectorDialog({
 }) {
   const stat = (label: string, v: number | null) => (
     <div className="rounded-md border border-border px-3 py-2">
-      <div className="text-[10px] tracking-wide text-muted-foreground uppercase">
+      <div className="text-xs tracking-wide text-muted-foreground uppercase">
         {label}
       </div>
       <div className="font-mono text-sm">{v ?? "…"}</div>
@@ -61,10 +61,10 @@ export function TableInspectorDialog({
               <div className="text-destructive">{data.error}</div>
             ) : null}
             <div>
-              <div className="mb-1 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+              <div className="mb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                 CREATE SQL
               </div>
-              <pre className="max-h-64 overflow-auto rounded-md bg-muted/40 p-3 font-mono text-[11px] whitespace-pre-wrap">
+              <pre className="max-h-64 overflow-auto rounded-md bg-muted/40 p-3 font-mono text-xs whitespace-pre-wrap">
                 {data.createSql || (data.loading ? "Loading…" : "—")}
               </pre>
             </div>

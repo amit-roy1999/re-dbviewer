@@ -114,6 +114,7 @@ URL and form fields stay in sync when you edit either.
 - **Favorites** — pin connections; shown in a separate section.
 - **Categories** — organize connections; filter the library by category.
 - **Accent color** — left border / workspace accent for that connection.
+- **Engine icon** on each card, and a **Filter connections** box (shown when you have more than 4) that matches name, host or database.
 - Card menu: **Open**, **Test**, **Favorite**, **Edit**, **Duplicate**, **Copy URL**, **Delete**.
 - **Several connections** can be open at once: opening a card adds a tab in the strip above the workspace; **Connections** returns to the library, the **×** on a tab disconnects it.
 - **Restricted** badge — shown when not all SQL permissions are enabled.
@@ -236,6 +237,10 @@ One statement at a time for permission checks; use **Import SQL file** for multi
 
 ---
 
+## Notifications
+
+Outcomes of actions (saved, copied, imported, failed…) appear as toasts at the bottom right. Successes disappear after a few seconds; **errors stay until you dismiss them**. The status bar and Output / History keep the same messages.
+
 ## Table data view
 
 ### Browse
@@ -267,6 +272,7 @@ Click a column header: ascending → descending → unsorted.
 - **Inline edit:** change a cell (needs UPDATE + a primary key for WHERE).
 - **Add row:** footer **+** opens an editable draft row. **✓** or Enter saves; **✕** or Esc (or footer **✕**) cancels.
 - **Delete:** row / selection delete when DELETE is allowed.
+- **Row count:** a line under the grid shows how many rows are loaded; an empty result shows a hint instead of a blank table.
 
 ### Settings (gear)
 

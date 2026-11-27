@@ -17,7 +17,7 @@ test("structure wrench opens structure tab", async ({ page }) => {
   await openDemoWorkspace(page);
   const row = page.getByTestId("schema-row-users");
   await row.hover();
-  await row.getByTitle("Structure").click();
+  await row.getByLabel("Structure", { exact: true }).click();
   await expect(page.getByText(/columns/i).first()).toBeVisible();
 });
 

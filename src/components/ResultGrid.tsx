@@ -1,3 +1,4 @@
+import { IconTip } from "@/components/ui/tooltip";
 import { Fragment, memo, useEffect, useRef, useState } from "react";
 import {
   ArrowDown,
@@ -385,7 +386,7 @@ function ResultGridInner({
       <Table className="border-separate border-spacing-0">
         <TableHeader>
           <TableRow className="hover:bg-transparent">
-            <TableHead className="sticky top-0 z-10 w-10 border-b bg-muted/95 px-2 text-center font-mono text-[10px] text-muted-foreground">
+            <TableHead className="sticky top-0 z-10 w-10 border-b bg-muted/95 px-2 text-center font-mono text-xs text-muted-foreground">
               #
             </TableHead>
             {cols.map((c) => {
@@ -414,7 +415,7 @@ function ResultGridInner({
                   <span className="inline-flex items-center gap-1.5">
                     <span className="font-mono text-xs font-medium">{c.name}</span>
                     {meta?.dataType ? (
-                      <span className="font-mono text-[10px] font-normal text-muted-foreground">
+                      <span className="font-mono text-xs font-normal text-muted-foreground">
                         {meta.dataType}
                       </span>
                     ) : null}
@@ -471,7 +472,7 @@ function ResultGridInner({
               >
                 <TableCell
                   className={cn(
-                    "w-10 border-b border-border/60 px-2 text-center font-mono text-[10px] text-muted-foreground",
+                    "w-10 border-b border-border/60 px-2 text-center font-mono text-xs text-muted-foreground",
                     isActive &&
                       "border-l-2 border-l-primary bg-primary/15 font-semibold text-primary",
                   )}
@@ -513,7 +514,7 @@ function ResultGridInner({
                     {isEditing ? (
                       <input
                         autoFocus
-                        className="h-7 w-full rounded border border-border bg-background px-2 font-mono text-xs outline-none"
+                        className="h-7 w-full rounded border border-border bg-background px-2 font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                         value={editingCell.value}
                         onChange={(e) =>
                           setEditingCell((prev) =>
@@ -545,11 +546,11 @@ function ResultGridInner({
                             onClick={(e) => e.stopPropagation()}
                           >
                             {onOpenReferenced ? (
-                              <button
+                              <IconTip label="Open referenced table"><button
                                 type="button"
                                 data-testid="fk-open-referenced"
                                 className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                                title="Open referenced table"
+                               
                                 aria-label="Open referenced table"
                                 onClick={(e) => {
                                   e.currentTarget.blur();
@@ -557,14 +558,14 @@ function ResultGridInner({
                                 }}
                               >
                                 <ExternalLink className="size-3.5" />
-                              </button>
+                              </button></IconTip>
                             ) : null}
                             {onLoadReferenced ? (
-                              <button
+                              <IconTip label="Peek referenced row"><button
                                 type="button"
                                 data-testid="fk-peek-referenced"
                                 className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                                title="Peek referenced row"
+                               
                                 aria-label="Peek referenced row"
                                 onClick={(e) => {
                                   e.currentTarget.blur();
@@ -572,7 +573,7 @@ function ResultGridInner({
                                 }}
                               >
                                 <PanelBottom className="size-3.5" />
-                              </button>
+                              </button></IconTip>
                             ) : null}
                           </span>
                         ) : null}
@@ -624,7 +625,7 @@ function ResultGridInner({
                               {fkPeek.result.columns.map((name) => (
                                 <th
                                   key={name}
-                                  className="px-2 py-1 font-mono text-[10px] font-medium text-muted-foreground"
+                                  className="px-2 py-1 font-mono text-xs font-medium text-muted-foreground"
                                 >
                                   {name}
                                 </th>
@@ -640,7 +641,7 @@ function ResultGridInner({
                                 {fkPeek.result!.columns.map((_, ci) => (
                                   <td
                                     key={ci}
-                                    className="max-w-48 truncate px-2 py-1 font-mono text-[11px]"
+                                    className="max-w-48 truncate px-2 py-1 font-mono text-xs"
                                   >
                                     {peekRow[ci] == null ? (
                                       <span className="italic text-muted-foreground">
@@ -667,22 +668,22 @@ function ResultGridInner({
             <TableRow className="bg-muted/30">
               <TableCell className="w-10 border-b border-border/60 px-1 text-center">
                 <div className="flex items-center justify-center gap-0.5">
-                  <button
+                  <IconTip label="Save row (Enter)"><button aria-label="Save row (Enter)"
                     type="button"
                     className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                    title="Save row (Enter)"
+                   
                     onClick={() => onDraftCommit?.()}
                   >
                     <Check className="size-3.5" />
-                  </button>
-                  <button
+                  </button></IconTip>
+                  <IconTip label="Cancel (Esc)"><button aria-label="Cancel (Esc)"
                     type="button"
                     className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-destructive"
-                    title="Cancel (Esc)"
+                   
                     onClick={() => onDraftCancel?.()}
                   >
                     <X className="size-3.5" />
-                  </button>
+                  </button></IconTip>
                 </div>
               </TableCell>
               {cols.map((c) => (
@@ -692,7 +693,7 @@ function ResultGridInner({
                 >
                   <input
                     autoFocus={cols[0]?.name === c.name}
-                    className="h-8 w-full bg-transparent px-3 font-mono text-xs outline-none"
+                    className="h-8 w-full bg-transparent px-3 font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                     value={draftRow[c.name] ?? ""}
                     placeholder="NULL"
                     onChange={(e) => onDraftChange?.(c.name, e.target.value)}
@@ -713,6 +714,15 @@ function ResultGridInner({
           ) : null}
         </TableBody>
       </Table>
+      {result.rows.length === 0 && !draftRow ? (
+        <div className="flex flex-col items-center justify-center gap-0.5 py-8 text-center" data-testid="result-empty">
+          <p className="text-sm font-medium text-foreground">No rows</p>
+          <p className="text-xs text-muted-foreground">Adjust filters or run a different query</p>
+        </div>
+      ) : null}
+      <div className="px-3 py-1 text-xs text-muted-foreground" data-testid="result-summary">
+        {result.rows.length} {result.rows.length === 1 ? "row" : "rows"}
+      </div>
 
       {contextMenu ? (
         <div
@@ -960,7 +970,7 @@ function ResultGridInner({
           </DialogHeader>
           <pre
             data-testid="cell-hex-view"
-            className="max-h-[60vh] overflow-auto rounded border border-border bg-muted/30 p-3 font-mono text-[11px] leading-relaxed"
+            className="max-h-[60vh] overflow-auto rounded border border-border bg-muted/30 p-3 font-mono text-xs leading-relaxed"
           >
             {hexView}
           </pre>

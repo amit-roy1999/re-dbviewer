@@ -1,3 +1,4 @@
+import { notify } from "@/lib/notify";
 import { useState } from "react";
 import { Gauge, Loader2, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -119,6 +120,7 @@ export function MongoConsole({ api, connectionId, db, onDbChange, text, onTextCh
     } catch (e) {
       const msg = String(e);
       setError(msg);
+      notify.error(msg);
       setHistory(pushHistory(connectionId, { sql: text, ok: false, durationMs: Math.round(performance.now() - started), message: msg }));
     } finally {
       setRunning(false);
@@ -178,8 +180,8 @@ export function MongoConsole({ api, connectionId, db, onDbChange, text, onTextCh
             ))}
           </DropdownMenuContent>
         </DropdownMenu>
-        <span className="ml-2 font-mono text-[11px] text-muted-foreground">db: {db}</span>
-        <span className="ml-auto text-[11px] text-muted-foreground">Ctrl+Enter to run</span>
+        <span className="ml-2 font-mono text-xs text-muted-foreground">db: {db}</span>
+        <span className="ml-auto text-xs text-muted-foreground">Ctrl+Enter to run</span>
       </div>
       <div className="flex min-h-0 flex-1 flex-col">
         <MongoCodeEditor
@@ -202,7 +204,7 @@ export function MongoConsole({ api, connectionId, db, onDbChange, text, onTextCh
           </div>
         ) : null}
         {summary ? (
-          <pre className="m-2 overflow-auto rounded-md bg-muted/30 p-2 font-mono text-[11px]" data-testid="mongo-console-summary">
+          <pre className="m-2 overflow-auto rounded-md bg-muted/30 p-2 font-mono text-xs" data-testid="mongo-console-summary">
             {JSON.stringify(summary, null, 2)}
           </pre>
         ) : (
