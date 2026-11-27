@@ -38,6 +38,7 @@ Single source of truth for every coding agent (Claude Code, Cursor, Codex, Copil
 - Follow `.agents/skills/frontend-design` (dense SQL tool, slate + teal, IBM Plex Sans/Mono), `shadcn-context` (compose from `src/components/ui`), `tailwind-v4-tokens` (theme via `src/index.css` tokens), `ui-accessibility` (labels, keyboard, focus) and `vercel-react-best-practices`.
 - Keep CodeMirror for SQL (no Monaco), no extra UI kits. **Dark is the default theme, light is fully supported** — every UI change must look right in both.
 - Minimum text size is 12px (`text-xs`); no `text-[9–11px]`. User feedback goes through `notify.success/error` (`src/lib/notify.ts`, sonner toasts), not only the status bar. Use `NativeSelect` for selects and `IconTip`/Tooltip (not `title=`) on icon-only controls; never a bare `outline-none` without a `focus-visible` ring.
+- Long-running work must show progress: `Progress` (`src/components/ui/progress.tsx`) with a real percentage whenever the total is known (steps/tables/rows), indeterminate when it isn't; page-level loads (query runs, table loads) use `BusyBar` under the tab strip plus elapsed time (`useElapsedSeconds`). Never fake a percentage.
 
 **Docs** — user-facing change ⇒ update [docs/USER_GUIDE.md](docs/USER_GUIDE.md) in the same change (what it does, how to use, limits). Document only what is built. New top-level doc ⇒ link from `README.md` and `docs/README.md`.
 
