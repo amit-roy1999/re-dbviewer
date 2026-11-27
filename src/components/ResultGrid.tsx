@@ -26,6 +26,7 @@ import type {
   QueryResult,
   TableFilter,
   TableSort,
+  UniqueValue,
 } from "@/types";
 import { cn } from "@/lib/utils";
 import { copyText } from "@/lib/clipboard";
@@ -47,6 +48,10 @@ import {
 } from "@/lib/cellPreview";
 import { formatCellDisplay, formatCellPreview } from "@/lib/cellFormat";
 import { classifyGeo } from "@/lib/geoPreview";
+import { ColumnCopyDialog } from "@/components/ColumnCopyDialog";
+import { UniqueValuesDialog } from "@/components/UniqueValuesDialog";
+import { buildInClause } from "@/lib/columnCopy";
+import { notify } from "@/lib/notify";
 import { fkForColumn, fkTargetFromRow } from "@/lib/fkNavigate";
 
 type Props = {
@@ -76,7 +81,12 @@ type Props = {
     table: string,
     filters: TableFilter[],
   ) => Promise<QueryResult>;
+  /** Distinct values (with counts) for a column; enables "Show unique values…". */
+  onLoadUnique?: (column: string) => Promise<UniqueValue[]>;
+  onAddFilterValue?: (column: string, value: unknown) => void;
 };
+
+const STATEMENT_ENGINES = ["sqlite", "postgres", "mysql", "mariadb", "mssql"];
 
 type FkPeekState = {
   rowIndex: number;
@@ -186,6 +196,8 @@ function ResultGridInner({
   foreignKeys = [],
   onOpenReferenced,
   onLoadReferenced,
+  onLoadUnique,
+  onAddFilterValue,
 }: Props) {
   const allCols = result.columns.map((name, index) => ({ name, index }));
   const cols = allCols.filter((c) => !hiddenColumns.includes(c.name));
@@ -196,6 +208,8 @@ function ResultGridInner({
   const [hexView, setHexView] = useState<string | null>(null);
   const [imageView, setImageView] = useState<string | null>(null);
   const [geoView, setGeoView] = useState<string | null>(null);
+  const [copyDlg, setCopyDlg] = useState<{ column: string; values: unknown[] } | null>(null);
+  const [uniqueDlg, setUniqueDlg] = useState<{ column: string } | null>(null);
   const [fkPeek, setFkPeek] = useState<FkPeekState | null>(null);
   const peekGen = useRef(0);
   const peekScope = exportContext?.table ?? "";
@@ -973,12 +987,76 @@ function ResultGridInner({
                   )
                 }
               >
-                Copy column values
+                Copy values
               </button>
+              {exportContext?.engine && STATEMENT_ENGINES.includes(exportContext.engine) ? (
+                <button
+                  type="button" role="menuitem"
+                  className="flex w-full items-center rounded px-2 py-1.5 text-left text-xs hover:bg-muted"
+                  onClick={() => {
+                    const stmt = buildInClause(
+                      contextMenu.columnName,
+                      contextMenu.values,
+                      exportContext.engine,
+                    );
+                    if (stmt) handleCopy(stmt);
+                    else {
+                      setContextMenu(null);
+                      notify.error("No values to copy");
+                    }
+                  }}
+                >
+                  Copy as statement
+                </button>
+              ) : null}
+              <button
+                type="button" role="menuitem"
+                className="flex w-full items-center rounded px-2 py-1.5 text-left text-xs hover:bg-muted"
+                onClick={() => {
+                  setCopyDlg({ column: contextMenu.columnName, values: contextMenu.values });
+                  setContextMenu(null);
+                }}
+              >
+                Custom copy…
+              </button>
+              {onLoadUnique ? (
+                <button
+                  type="button" role="menuitem"
+                  className="flex w-full items-center rounded px-2 py-1.5 text-left text-xs hover:bg-muted"
+                  onClick={() => {
+                    setUniqueDlg({ column: contextMenu.columnName });
+                    setContextMenu(null);
+                  }}
+                >
+                  Show unique values…
+                </button>
+              ) : null}
               {exportButtons(result.rows, "all rows")}
             </>
           ) : null}
         </div>
+      ) : null}
+
+      <ColumnCopyDialog
+        open={copyDlg != null}
+        onClose={() => setCopyDlg(null)}
+        column={copyDlg?.column ?? ""}
+        values={copyDlg?.values ?? []}
+        engine={exportContext?.engine}
+      />
+      {onLoadUnique ? (
+        <UniqueValuesDialog
+          open={uniqueDlg != null}
+          onClose={() => setUniqueDlg(null)}
+          column={uniqueDlg?.column ?? ""}
+          load={() => onLoadUnique(uniqueDlg?.column ?? "")}
+          onAddFilter={
+            onAddFilterValue
+              ? (v) => onAddFilterValue(uniqueDlg?.column ?? "", v)
+              : undefined
+          }
+          engine={exportContext?.engine}
+        />
       ) : null}
 
       <Dialog open={jsonView != null} onOpenChange={(o) => !o && setJsonView(null)}>
