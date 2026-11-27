@@ -5,7 +5,7 @@ Legend: Planned · In progress · Done · Blocked · Deferred. Verification = ts
 | Plan | Status | Started | Finished | Commits | Verification |
 |------|--------|---------|----------|---------|--------------|
 | 01 Query parameters | **Done** | 2026-11-27 | 2026-11-27 | caadb50, e84fbe2 | tsc clean · vitest 363 · build · e2e 100/100 (5 new) |
-| 02 Grid power features | Planned | | | | |
+| 02 Grid power features | **Done** | 2026-11-27 | 2026-11-27 | 61cf34f, 7b362f5, e354cd3 | tsc clean · vitest 425 · build · e2e 106/106 (6 new) · cargo 78 + live postgres_it (numeric/date/uuid/bytea verified on seeded PG) |
 | 03 Import wizard | Planned | | | | |
 | 05 Editor intelligence | Planned | | | | |
 | 06 Grid virtualization & streaming | Planned | | | | |
@@ -21,3 +21,4 @@ Legend: Planned · In progress · Done · Blocked · Deferred. Verification = ts
 ## Log
 - 2026-11-27 — 13 plans written by Opus agents into `docs/plans/` (01–13); index + this log added. Next: implement plan 01 with Sonnet agents.
 - 2026-11-27 — Plan 01 implemented by Sonnet agents in 3 steps (lib+mssql literal / dialog+preference / Workspace wiring+e2e+docs). Lead fixed two defects found by tests via the verification pass: postgres dollar-quote branch swallowed `${name}` (one-line scanner fix) and four wrong test expectations (`a:x` is correctly not a parameter). Not covered by e2e (skipped by the agent, covered by unit tests): remembered-value prefill, script, Explain and Export call sites — follow-up if regressions appear.
+- 2026-11-27 — Plan 02 implemented by Sonnet agents (lib / hex detection / PG+MSSQL fidelity → panels / blob hex + live PG integration test → ResultGrid integration → e2e+docs). Verification findings fixed by Sonnet agents: `.at()` TS target error in a test, and a spec asserting text on input values. Skipped / follow-ups: numeric-aggregate e2e (needs a mock `SELECT 12.5 …` branch), Record edit→UPDATE e2e, Value-panel edit e2e, read-only query-result e2e; SQL Server value fidelity compiled but not exercised (no SQL Server dev DB); `datetimeoffset` is normalised to UTC.
