@@ -252,6 +252,13 @@ export function tauriInitScriptSource(): string {
     let nextCb = 1;
     let idSeq = 100;
 
+    function stripSecrets(cfg) {
+      const out = { ...cfg };
+      delete out.sshPassword;
+      delete out.sslKeyPassword;
+      return out;
+    }
+
     function findConn(id) {
       return store.connections.find((c) => c.id === id) || null;
     }
@@ -302,7 +309,7 @@ export function tauriInitScriptSource(): string {
             engine: args.engine,
             isFavorite: !!args.isFavorite,
             accentColor: args.accentColor || "#2563eb",
-            config: args.config || {},
+            config: stripSecrets(args.config || {}),
             permissions: args.permissions || DEMO.permissions,
           };
           store.connections.push(c);
@@ -350,7 +357,27 @@ export function tauriInitScriptSource(): string {
           return null;
         case "read_clipboard":
           return "";
+        case "ssh_config_hosts":
+          return ["bastion", "db-prod"];
+        case "ssh_resolve_host":
+          return { hostname: "10.0.0.5", user: "deploy", port: 2222, identityFile: "/home/e2e/.ssh/id_prod", proxyJump: null };
+        case "ssh_host_fingerprint":
+          return ["SHA256:abcdEFGH (ED25519)"];
+        case "ssh_trust_host":
+          return null;
+        case "export_connections":
+          return 2;
+        case "import_connections":
+          return {
+            imported: 2,
+            skipped: [{ name: "Bad", reason: "unknown engine" }],
+            renamed: [{ from: "Demo", to: "Demo (2)" }],
+            errors: [],
+          };
         case "read_text_file":
+          if (args && /e2e-connections\\.json$/.test(String(args.path || ""))) {
+            return '{"format":"re-dbviewer-connections","version":1,"connections":[]}';
+          }
           return "id,name\\n1,Ada\\n";
         case "read_bytes_file":
           return new TextEncoder().encode("id,name\\n3,Linus\\n4,Ken\\n").buffer;
