@@ -89,6 +89,52 @@ export const REDIS_CONNECTION = {
   },
 } as const;
 
+export const MSSQL_CONNECTION = {
+  id: "conn-mssql-1",
+  name: "Demo SQL Server",
+  engine: "mssql",
+  isFavorite: false,
+  accentColor: "#0ea5e9",
+  config: { host: "127.0.0.1", port: 1433, user: "sa", database: "shop" },
+  permissions: {
+    allowSelect: true,
+    allowInsert: true,
+    allowUpdate: true,
+    allowDelete: true,
+    allowDdl: true,
+  },
+} as const;
+
+export const PG_CONNECTION = {
+  id: "conn-pg-1",
+  name: "Demo PostgreSQL",
+  engine: "postgres",
+  isFavorite: false,
+  accentColor: "#7c3aed",
+  config: { host: "127.0.0.1", port: 5432, user: "postgres", database: "app_demo" },
+  permissions: {
+    allowSelect: true,
+    allowInsert: true,
+    allowUpdate: true,
+    allowDelete: true,
+    allowDdl: true,
+  },
+} as const;
+
+/** Small estimated showplan: expensive Clustered Index Scan plus one MissingIndex group. */
+export const MSSQL_SHOWPLAN_XML =
+  '<?xml version="1.0"?><ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan" Version="1.5" Build="16.0.1000.6"><BatchSequence><Batch><Statements>' +
+  '<StmtSimple StatementText="SELECT id, total FROM dbo.orders WHERE status = 1" StatementId="1" StatementCompId="1" StatementType="SELECT" StatementSubTreeCost="4.2" StatementEstRows="500" StatementOptmLevel="FULL">' +
+  '<QueryPlan CachedPlanSize="16" CompileTime="1" CompileCPU="1" CompileMemory="128">' +
+  '<MissingIndexes><MissingIndexGroup Impact="87.3"><MissingIndex Database="[shop]" Schema="[dbo]" Table="[orders]">' +
+  '<ColumnGroup Usage="EQUALITY"><Column Name="[status]" ColumnId="3" /></ColumnGroup>' +
+  '<ColumnGroup Usage="INCLUDE"><Column Name="[total]" ColumnId="4" /></ColumnGroup>' +
+  '</MissingIndex></MissingIndexGroup></MissingIndexes>' +
+  '<RelOp NodeId="0" PhysicalOp="Clustered Index Scan" LogicalOp="Clustered Index Scan" EstimateRows="500" EstimateIO="3.5" EstimateCPU="0.7" AvgRowSize="23" EstimatedTotalSubtreeCost="4.2" TableCardinality="50000" Parallel="0" EstimateRebinds="0" EstimateRewinds="0" EstimatedExecutionMode="Row">' +
+  '<OutputList /><IndexScan Ordered="0" ScanDirection="FORWARD" ForcedIndex="0" ForceScan="0" NoExpandHint="0" Storage="RowStore"><DefinedValues />' +
+  '<Object Database="[shop]" Schema="[dbo]" Table="[orders]" Index="[PK_orders]" IndexKind="Clustered" Storage="RowStore" /></IndexScan></RelOp>' +
+  '</QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>';
+
 export const MONGO_USERS = [
   { _id: { $oid: "65a1b2c3d4e5f60718293a01" }, name: "Ada", age: 36, address: { city: "London" } },
   { _id: { $oid: "65a1b2c3d4e5f60718293a02" }, name: "Alan", age: 41, address: { city: "Manchester" } },
@@ -138,6 +184,9 @@ export function tauriInitScriptSource(): string {
   const mongoConn = JSON.stringify(MONGO_CONNECTION);
   const redisConn = JSON.stringify(REDIS_CONNECTION);
   const mongoUsers = JSON.stringify(MONGO_USERS);
+  const mssqlConn = JSON.stringify(MSSQL_CONNECTION);
+  const pgConn = JSON.stringify(PG_CONNECTION);
+  const showplanXml = JSON.stringify(MSSQL_SHOWPLAN_XML);
 
   return `(() => {
     const DEMO = ${demo};
@@ -147,6 +196,9 @@ export function tauriInitScriptSource(): string {
     const PREVIEW = ${preview};
     const MONGO = ${mongoConn};
     const REDIS = ${redisConn};
+    const MSSQL = ${mssqlConn};
+    const PGC = ${pgConn};
+    const SHOWPLAN_XML = ${showplanXml};
     const MONGO_DOCS = { "shop.users": ${mongoUsers}, "shop.orders": [] };
     const MONGO_DBS = [
       { name: "admin", sizeOnDisk: 40960, empty: false },
@@ -231,7 +283,7 @@ export function tauriInitScriptSource(): string {
     }
 
     const store = {
-      connections: [structuredClone(DEMO), structuredClone(RESTRICTED), structuredClone(MONGO), structuredClone(REDIS)],
+      connections: [structuredClone(DEMO), structuredClone(RESTRICTED), structuredClone(MONGO), structuredClone(REDIS), structuredClone(MSSQL), structuredClone(PGC)],
       redisKeys: { "user:1": "ada" },
       openIds: [],
       vaultExists: false,
@@ -402,7 +454,60 @@ export function tauriInitScriptSource(): string {
           if (/\\bFORM\\b/.test(sql)) {
             throw new Error("You have an error in your SQL syntax; check the manual near 'FORM users' at line 1");
           }
-          if (/information_schema\\.COLUMNS/.test(sql)) {
+          // Plan 09 admin-depth patterns (specific on purpose; never match plain SELECT star).
+          if (/AS blocked_by/.test(sql)) {
+            return {
+              columns: ["id", "blocked_by", "user", "state", "wait", "duration", "query"],
+              rows: [
+                ["101", "", "alice", "idle in transaction", "", "12000", "UPDATE users SET name = name WHERE id = 1"],
+                ["102", "101", "bob", "active", "Lock:transactionid", "3000", "UPDATE users SET name = 'x' WHERE id = 1"],
+              ],
+              rowsAffected: null,
+            };
+          }
+          if (/relrowsecurity/.test(sql)) {
+            return {
+              columns: ["schema", "table", "rls_enabled", "rls_forced", "policies"],
+              rows: [["public", "rls_demo", true, false, 1], ["public", "users", false, false, 0]],
+              rowsAffected: null,
+            };
+          }
+          if (/FROM pg_policies/.test(sql)) {
+            return {
+              columns: ["schema", "table", "name", "permissive", "roles", "command", "using", "with_check"],
+              rows: [["public", "rls_demo", "own_rows", "PERMISSIVE", "public", "SELECT", "(owner = CURRENT_USER)", null]],
+              rowsAffected: null,
+            };
+          }
+          if (/FROM pg_available_extensions/.test(sql)) {
+            return {
+              columns: ["name", "default_version", "installed_version", "comment"],
+              rows: [["plpgsql", "1.0", "1.0", "PL/pgSQL procedural language"], ["pg_stat_statements", "1.10", null, "track planning and execution statistics"]],
+              rowsAffected: null,
+            };
+          }
+          if (/FROM pg_extension WHERE extname = 'pg_stat_statements'/.test(sql)) {
+            return { columns: ["installed"], rows: [[0]], rowsAffected: null };
+          }
+          if (/FROM pg_stat_user_tables/.test(sql)) {
+            return {
+              columns: ["schema", "table", "live_tuples", "dead_tuples", "last_vacuum", "last_autovacuum", "last_analyze", "last_autoanalyze"],
+              rows: [
+                ["public", "users", 100, 9, null, null, null, null],
+                ["public", "orders", 500, 4, null, null, null, null],
+                ["public", "items", 900, 0, null, null, null, null],
+              ],
+              rowsAffected: null,
+            };
+          }
+          if (/sys\.dm_|sys\.server_principals|sys\.databases|msdb\./.test(sql)) {
+            return {
+              columns: ["session_id", "login_name", "host_name", "status", "query"],
+              rows: [[55, "sa", "e2e-host", "running", "SELECT 1"]],
+              rowsAffected: null,
+            };
+          }
+          if (/information_schema\.COLUMNS/.test(sql)) {
             return {
               columns: ["TABLE_NAME", "COLUMN_NAME", "DATA_TYPE"],
               rows: [["users", "id", "int"], ["users", "name", "varchar"], ["orders", "id", "int"], ["orders", "user_id", "int"]],
@@ -448,6 +553,8 @@ export function tauriInitScriptSource(): string {
           }
           return structuredClone(QUERY);
         }
+        case "mssql_showplan":
+          return [SHOWPLAN_XML];
         case "check_sql": {
           const csql = String((args && args.sql) || "");
           return /\\bFORM\\b/.test(csql)

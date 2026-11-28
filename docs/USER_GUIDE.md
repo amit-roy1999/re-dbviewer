@@ -182,7 +182,7 @@ When a query result (or Explain / script results) is showing, drag the bar betwe
 
 Click a table to open data. Use the wrench (or double-click) for structure. Footer **Structure** / **Data** switches between those tabs.
 
-Click the **connection name** in the sidebar to switch between **Objects** and **Administration** (MySQL / MariaDB / PostgreSQL). The SQL editor stays mounted while you are in Administration so it is still there when you switch back.
+Click the **connection name** in the sidebar to switch between **Objects** and **Administration** (MySQL / MariaDB / PostgreSQL / SQL Server). The SQL editor stays mounted while you are in Administration so it is still there when you switch back.
 
 **Reconnect** (File menu) closes and reopens the live session, refreshes the schema, and keeps your tabs.
 
@@ -228,7 +228,7 @@ Edit column name / type / nullability / default / PK, see the generated DDL, the
 - **Export result** (toolbar download icon → **Export data…** / File menu) — opens the Export data dialog for the current statement (see [Export data](#export-data)).
 - **Editable results** — if a `SELECT` reads a single known table (no joins / unions / grouping) and the result includes all of its primary-key columns, you can right-click a cell → **Edit cell** (needs UPDATE). The footer shows `editable (table)`. Other results are read-only.
 - **Explain** — shows the query plan without running the statement’s normal side effects (engine `EXPLAIN` / equivalent). Plan output is kept separate from Run results.
-- **Analyze** (checkbox) — when supported, uses `EXPLAIN ANALYZE` so the plan includes actual timings. Only applied for **SELECT** / **WITH** / **VALUES**; ignored for writes/DDL. Disabled on SQLite (uses `EXPLAIN QUERY PLAN` only) and on SQL Server.
+- **Analyze** (checkbox) — when supported, uses `EXPLAIN ANALYZE` so the plan includes actual timings. Only applied for **SELECT** / **WITH** / **VALUES**; ignored for writes/DDL. Disabled on SQLite (uses `EXPLAIN QUERY PLAN` only). On SQL Server, Analyze requests the **actual** plan, which **executes the query** (inside a transaction that is always rolled back; refused while you have an open transaction, SELECT-like statements only).
 - **Compare plans** — after a second Explain in the same tab, the button next to Table / Visual compares the previous and current plan: step counts and the first cost-like value (with % change).
 - **Batch edits** — on an editable result or table data grid, tick **Batch edits**: cell edits are queued (highlighted) instead of run; **Apply N changes** runs one `UPDATE` per row inside `BEGIN` / `COMMIT` (rolled back and kept queued if one fails; inside your own open transaction it does not commit). **Discard** drops them. Needs UPDATE and a primary key.
 - After Explain finishes: switch **Table** (grid of plan rows) or **Visual** (Workbench-style diagram: color-coded access boxes, join diamonds, cost top-left / rows top-right; click a node for details). Footer shows `Explain · N step(s)`.
@@ -240,7 +240,7 @@ Edit column name / type / nullability / default / PK, see the generated DDL, the
 | SQLite | `EXPLAIN QUERY PLAN` (Analyze N/A) |
 | MySQL / MariaDB | `EXPLAIN` / `EXPLAIN ANALYZE` |
 | Postgres | `EXPLAIN (FORMAT JSON)` / `EXPLAIN (ANALYZE, FORMAT JSON)` — chart flattens plan nodes |
-| SQL Server | Not supported in v1 — Explain shows an error |
+| SQL Server | Estimated plan via `SET SHOWPLAN_XML` (statement not executed); Analyze = actual plan via `SET STATISTICS XML` (executes the query, always rolled back). Table / Visual / Tree views, Compare plans, and a **missing-index note** under the plan (Copy CREATE INDEX / open in editor). Not verified against a live SQL Server yet. |
 
 One statement at a time for permission checks; use **Import SQL file** for multi-statement scripts (Settings or import flows). Empty editor shows shortcut hints.
 
@@ -422,16 +422,41 @@ Limits: on SQL Server a custom query must use `TOP` / `OFFSET` rather than a bar
 
 ## Administration
 
-Click the **connection name** in the left sidebar (MySQL / MariaDB / PostgreSQL) to toggle **Objects** ↔ **Administration**. Tools → **Server Admin** opens the same mode.
+Click the **connection name** in the left sidebar (MySQL / MariaDB / PostgreSQL / SQL Server) to toggle **Objects** ↔ **Administration**. Tools → **Server Admin** opens the same mode.
 
-Left nav mirrors MySQL Workbench:
+Left nav mirrors MySQL Workbench; it only lists views that exist for the connected engine:
+
+| View | MySQL / MariaDB | PostgreSQL | SQL Server |
+|------|:--:|:--:|:--:|
+| Server Status, Client Connections, Query Monitor, Variables, Data Export/Import, Dashboard, Wait Events, Replication, Startup/Shutdown, Options File | yes | yes | yes (Users = Logins and Roles; Variables = Server Configuration; Replication = Availability Groups) |
+| Locks / Blocking | yes | yes | yes |
+| Maintenance | yes | yes | - |
+| Row-Level Security | - | yes | - |
+| Top Queries | - | yes | - |
+| InnoDB Status | yes | - | - |
+| PG Extensions / Sequences / Matviews | - | yes | - |
+| Databases and Files, Agent Jobs, Index Usage and Missing Indexes | - | - | yes |
+| Server Logs, Performance Reports, Performance Schema Setup | yes | yes | - |
+
+Newer views (SQL Server support is **not verified against a live server**):
+
+- **Maintenance** (MySQL/MariaDB/PostgreSQL): pick tables and run ANALYZE / OPTIMIZE / CHECK (MySQL) or VACUUM / ANALYZE (PostgreSQL) with a real `i/n` progress bar and **Cancel**; per-table results are shown.
+- **Row-Level Security** (PostgreSQL): list tables with RLS state and their policies; enable/disable RLS, create, edit and drop policies (each confirms with the exact SQL).
+- **Locks / Blocking** (MySQL/MariaDB/PostgreSQL/SQL Server): blocking tree of waiting vs blocking sessions with **Kill**.
+- **Top Queries** (PostgreSQL): `pg_stat_statements` ranking; if the extension is missing an install hint and **Install** button (needs `shared_preload_libraries`) are shown.
+- **InnoDB Status** (MySQL/MariaDB): `SHOW ENGINE INNODB STATUS`.
+- **Users and Privileges → Grant wizard** (PostgreSQL, MySQL/MariaDB; not SQL Server): build GRANT statements and preview the SQL before running.
+- **PG Extensions** tab also has **Available** (install / update / drop) and **Tablespaces** tabs.
+- **SQL Server views:** Databases and Files, Agent Jobs (read-only), Index Usage and Missing Indexes, Locks, Query Monitor. Auto-refresh on live views. Server DMVs need `VIEW SERVER STATE` (SQL Server 2019 and earlier) or `VIEW SERVER PERFORMANCE STATE` (2022+); without it the section shows the error plus this hint instead of a blank page. Agent Jobs needs SQL Server Agent running and `SQLAgentReaderRole` in `msdb`; otherwise the section says it is unavailable.
+
+Sections:
 
 - **Management:** Server Status (dashboard), Client Connections (+ Kill), **Query Monitor** (live non-idle queries from other clients + Recent/top statement stats; type filters; auto-refresh on Running; Kill needs DDL), Users and Privileges (Grants / **Revoke all** / **Role tree** / New / Drop), Status and System Variables, Data Export, Data Import/Restore, **PG Extensions / Sequences / Matviews** (PostgreSQL: installed extensions + sequence/matview lists; Entities tree also shows `matview` / `sequence` kinds)
 - **Performance:** Dashboard, Performance Reports, **Wait Events**, **Replication / Topology** (replica/master or `pg_stat_replication`), Performance Schema Setup
 - **Instance:** Startup / Shutdown (info stub — OS service control is out of reach over SQL), Server Logs, Options File (info stub)
 - **Performance:** Dashboard, Performance Reports, Performance Schema Setup (read-only)
 
-Kill, Drop and New user need the DDL permission; the account this connection uses cannot be dropped from here. Query Monitor’s **Recent / top** tab needs MySQL `performance_schema` digests or PostgreSQL `pg_stat_statements`.
+Kill (including SQL Server), Drop, New user, Maintenance, RLS changes, Top Queries install and the Grant wizard need the DDL permission (enforced in the UI and the backend; `pg_terminate_backend` is refused without DDL); the account this connection uses cannot be dropped from here. Query Monitor’s **Recent / top** tab needs MySQL `performance_schema` digests or PostgreSQL `pg_stat_statements`.
 
 ## Tools
 

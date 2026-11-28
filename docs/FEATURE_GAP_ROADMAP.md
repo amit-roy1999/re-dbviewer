@@ -77,3 +77,14 @@ MongoDB and Redis get native equivalents of the SQL features (see [USER_GUIDE.md
 | N1.10 | MongoDB search data + command palette entries | done |
 | N1.11 | MongoDB sharding admin, change streams, GridFS files, CSFLE | todo |
 | N2 | Redis support (connect, SCAN, string edit, console) | done |
+
+## Plan 09 (SQL Server explain + admin depth)
+
+| ID | Feature | Status |
+|----|---------|--------|
+| 09.1 | SQL Server estimated/actual plan (showplan XML), missing-index note, Compare plans | done (not verified on live server) |
+| 09.2 | SQL Server Administration (status, connections, locks, query monitor, databases/files, Agent jobs, indexes) | done (not verified on live server) |
+| 09.3 | PG/MySQL Maintenance with progress, Locks, InnoDB status | done |
+| 09.4 | PG Row-Level Security, Top Queries, available extensions, tablespaces | done |
+| 09.5 | Grant wizard (PG, MySQL/MariaDB) | done |
+| 09.6 | MSSQL logins/roles create/drop, job control, Query Store, `.sqlplan` save, MSSQL grant wizard | todo |

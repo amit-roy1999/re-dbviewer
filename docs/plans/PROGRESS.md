@@ -10,7 +10,7 @@ Legend: Planned · In progress · Done · Blocked · Deferred. Verification = ts
 | 05 Editor intelligence | **Done** | 2026-11-27 | 2026-11-28 | 4a983ff, 687c45a, d54abb0 | tsc clean · vitest 582 · build · cargo 84 + live PG/MySQL `check_sql` tests · e2e 118/118 (6 new) |
 | 06 Grid virtualization & streaming | Planned | | | | |
 | 04 Redis depth | Planned | | | | |
-| 09 SQL Server & Postgres depth | Planned | | | | |
+| 09 SQL Server & Postgres depth | **Done** (MSSQL unverified live) | 2026-11-28 | 2026-11-28 | 648ee54, ad5e25f, 573b854 | tsc clean · vitest 674 · build · cargo 136 · e2e 132/132 (7 new) · live PG/MySQL: all admin read queries, VACUUM/REINDEX/policy DDL, ANALYZE/OPTIMIZE/CHECK. SQL Server showplan + admin DMVs NOT run on a real server (no container) — follow-up: test with mcr.microsoft.com/mssql/server:2022 |
 | 08 Connectivity & security | **Done** | 2026-11-28 | 2026-11-28 | 2696055, a1414fc, 135bc1f | tsc clean · vitest 603 · build · cargo 133 + live PG/MySQL/Mongo/Redis · e2e 125/125 (7 new) · live `pg_password_it` (spaces/quotes/backslash/`x sslmode=disable` passwords) |
 | 07 Scheduler & Git | Planned | | | | |
 | 10 AI assistant | Planned | | | | |
