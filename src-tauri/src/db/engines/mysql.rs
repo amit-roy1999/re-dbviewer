@@ -388,7 +388,7 @@ fn format_mysql_time(neg: bool, days: u32, h: u8, min: u8, s: u8, micros: u32) -
     }
 }
 
-fn mysql_row_to_json(row: &Row, ncols: usize) -> Vec<serde_json::Value> {
+pub(crate) fn mysql_row_to_json(row: &Row, ncols: usize) -> Vec<serde_json::Value> {
     (0..ncols)
         .map(|i| mysql_value_to_json(row.as_ref(i).unwrap_or(&Value::NULL)))
         .collect()

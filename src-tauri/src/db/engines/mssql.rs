@@ -420,7 +420,7 @@ async fn run_query(client: &mut MssqlClient, sql: &str) -> Result<QueryResult, S
     })
 }
 
-fn mssql_row_to_json(row: &Row, ncols: usize) -> Vec<serde_json::Value> {
+pub(crate) fn mssql_row_to_json(row: &Row, ncols: usize) -> Vec<serde_json::Value> {
     use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, SecondsFormat, Utc};
     use serde_json::Value;
     // `try_get` (not `get`) so a type mismatch falls through instead of panicking.

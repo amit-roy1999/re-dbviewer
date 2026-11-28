@@ -6,6 +6,11 @@ describe("explainSql", () => {
     expect(isReadSql("SELECT 1")).toBe(true);
     expect(isReadSql("WITH x AS (SELECT 1) SELECT * FROM x")).toBe(true);
     expect(isReadSql("DELETE FROM t")).toBe(false);
+    expect(isReadSql("-- note\nSELECT 1")).toBe(true);
+    expect(isReadSql("-- a\n/* b */\n-- c\nWITH x AS (SELECT 1) SELECT 1")).toBe(true);
+    expect(isReadSql("-- select\nDELETE FROM t")).toBe(false);
+    expect(isReadSql("DELETE FROM t WHERE a = '-- x' ")).toBe(false);
+    expect(isReadSql("-- only a comment")).toBe(false);
   });
 
   it("builds engine explain SQL", () => {

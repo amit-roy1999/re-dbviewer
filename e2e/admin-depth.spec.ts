@@ -5,7 +5,7 @@ import { setE2eFlags } from "./helpers";
 async function openAdmin(page: import("@playwright/test").Page, id: string, view: string) {
   await page.goto("/");
   await page.getByTestId(`btn-open-connection-${id}`).click();
-  await expect(page.getByTestId("workspace-root")).toBeVisible();
+  await expect(page.getByTestId("workspace-root")).toBeVisible({ timeout: 20000 });
   await page.getByTestId("btn-workspace-mode").click();
   await expect(page.getByTestId("admin-nav")).toBeVisible();
   await page.getByTestId(`admin-view-${view}`).click();

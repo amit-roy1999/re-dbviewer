@@ -19,6 +19,10 @@ export type AppPreferences = {
   queryTimeoutSec: number;
   /** Detect :name and ${name} query parameters in SQL. */
   queryParams: boolean;
+  /** Stream SQL results into the grid instead of fetching them in one shot. */
+  streamResults: boolean;
+  /** Max rows kept in the grid for streamed / appended results. */
+  resultRowCap: number;
 };
 
 const KEY = "re-dbviewer:preferences";
@@ -36,6 +40,8 @@ export const DEFAULT_PREFS: AppPreferences = {
   backupIntervalHours: 0,
   queryTimeoutSec: 60,
   queryParams: true,
+  streamResults: false,
+  resultRowCap: 100_000,
 };
 
 export const UI_ZOOM_MIN = 50;

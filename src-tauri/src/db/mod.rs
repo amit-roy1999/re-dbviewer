@@ -7,6 +7,7 @@ mod permissions;
 pub mod secrets;
 pub mod vault;
 mod session;
+pub mod stream;
 mod transfer;
 pub mod tunnel;
 mod types;

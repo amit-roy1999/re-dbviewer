@@ -303,6 +303,44 @@ export function tauriInitScriptSource(): string {
     const callbacks = new Map();
     let nextCb = 1;
     let idSeq = 100;
+    let streamCancelled = false;
+
+    // Drives a Tauri Channel: callbacks.get(id) is the wrapper built by Channel (expects {index, message}).
+    async function runStream(args, flags) {
+      streamCancelled = false;
+      const send = (i, message) => {
+        const cb = callbacks.get(args.onEvent.id);
+        if (cb) cb.callback({ index: i, message });
+      };
+      const total = Number(flags.bigRows || 50000);
+      const max = Number(args.maxRows || total);
+      const want = Math.min(total, max);
+      const cols = ["id", "name", "c3", "c4", "c5", "c6"];
+      send(0, { kind: "columns", columns: cols });
+      let idx = 1;
+      let sent = 0;
+      while (sent < want && !streamCancelled) {
+        const n = Math.min(2000, want - sent);
+        const rows = Array.from({ length: n }, (_, i) => {
+          const k = sent + i + 1;
+          return [k, "name" + k, k * 2, "x" + k, k % 7, "y"];
+        });
+        send(idx, { kind: "rows", seq: idx - 1, rows });
+        idx++;
+        sent += n;
+        if (flags.slowStream) await new Promise((r) => setTimeout(r, Number(flags.slowStream)));
+        else await new Promise((r) => setTimeout(r, 0));
+      }
+      const cb = callbacks.get(args.onEvent.id);
+      if (cb) cb.callback({ index: idx, end: true });
+      return {
+        rows: sent,
+        truncated: !streamCancelled && want < total,
+        cancelled: streamCancelled,
+        rowsAffected: null,
+        error: null,
+      };
+    }
 
     function stripSecrets(cfg) {
       const out = { ...cfg };
@@ -446,8 +484,24 @@ export function tauriInitScriptSource(): string {
             foreignKeys: [],
             indexes: [],
           };
-        case "preview_table":
+        case "preview_table": {
+          const total = Number(flags.bigPreview || 0);
+          if (total > 0) {
+            const off = Number(args.offset || 0);
+            const n = Math.max(0, Math.min(Number(args.limit || 100), total - off));
+            return {
+              columns: ["id", "name"],
+              rows: Array.from({ length: n }, (_, i) => [off + i + 1, "row" + (off + i + 1)]),
+              rowsAffected: null,
+            };
+          }
           return structuredClone(PREVIEW);
+        }
+        case "stream_ack":
+          return null;
+        case "cancel_query":
+          streamCancelled = true;
+          return "Interrupted (e2e mock)";
         case "run_sql": {
           if (flags.failRunSql) throw new Error("e2e: run_sql failed");
           const sql = String((args && args.sql) || "");
@@ -579,8 +633,6 @@ export function tauriInitScriptSource(): string {
         case "test_connection":
           if (flags.failTestConnection) throw new Error("e2e: test failed");
           return "ok";
-        case "cancel_query":
-          return "Interrupted (e2e mock)";
         case "vault_status":
           return {
             exists: !!store.vaultExists,
@@ -804,6 +856,11 @@ export function tauriInitScriptSource(): string {
       invoke: async (cmd, args) => {
         const slow = window.__E2E__ && window.__E2E__.flags && window.__E2E__.flags.slowRunSql;
         if (cmd === "run_sql" && slow) await new Promise((r) => setTimeout(r, Number(slow)));
+        if (cmd === "run_sql_stream") {
+          const e2e = window.__E2E__;
+          e2e.lastInvokes.push({ cmd, args: { ...args, onEvent: undefined } });
+          return runStream(args, e2e.flags || {});
+        }
         return handleInvoke(cmd, args || {});
       },
       transformCallback: (callback, once) => {

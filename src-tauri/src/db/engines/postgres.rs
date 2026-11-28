@@ -356,7 +356,7 @@ fn format_db_error(message: &str, detail: Option<&str>) -> String {
 }
 
 /// Server message/detail plus the original-query error position, if any.
-fn pg_err(e: tokio_postgres::Error) -> String {
+pub(crate) fn pg_err(e: tokio_postgres::Error) -> String {
     match e.as_db_error() {
         Some(d) => {
             let pos = match d.position() {
@@ -426,7 +426,7 @@ async fn run_query(client: &tokio_postgres::Client, sql: &str) -> Result<QueryRe
     })
 }
 
-fn row_to_json(row: &Row) -> Vec<serde_json::Value> {
+pub(crate) fn row_to_json(row: &Row) -> Vec<serde_json::Value> {
     let mut vals = Vec::with_capacity(row.len());
     for i in 0..row.len() {
         vals.push(pg_value(row, i));

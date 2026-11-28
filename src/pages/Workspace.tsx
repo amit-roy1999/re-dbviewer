@@ -183,6 +183,8 @@ import {
   usePreferences,
   type AppPreferences,
 } from "@/lib/preferences";
+import { runSqlStream } from "@/lib/sqlStream";
+import { isSqlEngine } from "@/lib/engineCaps";
 import { isDestructiveSql, isSafeModeConfirmSql } from "@/lib/destructiveSql";
 import {
   ROUTINES_SQL,
@@ -321,6 +323,8 @@ type DataTab = {
   offset: number;
   filters: TableFilter[];
   sort: TableSort | null;
+  /** Rows appended beyond the first page by "load more". */
+  loaded?: number;
 };
 type StructureTab = {
   kind: "structure";
@@ -397,6 +401,14 @@ type QState = {
   /** Per-statement results from "Run script" (null for single runs). */
   script: StatementResult[] | null;
   scriptIdx: number;
+  /** Streaming state of the last single-statement run (null = legacy path). */
+  stream: {
+    fetched: number;
+    done: boolean;
+    truncated: boolean;
+    cancelled: boolean;
+    error: string | null;
+  } | null;
 };
 
 const EMPTY_Q: QState = {
@@ -410,9 +422,32 @@ const EMPTY_Q: QState = {
   editMeta: null,
   script: null,
   scriptIdx: 0,
+  stream: null,
 };
 
-const PAGE_SIZES = [25, 50, 100, 200, 500];
+const PAGE_SIZES = [25, 50, 100, 200, 500, 1000, 5000];
+
+function StreamBanner({ s }: { s: NonNullable<QState["stream"]> }) {
+  const n = s.fetched.toLocaleString();
+  const text = s.error
+    ? `Stream failed after ${n} rows: ${s.error}`
+    : s.cancelled
+      ? `Stopped — ${n} rows loaded`
+      : s.truncated
+        ? `Showing first ${n} rows (row limit reached)`
+        : !s.done
+          ? `Streaming… ${n} rows`
+          : null;
+  if (!text) return null;
+  return (
+    <div
+      role="status"
+      className={`shrink-0 border-b border-border px-3 py-1 text-xs ${s.error ? "text-destructive" : "text-muted-foreground"}`}
+    >
+      {text}
+    </div>
+  );
+}
 
 const OPS: { id: FilterOp; label: string }[] = [
   { id: "eq", label: "equals" },
@@ -524,6 +559,8 @@ export default function Workspace({
   );
   const [queries, setQueries] = useState<Record<string, QState>>({});
   const [dataResult, setDataResult] = useState<QueryResult | null>(null);
+const [loadingMore, setLoadingMore] = useState(false);
+const [dataExhausted, setDataExhausted] = useState(false);
   const [busyAction, setBusyAction] = useState<
     "run" | "explain" | "script" | null
   >(null);
@@ -1463,6 +1500,41 @@ export default function Workspace({
     }
   }
 
+  async function loadMore() {
+    const tab = tabs.find((t) => t.id === active);
+    if (tab?.kind !== "data" || !dataResult || busy || loadingMore || dataExhausted) return;
+    const cap = loadPreferences().resultRowCap;
+    if (dataResult.rows.length >= cap) return;
+    setLoadingMore(true);
+    try {
+      const res = await invoke<QueryResult>("preview_table", {
+        table: tab.table,
+        limit: pageSize,
+        offset: tab.offset + dataResult.rows.length,
+        filters: tab.filters,
+        sort: tab.sort,
+      });
+      if (res.rows.length < pageSize || dataResult.rows.length + res.rows.length >= cap)
+        setDataExhausted(true);
+      setDataResult((prev) =>
+        prev && prev.columns === dataResult.columns
+          ? { ...prev, rows: prev.rows.concat(res.rows) }
+          : prev,
+      );
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.id === tab.id && t.kind === "data"
+            ? { ...t, loaded: (t.loaded ?? 0) + res.rows.length }
+            : t,
+        ),
+      );
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
   async function loadTable(
     table: string,
     offset: number,
@@ -1481,10 +1553,11 @@ export default function Workspace({
         sort,
       });
       setDataResult(res);
+      setDataExhausted(res.rows.length < limit);
       setTabs((prev) =>
         prev.map((t) =>
           t.kind === "data" && t.table === table
-            ? { ...t, offset, filters, sort }
+            ? { ...t, offset, filters, sort, loaded: 0 }
             : t,
         ),
       );
@@ -2009,11 +2082,55 @@ export default function Workspace({
     const t0 = performance.now();
     const runRange = editorRangeFor(id, stmt);
     try {
-      const res = await invoke<QueryResult>("run_sql", { sql: stmt });
+      const sp = loadPreferences();
+      let res: QueryResult;
+      let streamInfo: QState["stream"] = null;
+      if (sp.streamResults && isSqlEngine(engine) && isReadSql(stmt)) {
+        const rows: unknown[][] = [];
+        let columns: string[] = [];
+        const view = (): QueryResult => ({ columns, rows, rowsAffected: null });
+        const h = runSqlStream({
+          sql: stmt,
+          connectionId: connection.id,
+          maxRows: sp.resultRowCap,
+          onColumns: (c) => {
+            columns = c;
+          },
+          onRows: (batch, total) => {
+            if (isCancelled(token)) return;
+            for (const r of batch) rows.push(r);
+            setQ(id, {
+              result: view(),
+              explainResult: null,
+              script: null,
+              scriptIdx: 0,
+              lastSql: stmt,
+              editMeta: knownMeta ?? null,
+              stream: { fetched: total, done: false, truncated: false, cancelled: false, error: null },
+            });
+          },
+        });
+        const sum = await h.done;
+        streamInfo = {
+          fetched: sum.rows,
+          done: true,
+          truncated: sum.truncated,
+          cancelled: sum.cancelled,
+          error: sum.error,
+        };
+        res = { columns, rows, rowsAffected: sum.rowsAffected };
+        if (isCancelled(token)) {
+          setQ(id, { result: res, stream: { ...streamInfo, cancelled: true } });
+          return false;
+        }
+      } else {
+        res = await invoke<QueryResult>("run_sql", { sql: stmt });
+      }
       if (isCancelled(token)) return false;
       editorRef.current?.dispatch({ effects: setRunDiagnostics.of([]) });
       const ms = Math.round(performance.now() - t0);
       setQ(id, {
+        stream: streamInfo,
         result: res,
         explainResult: null,
         script: null,
@@ -2030,7 +2147,7 @@ export default function Workspace({
           message:
             res.rowsAffected != null
               ? `${res.rowsAffected} affected`
-              : `${res.rows.length} rows`,
+              : `${res.rows.length} rows${streamInfo?.truncated ? " (limit)" : ""}`,
         }),
       );
       logLine(
@@ -4974,6 +5091,7 @@ export default function Workspace({
                 ) : (
                   <ResultGrid
                     result={q.result}
+                    banner={q.stream ? <StreamBanner s={q.stream} /> : undefined}
                     exportContext={{
                       table: q.editMeta?.table ?? "table_name",
                       engine,
@@ -5240,6 +5358,19 @@ export default function Workspace({
                   <ResultGrid
                     key={`data-grid:${activeTab.table}`}
                     result={findView.result}
+                    onLoadMore={
+                      dataExhausted
+                        ? undefined
+                        : () => void loadMore()
+                    }
+                    loadingMore={loadingMore}
+                    banner={
+                      dataExhausted && (activeTab.loaded ?? 0) > 0 ? (
+                        <div className="shrink-0 border-b border-border px-3 py-1 text-xs text-muted-foreground">
+                          {`All ${(dataResult?.rows.length ?? 0).toLocaleString()} loaded rows shown`}
+                        </div>
+                      ) : undefined
+                    }
                     onLoadUnique={(column) =>
                       loadUnique(activeTab.table, activeTab.filters, column)
                     }
@@ -5761,7 +5892,7 @@ export default function Workspace({
                 size="sm"
                 variant="ghost"
                 className="h-6 w-6 p-0"
-                disabled={busy || (dataResult?.rows.length ?? 0) < pageSize}
+                disabled={busy || (activeTab.loaded ?? 0) > 0 || (dataResult?.rows.length ?? 0) < pageSize}
                 onClick={() =>
                   updateActiveData({ offset: activeTab.offset + pageSize })
                 }

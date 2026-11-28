@@ -1,6 +1,7 @@
 import { IconTip } from "@/components/ui/tooltip";
 import type { ComponentProps, KeyboardEvent as ReactKeyboardEvent } from "react";
-import { Fragment, memo, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useWindowedRows } from "@/lib/useWindowedRows";
 import {
   ArrowDown,
   ArrowUp,
@@ -111,7 +112,17 @@ type Props = {
   onResetLayout?: () => void;
   onFilterColumn?: (column: string) => void;
   onSetNull?: (rowIndex: number, column: string) => void;
+  /** Renders a sentinel row after the last row; called once per `result.rows.length` when it scrolls into view. */
+  onLoadMore?: () => void;
+  loadingMore?: boolean;
+  /** Status banner (truncation / stream state) rendered above the table. */
+  banner?: ReactNode;
 };
+
+/** Results longer than this render only the visible rows. */
+const VIRTUALIZE_AT = 200;
+const ROW_H = 28;
+const PEEK_H = 120;
 
 const MENU_ITEM =
   "flex w-full items-center rounded px-2 py-1.5 text-left text-xs hover:bg-muted";
@@ -219,6 +230,14 @@ function Label({ type, ...props }: ComponentProps<"span"> & { type?: "button" })
   return type ? <button type="button" {...(props as ComponentProps<"button">)} /> : <span {...props} />;
 }
 
+function SpacerRow({ height, span }: { height: number; span: number }) {
+  return (
+    <tr aria-hidden="true" style={{ height }}>
+      <td colSpan={span} style={{ height, padding: 0, border: 0 }} />
+    </tr>
+  );
+}
+
 function ResultGridInner({
   result,
   columnsMeta,
@@ -248,6 +267,9 @@ function ResultGridInner({
   onResetLayout,
   onFilterColumn,
   onSetNull,
+  onLoadMore,
+  loadingMore = false,
+  banner,
 }: Props) {
   const allCols = result.columns.map((name, index) => ({ name, index }));
   const cols = allCols.filter((c) => !hiddenColumns.includes(c.name));
@@ -284,6 +306,51 @@ function ResultGridInner({
   const [panel, setPanel] = useState<GridPanelState>(readPanel);
   const [panelW, setPanelW] = useState(readPanelW);
   const editRef = useRef<CellEditState | null>(null);
+
+  const enabled = nRows > VIRTUALIZE_AT;
+  const [peekH, setPeekH] = useState(PEEK_H);
+  const [peekEl, setPeekEl] = useState<HTMLElement | null>(null);
+  const [fkPeek, setFkPeek] = useState<FkPeekState | null>(null);
+  const win = useWindowedRows({
+    count: nRows,
+    rowHeight: ROW_H,
+    scrollRef: containerRef,
+    enabled,
+    extra: fkPeek && fkPeek.rowIndex < nRows ? { afterIndex: fkPeek.rowIndex, height: peekH } : null,
+  });
+  const selected = useMemo(() => new Set(selectedRowIndexes), [selectedRowIndexes]);
+  useEffect(() => {
+    if (!peekEl || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setPeekH(peekEl.offsetHeight || PEEK_H));
+    ro.observe(peekEl);
+    return () => ro.disconnect();
+  }, [peekEl]);
+  // Draft row sits after the last row: bring it into the window.
+  const hasDraft = !!draftRow;
+  useEffect(() => {
+    if (hasDraft && enabled) win.scrollToIndex(nRows);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when a draft starts
+  }, [hasDraft]);
+  // Load-more sentinel: fire once per row count.
+  const [sentinel, setSentinel] = useState<HTMLElement | null>(null);
+  const firedFor = useRef(-1);
+  const loadMoreRef = useRef(onLoadMore);
+  loadMoreRef.current = onLoadMore;
+  useEffect(() => {
+    if (!sentinel || loadingMore || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting) && firedFor.current !== nRows) {
+          firedFor.current = nRows;
+          loadMoreRef.current?.();
+        }
+      },
+      { root: containerRef.current },
+    );
+    io.observe(sentinel);
+    return () => io.disconnect();
+  }, [sentinel, nRows, loadingMore]);
+  const sentinelRef = useCallback((el: HTMLElement | null) => setSentinel(el), []);
 
   /** Single place that changes the range; syncs the row selection used by Delete / Copy rows. */
   const commitRange = (next: GridRange | null, rows = false) => {
@@ -329,8 +396,12 @@ function ResultGridInner({
   const stats = multi && sub ? rangeStats(sub) : null;
   const selLabel = rb ? `${rb.r1 - rb.r0 + 1}×${rb.c1 - rb.c0 + 1}` : null;
 
-  /** The only place that scrolls a cell into view; plan 06 replaces the body with the virtualizer. */
+  /** The only place that scrolls a cell into view; off-window rows are jumped to via the virtualizer. */
   const scrollToCell = (pos: CellPos) => {
+    if (enabled && (pos.row < win.start || pos.row >= win.end)) {
+      win.scrollToIndex(Math.max(0, pos.row - 1)); // -1: keep the row clear of the sticky header
+      return;
+    }
     containerRef.current
       ?.querySelector(`[data-row="${pos.row}"][data-col="${pos.col}"]`)
       ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
@@ -392,7 +463,6 @@ function ResultGridInner({
     setContextMenu(null);
   };
   const [uniqueDlg, setUniqueDlg] = useState<{ column: string } | null>(null);
-  const [fkPeek, setFkPeek] = useState<FkPeekState | null>(null);
   const peekGen = useRef(0);
   const peekScope = exportContext?.table ?? "";
 
@@ -461,7 +531,7 @@ function ResultGridInner({
     onSelectionChange?.(deduped);
   };
 
-  const isSelected = (rowIndex: number) => selectedRowIndexes.includes(rowIndex);
+  const isSelected = (rowIndex: number) => selected.has(rowIndex);
 
   const handleRowSelect = (
     rowIndex: number,
@@ -511,6 +581,15 @@ function ResultGridInner({
       document.removeEventListener("keydown", onKey);
     };
   }, [menuOpen]);
+
+  // A virtualized row that scrolls out unmounts its input: commit like a blur would.
+  const editRow = editingCell?.rowIndex;
+  useEffect(() => {
+    if (enabled && editRow !== undefined && (editRow < win.start || editRow >= win.end)) {
+      commitCellValue(editRef.current?.value ?? "");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- react to the window moving
+  }, [win.start, win.end, editRow, enabled]);
 
   const handleCopy = (text: string) => {
     if (!text) return;
@@ -691,6 +770,11 @@ function ResultGridInner({
 
   return (
     <div data-testid="result-grid" className="flex min-h-0 flex-1 flex-col">
+    {banner ? (
+      <div data-testid="result-banner" className="shrink-0 border-b border-border bg-muted/40 px-3 py-1 text-xs text-muted-foreground">
+        {banner}
+      </div>
+    ) : null}
     <div className="flex min-h-0 flex-1">
     <div
       ref={containerRef}
@@ -699,6 +783,7 @@ function ResultGridInner({
       aria-rowcount={nRows + 1}
       aria-colcount={nCols + 1}
       onKeyDown={handleKeyDown}
+      onScroll={enabled ? win.onScroll : undefined}
       className="min-h-0 min-w-0 flex-1 scroll-pt-8 overflow-auto focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
     >
       <Table
@@ -812,7 +897,9 @@ function ResultGridInner({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {result.rows.map((row, i) => {
+          {enabled && win.padTop > 0 ? <SpacerRow height={win.padTop} span={cols.length + 1} /> : null}
+          {(enabled ? result.rows.slice(win.start, win.end) : result.rows).map((row, k) => {
+            const i = enabled ? win.start + k : k;
             // Whole-row highlight only for row-mode selection (via #) or externally controlled selection.
             const isActive = isSelected(i) && (rowMode || !eff);
             return (
@@ -820,7 +907,7 @@ function ResultGridInner({
               <TableRow
                 aria-selected={isActive}
                 className={cn(
-                  "select-none hover:bg-muted/40",
+                  "h-7 select-none hover:bg-muted/40",
                   isActive && "bg-primary/15 hover:bg-primary/20",
                 )}
                 onContextMenu={(e) => {
@@ -866,7 +953,7 @@ function ResultGridInner({
                     aria-selected={isCur}
                     style={wStyle(c.name)}
                     className={cn(
-                      "group/fk relative max-w-80 overflow-hidden text-ellipsis whitespace-nowrap border-b border-border/60 px-3 py-1.5 font-mono text-xs",
+                      "group/fk relative max-w-80 overflow-hidden text-ellipsis whitespace-nowrap border-b border-border/60 px-3 py-1 font-mono text-xs",
                       (isActive || inSel) && "bg-primary/15",
                       isCur && "ring-1 ring-inset ring-primary",
                       queued !== undefined && "bg-amber-500/25",
@@ -907,7 +994,7 @@ function ResultGridInner({
                     {isEditing ? (
                       <input
                         autoFocus
-                        className="h-7 w-full rounded border border-border bg-background px-2 font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                        className="-my-1 h-[26px] w-full rounded border border-border bg-background px-2 font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                         value={editingCell.value}
                         onChange={(e) =>
                           setEdit(
@@ -980,6 +1067,7 @@ function ResultGridInner({
               </TableRow>
               {fkPeek?.rowIndex === i ? (
                 <TableRow
+                  ref={setPeekEl}
                   data-testid="fk-peek-row"
                   className="bg-muted/40 hover:bg-muted/40"
                 >
@@ -1059,6 +1147,14 @@ function ResultGridInner({
               </Fragment>
             );
           })}
+          {enabled && win.padBottom > 0 ? <SpacerRow height={win.padBottom} span={cols.length + 1} /> : null}
+          {onLoadMore && nRows > 0 ? (
+            <TableRow ref={sentinelRef} data-testid="load-more-sentinel" className="h-7 hover:bg-transparent">
+              <TableCell colSpan={cols.length + 1} className="px-3 py-1 text-center text-xs text-muted-foreground">
+                {loadingMore ? "Loading more…" : ""}
+              </TableCell>
+            </TableRow>
+          ) : null}
           {draftRow ? (
             <TableRow className="bg-muted/30">
               <TableCell className="w-10 border-b border-border/60 px-1 text-center">

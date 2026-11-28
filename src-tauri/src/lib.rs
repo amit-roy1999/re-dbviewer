@@ -493,6 +493,36 @@ fn run_sql(
 }
 
 #[tauri::command]
+async fn run_sql_stream(
+    app: tauri::AppHandle,
+    sql: String,
+    connection_id: Option<String>,
+    stream_id: String,
+    max_rows: u32,
+    max_bytes: Option<u64>,
+    chunk_rows: Option<u32>,
+    on_event: tauri::ipc::Channel<db::stream::StreamEvent>,
+) -> Result<db::stream::StreamSummary, String> {
+    let lim = db::stream::Limits::clamped(
+        max_rows,
+        max_bytes.unwrap_or(64 << 20),
+        chunk_rows.unwrap_or(2_000),
+    );
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<AppState>().session.run_sql_stream_on(connection_id.as_deref(), &sql, &stream_id, lim, |e| {
+            on_event.send(e).map_err(|e| e.to_string())
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn stream_ack(stream_id: String, seq: u32) -> Result<(), String> {
+    db::stream::ack(&stream_id, seq)
+}
+
+#[tauri::command]
 fn mssql_showplan(
     state: State<'_, AppState>,
     sql: String,
@@ -677,6 +707,8 @@ pub fn run() {
             describe_table,
             preview_table,
             run_sql,
+            run_sql_stream,
+            stream_ack,
             mssql_showplan,
             check_sql,
             cancel_query,

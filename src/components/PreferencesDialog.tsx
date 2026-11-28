@@ -18,6 +18,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { Switch } from "@/components/ui/switch";
 
 type Props = {
@@ -222,6 +223,37 @@ export function PreferencesDialog({ open, onClose, onSaved }: Props) {
               onCheckedChange={(c) => setPrefs((p) => ({ ...p, queryParams: c }))}
             />
           </div>
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <label htmlFor="pref-stream-results">Stream query results</label>
+              <p className="text-xs text-muted-foreground">
+                Show rows as they arrive (SQL engines). Off uses the classic
+                one-shot fetch.
+              </p>
+            </div>
+            <Switch
+              id="pref-stream-results"
+              checked={prefs.streamResults}
+              onCheckedChange={(c) => setPrefs((p) => ({ ...p, streamResults: c }))}
+            />
+          </div>
+          <label className="flex items-center justify-between gap-3">
+            <span>Result row cap</span>
+            <NativeSelect
+              id="pref-result-row-cap"
+              className="h-7 w-28"
+              value={String(prefs.resultRowCap)}
+              onChange={(e) =>
+                setPrefs((p) => ({ ...p, resultRowCap: Number(e.target.value) }))
+              }
+            >
+              {[10_000, 50_000, 100_000, 250_000, 1_000_000].map((n) => (
+                <option key={n} value={n}>
+                  {n.toLocaleString("en-US")}
+                </option>
+              ))}
+            </NativeSelect>
+          </label>
           <div className="border-t border-border pt-3">
             <div className="mb-1 font-medium text-foreground">Diagnostics</div>
             <p className="mb-2 text-xs text-muted-foreground">

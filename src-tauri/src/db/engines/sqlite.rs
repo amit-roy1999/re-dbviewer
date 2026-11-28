@@ -210,7 +210,7 @@ pub fn run_sql(db: &Connection, sql: &str) -> Result<QueryResult, String> {
     }
 }
 
-fn value_to_json(v: ValueRef<'_>) -> serde_json::Value {
+pub(crate) fn value_to_json(v: ValueRef<'_>) -> serde_json::Value {
     match v {
         ValueRef::Null => serde_json::Value::Null,
         ValueRef::Integer(i) => serde_json::json!(i),

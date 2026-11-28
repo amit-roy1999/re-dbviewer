@@ -4,7 +4,7 @@ import { mssqlPlanRows } from "@/lib/mssqlShowplan";
 /** True when the statement is a read that is safe for EXPLAIN ANALYZE. */
 export function isReadSql(sql: string): boolean {
   const trimmed = sql.trim().replace(/;+\s*$/, "");
-  const lower = trimmed.replace(/^\/\*[\s\S]*?\*\//, "").trimStart().toLowerCase();
+  const lower = trimmed.replace(/^(?:\s*(?:\/\*[\s\S]*?\*\/|--[^\n]*(?:\n|$)))+/, "").trimStart().toLowerCase();
   return (
     lower.startsWith("select") ||
     lower.startsWith("with") ||

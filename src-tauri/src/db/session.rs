@@ -10,7 +10,8 @@ use super::transfer::{
     rows_to_csv, rows_to_inserts, split_sql_statements, synthesize_create,
     EXPORT_CHUNK, EXPORT_ROW_CAP, IMPORT_BYTES_CAP,
 };
-use super::types::{QueryResult, SchemaNode, TableDetails, TableFilter, TableSort};
+use super::stream::{self, StreamEvent, StreamSummary};
+use super::types::{is_result_query, QueryResult, SchemaNode, TableDetails, TableFilter, TableSort};
 
 enum LiveDb {
     Sqlite(rusqlite::Connection),
@@ -275,6 +276,48 @@ impl SessionState {
         self.with_target_cancellable(id, |conn, db| {
             assert_sql_allowed(&conn.permissions, trimmed)?;
             run_sql_inner(db, trimmed)
+        })
+    }
+
+    /// Streamed variant of `run_sql_on` (plan 06 §3.2). Rows go to `emit` in chunks; the cancel
+    /// token is registered like `run_sql_on`, so `cancel_query_on` works unchanged.
+    pub fn run_sql_stream_on(
+        &self,
+        id: Option<&str>,
+        sql: &str,
+        stream_id: &str,
+        lim: stream::Limits,
+        emit: impl FnMut(StreamEvent) -> Result<(), String>,
+    ) -> Result<StreamSummary, String> {
+        let trimmed = sql.trim();
+        if trimmed.is_empty() {
+            return Err("empty SQL".into());
+        }
+        let guard = stream::StreamGuard::new(stream_id)?;
+        let key = self.resolve_key(id)?;
+        self.with_target_cancellable(Some(&key), |conn, db| {
+            assert_sql_allowed(&conn.permissions, trimmed)?;
+            if !is_result_query(trimmed) {
+                let r = run_sql_inner(db, trimmed)?;
+                return Ok(StreamSummary { rows_affected: r.rows_affected, ..Default::default() });
+            }
+            // KILL QUERY / pg_cancel_backend use block_on, so run them off the runtime thread.
+            let stop = || {
+                std::thread::scope(|s| {
+                    s.spawn(|| {
+                        let _ = self.cancel_query_on(Some(&key));
+                    });
+                });
+            };
+            let mut sink = stream::Sink::new(lim, Some(guard.ack.clone()), emit);
+            let res = match db {
+                LiveDb::Sqlite(c) => stream::sqlite_stream(c, trimmed, &mut sink),
+                LiveDb::Postgres(c) => block_on(stream::pg_stream(c, trimmed, &mut sink, &stop)),
+                LiveDb::Mysql(c) => block_on(stream::mysql_stream(c, trimmed, &mut sink, &stop)),
+                LiveDb::Mssql(c) => block_on(stream::mssql_stream(c, trimmed, &mut sink)),
+                LiveDb::Mongo(_) | LiveDb::Redis(_) => Err(NOT_SQL.into()),
+            };
+            sink.finish(res)
         })
     }
 
