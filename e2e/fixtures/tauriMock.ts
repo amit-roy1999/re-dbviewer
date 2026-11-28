@@ -372,6 +372,16 @@ export function tauriInitScriptSource(): string {
         case "run_sql": {
           if (flags.failRunSql) throw new Error("e2e: run_sql failed");
           const sql = String((args && args.sql) || "");
+          if (/\\bFORM\\b/.test(sql)) {
+            throw new Error("You have an error in your SQL syntax; check the manual near 'FORM users' at line 1");
+          }
+          if (/information_schema\\.COLUMNS/.test(sql)) {
+            return {
+              columns: ["TABLE_NAME", "COLUMN_NAME", "DATA_TYPE"],
+              rows: [["users", "id", "int"], ["users", "name", "varchar"], ["orders", "id", "int"], ["orders", "user_id", "int"]],
+              rowsAffected: null,
+            };
+          }
           if (/COUNT\\(\\*\\) AS unique_count/i.test(sql)) {
             return { columns: ["unique_value", "unique_count"], rows: [["Ada", 3], ["Grace", 1]], rowsAffected: null };
           }
@@ -410,6 +420,12 @@ export function tauriInitScriptSource(): string {
             };
           }
           return structuredClone(QUERY);
+        }
+        case "check_sql": {
+          const csql = String((args && args.sql) || "");
+          return /\\bFORM\\b/.test(csql)
+            ? { message: "You have an error in your SQL syntax; check the manual near 'FORM users' at line 1" }
+            : null;
         }
         case "run_sql_script":
           if (flags.failRunSql) throw new Error("e2e: run_sql_script failed");

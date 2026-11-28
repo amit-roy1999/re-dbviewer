@@ -51,7 +51,7 @@ Top of the window:
 
 | Menu | Actions |
 |------|---------|
-| **File** | New Query Tab (`Ctrl+T`), Close Tab (`Ctrl+W`), Open SQL… (`Ctrl+O`), Save (`Ctrl+S`), Save As… (`Ctrl+Shift+S`), Export Result… (opens **Export data**), Dump Schema SQL…, Dump Selected Tables…, Restore SQL File…, Preferences… (`Ctrl+,`), Reconnect, Disconnect (`Ctrl+Shift+Q`), Exit. **New Window** (`Ctrl+Shift+N`) opens another Home window — windows share the single live DB session (not independent backends); use **Reconnect** if the heartbeat shows Down. SQL query tab text is restored per connection after restart. |
+| **File** | New Query Tab (`Ctrl+T`), Close Tab (`Ctrl+W`), Open SQL… (`Ctrl+O`), Save (`Ctrl+S`), Save As… (`Ctrl+Shift+S`), Export Result… (opens **Export data**), Dump Schema SQL…, Dump Selected Tables…, Restore SQL File…, Preferences… (`Ctrl+,`), Reconnect, Disconnect (`Ctrl+Shift+Q`), Exit. **New Window** (`Ctrl+Shift+N`) opens another Home window — windows share the single live DB session (not independent backends); use **Reconnect** if the heartbeat shows Down. Query tabs are restored per connection after restart, including their text, linked file and schema. |
 | **Edit** | Format SQL (`Ctrl+Shift+F`), Undo / Redo (editor), Cut / Copy / Paste (act on the last focused editor or text field). |
 | **Query** | Run Script (`Ctrl+Shift+Enter`), Stop, Begin / Commit / Rollback. |
 | **View** | Toggle History, Snippets, Context Help; **Command palette…** (`Ctrl+K` — search app features/menus/settings, not DB rows); Search Data… (`Ctrl+Shift+H`); Inspect Table…; Schema Inspector…; Preferences…; **Keyboard shortcuts…**; Toggle theme. |
@@ -169,9 +169,12 @@ Edit column name / type / nullability / default / PK, see the generated DDL, the
 
 ## SQL editor (Query tab)
 
-- Write SQL in the CodeMirror editor. Autocomplete knows table names and (for opened / first ~30 tables) column names, using the connection's SQL dialect.
+- Write SQL in the CodeMirror editor using the connection's SQL dialect.
 - **Casing** — keyword autocomplete and **Format** keep the casing you type (they do not force `UPPERCASE`). Table/column names follow what the database reports.
-- **Autocomplete** — tables/views/routines from the schema tree, plus **aliases** (`FROM users u` → `u.`) and simple **CTE** column lists (`WITH t AS (SELECT id, …)`).
+- **Autocomplete** — suggests every table and view of the active schema with its columns (no need to open a table first), **aliases** (`FROM users u` → `u.`), CTE and subquery columns, **FK join suggestions** after `JOIN … ON` (e.g. `o.user_id = u.id`), dialect functions, and snippets. Type a trigger and accept it: `sel selw ins upd del cte join cnt`.
+- **Inline errors & Live check** — a failed Run underlines the offending token in the editor (PostgreSQL, MySQL / MariaDB, SQLite; SQL Server underlines the line) in addition to the status message. With **Live check** the statement under the cursor is also checked with the server while you type, **without running it** (PostgreSQL, MySQL / MariaDB, SQLite; DDL is skipped). SQL Server is checked after a run only, and Live check is off during an open PostgreSQL transaction. Turn it off in Preferences → **Live SQL syntax check**.
+- **Results on the right** — the toggle in the editor toolbar (or the pin bar) puts the results beside the editor instead of below it; the choice is remembered.
+- **Side by side** — **Pin result** keeps a result; after running another query, **Compare side by side** shows the pinned result next to the current one (**Close** hides it, **Unpin** drops it).
 - **Dark mode** — syntax highlighting and the autocomplete popup use high-contrast colors that match the app theme.
 - **Multiple query tabs** — **+** (or `Ctrl+T`) adds *Query N*. Each tab keeps its own SQL text, result, Explain output / view and Analyze setting. Close with **×** or `Ctrl+W`; at least one query tab always stays open.
 - **Run** or **Ctrl/⌘+Enter** — executes the **selection** if there is one, otherwise the **statement under the cursor** (statements are split on `;`). Footer shows rows and duration.
@@ -203,7 +206,7 @@ One statement at a time for permission checks; use **Import SQL file** for multi
 
 ## Preferences, scripts and productivity
 
-- **Preferences** (File / View, `Ctrl+,`): app zoom (%), editor font size (applies live to the SQL editor), tab size, soft wrap, default LIMIT (initial rows per page), confirm DELETE / DROP / TRUNCATE, detect query parameters, high contrast, and **Export diagnostics…**. Stored locally.
+- **Preferences** (File / View, `Ctrl+,`): app zoom (%), editor font size (applies live to the SQL editor), tab size, soft wrap, live SQL syntax check, default LIMIT (initial rows per page), confirm DELETE / DROP / TRUNCATE, detect query parameters, high contrast, and **Export diagnostics…**. Stored locally.
 - **Zoom** — `Ctrl/⌘ + +` zoom in, `Ctrl/⌘ + -` zoom out, `Ctrl/⌘ + 0` reset (also under View). Scales the whole UI (50–200%).
 - **Confirm destructive** — with the preference on, running `DROP` / `TRUNCATE` / `DELETE` from the editor (or deleting rows from the grid) asks first.
 - **Run script** (`Script` button, `Ctrl+Shift+Enter`) — runs every statement in the selection (or whole editor), continuing after errors. Results appear as **Result 1..N** tabs under the editor (✓ / ✗ per statement).
@@ -442,7 +445,7 @@ re-dbviewer writes a **local-only** error log while you use the app. Nothing is 
 - **Stop** cancels the server statement when possible; a long query still blocks other commands on that connection until cancel completes.
 - Routine editor is MySQL / MariaDB only (no triggers; events via New event).
 - SQLite cannot change column type / nullability / default or add / drop foreign keys via ALTER (the editor emits a comment instead).
-- Query-tab SQL is not persisted across app restarts (use Save); history and snippets are.
+- Query-tab restore keeps up to 20 tabs / 200,000 characters each per connection.
 - If no OS keyring is available (e.g. no Secret Service on Linux), passwords fall back to the encrypted app vault (not plaintext SQLite). Unlock the vault when opening or saving those connections.
 - SSH tunnels need the `ssh` binary and a key file; password auth is not supported.
 

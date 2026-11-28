@@ -2,7 +2,6 @@ import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { EditorView, basicSetup } from "codemirror";
 import { Compartment, EditorState } from "@codemirror/state";
-import type { SQLNamespace } from "@codemirror/lang-sql";
 import {
   sql,
   PostgreSQL,
@@ -46,6 +45,8 @@ import {
   Rows3,
   Braces,
   Square,
+  PanelBottom,
+  PanelRight,
   ListChecks,
   BookOpen,
   Trash2,
@@ -113,7 +114,24 @@ import {
   buildExplainSql,
   isReadSql,
 } from "@/lib/explainSql";
-import { splitStatements, sqlToExecute } from "@/lib/sqlStatement";
+import {
+  splitStatements,
+  sqlToExecute,
+  statementAt,
+  statementRanges,
+  type StatementRange,
+} from "@/lib/sqlStatement";
+import type { Diagnostic } from "@codemirror/lint";
+import {
+  liveCheckExtension,
+  messageToDiagnostic,
+  runDiagnosticsExtension,
+  setRunDiagnostics,
+} from "@/lib/sqlLint";
+import { checkSql } from "@/lib/dbApi";
+import { createCatalog } from "@/lib/sqlCatalog";
+import { sqlCompletionExtension } from "@/lib/sqlCompletions";
+import { useQueryTabsPersistence } from "@/lib/useQueryTabsPersistence";
 import {
   loadParamValues,
   paramNames,
@@ -131,10 +149,8 @@ import {
   pushHistory,
   type HistoryEntry,
 } from "@/lib/queryHistory";
-import {
-  loadStoredSqlTabs,
-  saveStoredSqlTabs,
-} from "@/lib/queryTabsStore";
+import { loadStoredSqlTabs } from "@/lib/queryTabsStore";
+import { columnsFromDetails } from "@/lib/sqlSchemaCompletions";
 import { renameWithDependentsSql } from "@/lib/renameDependents";
 import { openPrintReport } from "@/lib/printReport";
 import {
@@ -188,11 +204,6 @@ import {
   saveUserSnippet,
   type Snippet,
 } from "@/lib/snippets";
-import {
-  buildSqlSchemaMap,
-  mergeSqlContextCompletions,
-  columnsFromDetails,
-} from "@/lib/sqlSchemaCompletions";
 import {
   buildAlterSql,
   EMPTY_ADVANCED,
@@ -490,7 +501,7 @@ export default function Workspace({
   const [schemaReady, setSchemaReady] = useState(false);
   /** Active schema/database in the sidebar. `""` = all schemas. */
   const [selectedSchema, setSelectedSchema] = useState(
-    () => connection.config.database?.trim() || "",
+    () => loadStoredSqlTabs(connection.id)?.schema ?? (connection.config.database?.trim() || ""),
   );
   const [filter, setFilter] = useState("");
   const [tabs, setTabs] = useState<Tab[]>(() => {
@@ -500,7 +511,7 @@ export default function Workspace({
         kind: "sql" as const,
         id: t.id,
         label: t.title || `Query ${i + 1}`,
-        filePath: null,
+        filePath: t.filePath ?? null,
       }));
     }
     return [{ kind: "sql", id: "query-1", label: "Query 1", filePath: null }];
@@ -593,6 +604,29 @@ export default function Workspace({
     const n = Number(localStorage.getItem("re-dbviewer.editorH"));
     return Number.isFinite(n) && n >= 96 ? n : 208;
   });
+  const [editorW, setEditorW] = useState(() => {
+    const n = Number(localStorage.getItem("re-dbviewer.editorW"));
+    return Number.isFinite(n) && n >= 240 ? n : 520;
+  });
+  const [resultsOrientation, setResultsOrientation] = useState<"bottom" | "right">(() => {
+    try {
+      return localStorage.getItem("re-dbviewer:results-orientation") === "right" ? "right" : "bottom";
+    } catch {
+      return "bottom";
+    }
+  });
+  const [sideBySide, setSideBySide] = useState(false);
+  function toggleResultsOrientation() {
+    setResultsOrientation((o) => {
+      const next = o === "bottom" ? "right" : "bottom";
+      try {
+        localStorage.setItem("re-dbviewer:results-orientation", next);
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }
   /** C13: plain-text session log shown in the history panel's Text mode. */
   const [textLog, setTextLog] = useState<string[]>([]);
   /** E6: queue cell edits and apply them in one transaction. */
@@ -602,6 +636,7 @@ export default function Workspace({
     edits: Record<string, { row: number; column: string; value: string | null }>;
   } | null>(null);
   const [showCompare, setShowCompare] = useState(false);
+  /** Column names per table, opened on demand (used by column pickers / DDL tools, not autocomplete). */
   const [columnsCache, setColumnsCache] = useState<Record<string, string[]>>(
     {},
   );
@@ -627,12 +662,18 @@ export default function Workspace({
   const editorRef = useRef<EditorView | null>(null);
   const runSqlRef = useRef<() => void>(() => {});
   const runScriptRef = useRef<() => void>(() => {});
-  const [schemaComp] = useState(() => new Compartment());
+  // Autocomplete catalog: columns + FKs per schema via the permission-checked run_sql path.
+  const [catalog] = useState(() =>
+    createCatalog((sqlText) => invoke<QueryResult>("run_sql", { sql: sqlText }), engine),
+  );
   const [prefsComp] = useState(() => new Compartment());
   const [highlightComp] = useState(() => new Compartment());
-  const schemaMapRef = useRef<Record<string, SQLNamespace>>({});
-  const columnsCacheRef = useRef<Record<string, string[]>>({});
-  const aliasSchemaTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Latest render state for the long-lived editor extensions (built once). */
+  const liveRef = useRef({ txActive: false, liveCheck: true, schema: [] as SchemaNode[], routines: [] as RoutineInfo[], selectedSchema: "" });
+  const tabsRef = useRef<SqlTab[]>([]);
+  const activeRef = useRef("");
+  const schemaRef = useRef<string | undefined>(undefined);
+  const quotaWarned = useRef(false);
   const helpOpenRef = useRef(false);
   helpOpenRef.current = helpOpen;
   /** Run counter + "ignore results up to" watermark for the frontend-only Stop. */
@@ -666,12 +707,34 @@ export default function Workspace({
     ),
   );
   const newTableCounter = useRef(0);
-  const prefetchGen = useRef(0);
   const actionsRef = useRef<WorkspaceActions | null>(null);
   const onActionsReadyRef = useRef(onActionsReady);
   onActionsReadyRef.current = onActionsReady;
   const onSchemaTablesRef = useRef(onSchemaTables);
   onSchemaTablesRef.current = onSchemaTables;
+  liveRef.current = {
+    txActive,
+    liveCheck: prefs.editorLiveCheck,
+    schema,
+    routines,
+    selectedSchema,
+  };
+  tabsRef.current = tabs.filter((t): t is SqlTab => t.kind === "sql");
+  activeRef.current = active;
+  schemaRef.current = selectedSchema || undefined;
+  const schedulePersistRef = useRef<() => void>(() => {});
+  const schedulePersist = useQueryTabsPersistence({
+    connectionId: connection.id,
+    tabsRef,
+    activeRef,
+    sqlRef,
+    schemaRef,
+    onQuota: () => {
+      if (quotaWarned.current) return;
+      quotaWarned.current = true;
+      notify.error("Some tab text was too large to restore — save it to a file");
+    },
+  });
 
   useEffect(() => {
     if (!onSchemaTablesRef.current) return;
@@ -724,7 +787,7 @@ export default function Workspace({
         if (db && nodes.some((n) => n.name === db)) return db;
         return nodes.length === 1 ? nodes[0].name : "";
       });
-      void prefetchColumns(nodes);
+      catalog.invalidate();
       void loadRoutines();
     } catch (e) {
       setError(String(e));
@@ -735,6 +798,8 @@ export default function Workspace({
 
   async function selectSchema(name: string) {
     setSelectedSchema(name);
+    schemaRef.current = name;
+    schedulePersist();
     if (!name || !isMysqlLike(engine)) return;
     try {
       const q = `\`${name.replace(/`/g, "``")}\``;
@@ -759,33 +824,9 @@ export default function Workspace({
     }
   }
 
-  /** Warm the autocomplete column cache for the first few tables. */
-  async function prefetchColumns(nodes: SchemaNode[]) {
-    const gen = ++prefetchGen.current;
-    const names = nodes
-      .flatMap((s) => s.children.map((c) => tableRef(s.name, c.name, engine)))
-      .slice(0, 30);
-    const found: Record<string, string[]> = {};
-    for (const name of names) {
-      if (gen !== prefetchGen.current) return;
-      try {
-        const d = await invoke<TableDetails>("describe_table", { table: name });
-        found[name] = columnsFromDetails(d);
-      } catch {
-        // ignore — autocomplete is best-effort
-      }
-    }
-    if (gen === prefetchGen.current) {
-      setColumnsCache((prev) => ({ ...found, ...prev }));
-    }
-  }
-
   useEffect(() => {
     setSchemaReady(false);
     void loadSchema();
-    return () => {
-      prefetchGen.current++;
-    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -793,6 +834,26 @@ export default function Workspace({
 
   useEffect(() => {
     if (!editorHost.current || editorRef.current) return;
+    const sqlSupport = sql({ dialect: dialectFor(engine), upperCaseKeywords: false });
+    const completionExt = sqlCompletionExtension(sqlSupport.language, {
+      engine,
+      connectionId: connection.id,
+      getSchema: () =>
+        liveRef.current.selectedSchema ||
+        (engine === "sqlite" ? "main" : (liveRef.current.schema[0]?.name ?? "")),
+      getCatalog: (sch) => catalog.get(sch),
+      loadCatalog: (sch) => catalog.load(sch),
+      getTables: () =>
+        liveRef.current.schema.flatMap((sn) =>
+          sn.children.map((c) => ({
+            schema: sn.name,
+            name: c.name,
+            ref: tableRef(sn.name, c.name, engine),
+            kind: c.kind,
+          })),
+        ),
+      getRoutines: () => liveRef.current.routines,
+    });
     const view = new EditorView({
       doc: sqlRef.current[ownerRef.current ?? ""] ?? "",
       parent: editorHost.current,
@@ -800,13 +861,18 @@ export default function Workspace({
         basicSetup,
         highlightComp.of(sqlHighlightExt(isDomDark())),
         prefsComp.of(viewPrefsExt(loadPreferences())),
-        schemaComp.of(
-          sql({
-            dialect: dialectFor(engine),
-            schema: schemaMapRef.current,
-            upperCaseKeywords: false,
-          }),
-        ),
+        sqlSupport,
+        completionExt,
+        runDiagnosticsExtension,
+        liveCheckExtension({
+          engine,
+          enabled: () =>
+            liveRef.current.liveCheck &&
+            !(engine === "postgres" && liveRef.current.txActive) &&
+            engine !== "mssql" &&
+            connection.permissions.allowSelect,
+          check: async (sqlText) => (await checkSql(sqlText, connection.id))?.message ?? null,
+        }),
         keymap.of([
           {
             key: "Mod-Shift-Enter",
@@ -827,24 +893,7 @@ export default function Workspace({
         EditorView.updateListener.of((u) => {
           if (u.docChanged && ownerRef.current) {
             sqlRef.current[ownerRef.current] = u.state.doc.toString();
-            if (aliasSchemaTimer.current) clearTimeout(aliasSchemaTimer.current);
-            aliasSchemaTimer.current = setTimeout(() => {
-              const text = u.view.state.doc.toString();
-              const merged = mergeSqlContextCompletions(
-                schemaMapRef.current,
-                text,
-                columnsCacheRef.current,
-              );
-              u.view.dispatch({
-                effects: schemaComp.reconfigure(
-                  sql({
-                    dialect: dialectFor(engine),
-                    schema: merged,
-                    upperCaseKeywords: false,
-                  }),
-                ),
-              });
-            }, 200);
+            schedulePersistRef.current();
           }
           if ((u.selectionSet || u.docChanged) && helpOpenRef.current) {
             syncHelpWord(u.view);
@@ -888,22 +937,12 @@ export default function Workspace({
     });
   }, [prefs, prefsComp]);
 
+  // Warm the catalog for the active schema; first reference to others loads lazily.
   useEffect(() => {
-    columnsCacheRef.current = columnsCache;
-    const base = buildSqlSchemaMap(schema, columnsCache, routines);
-    schemaMapRef.current = base;
-    const text = editorRef.current?.state.doc.toString() ?? "";
-    const map = mergeSqlContextCompletions(base, text, columnsCache);
-    editorRef.current?.dispatch({
-      effects: schemaComp.reconfigure(
-        sql({
-          dialect: dialectFor(engine),
-          schema: map,
-          upperCaseKeywords: false,
-        }),
-      ),
-    });
-  }, [schema, columnsCache, routines, engine, schemaComp]);
+    if (!schemaReady) return;
+    const sch = selectedSchema || (engine === "sqlite" ? "main" : (schema[0]?.name ?? ""));
+    if (sch) void catalog.load(sch).catch(() => {});
+  }, [schema, selectedSchema, schemaReady, engine, catalog]);
 
   /** Show `id`'s SQL in the editor, stashing the previous tab's text. */
   function swapEditor(id: string) {
@@ -960,23 +999,12 @@ export default function Workspace({
     return id;
   }
 
-  // Persist SQL tabs (bodies) across restarts for this connection.
+  // Persist SQL tabs: structural changes (create/close/rename/file-open/schema) land here;
+  // typing calls schedule() from the editor listener.
+  schedulePersistRef.current = schedulePersist;
   useEffect(() => {
-    const t = window.setTimeout(() => {
-      const sqlTabs = tabs.filter((x) => x.kind === "sql");
-      if (!sqlTabs.length) return;
-      saveStoredSqlTabs({
-        connectionId: connection.id,
-        activeId: sqlTabs.some((x) => x.id === active) ? active : sqlTabs[0].id,
-        tabs: sqlTabs.map((x) => ({
-          id: x.id,
-          title: x.label,
-          sql: sqlRef.current[x.id] ?? "",
-        })),
-      });
-    }, 800);
-    return () => window.clearTimeout(t);
-  }, [tabs, active, connection.id, queries]);
+    schedulePersist();
+  }, [tabs, active, selectedSchema, schedulePersist]);
 
   // Connection health heartbeat
   useEffect(() => {
@@ -1947,6 +1975,23 @@ export default function Workspace({
       });
   }
 
+  /** Doc range of `stmt` in the editor (selection / statement at cursor), or null if it is not what the editor holds. */
+  function editorRangeFor(id: string, stmt: string): StatementRange | null {
+    const view = editorRef.current;
+    if (!view || ownerRef.current !== id) return null;
+    const sel = view.state.selection.main;
+    const r = statementAt(view.state.doc.toString(), sel.from, sel.to, sel.head, engine);
+    return r.text === stmt.trim().replace(/;+\s*$/, "") ? r : null;
+  }
+
+  function showRunError(msg: string, r: StatementRange | null) {
+    const view = editorRef.current;
+    if (!view || !r || view.state.sliceDoc(r.from, r.to) !== r.text) return;
+    view.dispatch({
+      effects: setRunDiagnostics.of([messageToDiagnostic(engine, msg, r)]),
+    });
+  }
+
   async function execute(
     id: string,
     stmt: string,
@@ -1958,9 +2003,11 @@ export default function Workspace({
     setError("");
     setStatus("");
     const t0 = performance.now();
+    const runRange = editorRangeFor(id, stmt);
     try {
       const res = await invoke<QueryResult>("run_sql", { sql: stmt });
       if (isCancelled(token)) return false;
+      editorRef.current?.dispatch({ effects: setRunDiagnostics.of([]) });
       const ms = Math.round(performance.now() - t0);
       setQ(id, {
         result: res,
@@ -1997,6 +2044,7 @@ export default function Workspace({
       if (isCancelled(token)) return false;
       const ms = Math.round(performance.now() - t0);
       setError(String(e));
+      showRunError(String(e), runRange);
       logLine("ERR", `${String(e)} · ${ms}ms — ${oneLine(stmt)}`);
       setHistory(
         pushHistory(connection.id, {
@@ -2061,6 +2109,18 @@ export default function Workspace({
     }
     const stmts = await resolveParams(parts, "Run script");
     if (!stmts) return;
+    // Doc ranges of each statement (only when no param substitution changed them).
+    const baseFrom = sel.empty ? 0 : sel.from;
+    const scriptRanges = statementRanges(text).filter((r) =>
+      /\S/.test(r.text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--.*$/gm, "")),
+    );
+    const rangeOf = (i: number): StatementRange | null => {
+      const r = scriptRanges[i];
+      return r && scriptRanges.length === stmts.length && r.text === stmts[i].trim()
+        ? { ...r, from: r.from + baseFrom, to: r.to + baseFrom }
+        : null;
+    };
+    const scriptDiags: Diagnostic[] = [];
     if (!(await confirmDestructive(stmts))) return;
     const token = ++runSeq.current;
     setBusy(true);
@@ -2099,6 +2159,8 @@ export default function Workspace({
           error: String(e),
           durationMs: ms,
         });
+        const rg = rangeOf(i);
+        if (rg) scriptDiags.push(messageToDiagnostic(engine, String(e), rg));
         setHistory(
           pushHistory(connection.id, {
             sql: stmts[i],
@@ -2110,6 +2172,7 @@ export default function Workspace({
       }
     }
     const stopped = isCancelled(token);
+    if (!stopped) view.dispatch({ effects: setRunDiagnostics.of(scriptDiags) });
     if (results.length) {
       const firstBad = results.findIndex((r) => !r.ok);
       setQ(id, {
@@ -3429,6 +3492,7 @@ export default function Workspace({
         focusSql(targetSqlId());
         setHelpOpen((v) => !v);
       },
+      toggleResultsPane: toggleResultsOrientation,
       globalSearch: () => setSearchOpen(true),
       inspectTable: () => void inspectTable(),
       dumpSchema: (includeData = true) => void dumpSchema(includeData),
@@ -3509,6 +3573,7 @@ export default function Workspace({
       commitTx: () => actionsRef.current?.commitTx(),
       rollbackTx: () => actionsRef.current?.rollbackTx(),
       toggleHelp: () => actionsRef.current?.toggleHelp(),
+      toggleResultsPane: () => actionsRef.current?.toggleResultsPane?.(),
       globalSearch: () => actionsRef.current?.globalSearch(),
       inspectTable: () => actionsRef.current?.inspectTable(),
       dumpSchema: (includeData) => actionsRef.current?.dumpSchema(includeData),
@@ -4490,6 +4555,24 @@ export default function Workspace({
                       Stop
                     </Button>
                   ) : null}
+                  <IconTip
+                    label={`Results ${resultsOrientation === "bottom" ? "on the right" : "below"}`}
+                  >
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className={iconBtn}
+                      data-testid="results-orientation-toggle"
+                      aria-label="Toggle results pane (bottom/right)"
+                      onClick={toggleResultsOrientation}
+                    >
+                      {resultsOrientation === "bottom" ? (
+                        <PanelBottom className="size-3.5" />
+                      ) : (
+                        <PanelRight className="size-3.5" />
+                      )}
+                    </Button>
+                  </IconTip>
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <Button
@@ -4579,36 +4662,75 @@ export default function Workspace({
                 </div>
               </div>
               <div
+                className={cn(
+                  "flex min-h-0 flex-1 overflow-hidden",
+                  resultsOrientation === "right" ? "flex-row" : "flex-col",
+                )}
+              >
+              <div
                 ref={editorHost}
                 data-testid="sql-editor"
                 className={cn(
-                  "overflow-auto border-b border-border bg-background",
+                  "overflow-auto bg-background",
+                  resultsOrientation === "right"
+                    ? "border-r border-border"
+                    : "border-b border-border",
                   (q.result || q.explainResult || q.script) && sqlVisible
                     ? "shrink-0"
-                    : "min-h-0 flex-1",
+                    : "min-h-0 min-w-0 flex-1",
                 )}
                 style={
                   (q.result || q.explainResult || q.script) && sqlVisible
-                    ? { height: editorH }
+                    ? resultsOrientation === "right"
+                      ? { width: editorW }
+                      : { height: editorH }
                     : undefined
                 }
               />
               {(q.result || q.explainResult || q.script) && sqlVisible ? (
-                <ResizeHandle
-                  axis="y"
-                  className="z-10 border-b border-border"
-                  onDelta={(d) =>
-                    setEditorH((h) => {
-                      const next = clamp(h + d, 96, 560);
-                      localStorage.setItem(
-                        "re-dbviewer.editorH",
-                        String(next),
-                      );
-                      return next;
-                    })
-                  }
-                />
+                resultsOrientation === "right" ? (
+                  <ResizeHandle
+                    axis="x"
+                    className="z-10"
+                    onDelta={(d) =>
+                      setEditorW((w) => {
+                        const max = Math.max(
+                          240,
+                          (editorHost.current?.parentElement?.clientWidth ?? 1000) - 240,
+                        );
+                        const next = clamp(w + d, 240, max);
+                        localStorage.setItem("re-dbviewer.editorW", String(next));
+                        return next;
+                      })
+                    }
+                  />
+                ) : (
+                  <ResizeHandle
+                    axis="y"
+                    className="z-10 border-b border-border"
+                    onDelta={(d) =>
+                      setEditorH((h) => {
+                        const next = clamp(h + d, 96, 560);
+                        localStorage.setItem(
+                          "re-dbviewer.editorH",
+                          String(next),
+                        );
+                        return next;
+                      })
+                    }
+                  />
+                )
               ) : null}
+              <div
+                className={cn(
+                  "flex min-h-0 min-w-0 flex-col overflow-hidden",
+                  (q.result || q.explainResult || q.script) && sqlVisible
+                    ? "flex-1"
+                    : resultsOrientation === "bottom" && !busy
+                      ? "flex-1"
+                      : "hidden",
+                )}
+              >
               {sqlVisible && q.explainResult ? (
                 <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                   <div className="flex shrink-0 items-center gap-1 border-b border-border px-3 py-1">
@@ -4674,7 +4796,12 @@ export default function Workspace({
                   )}
                 </div>
               ) : null}
-              {sqlVisible && !q.result && !q.explainResult && !q.script && !busy ? (
+              {sqlVisible &&
+              !q.result &&
+              !q.explainResult &&
+              !q.script &&
+              !busy &&
+              resultsOrientation === "bottom" ? (
                 <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-muted-foreground">
                   <div className="grid gap-2 font-mono text-xs">
                     <div className="flex justify-between gap-10">
@@ -4760,7 +4887,13 @@ export default function Workspace({
                   onPin={() => {
                     if (q.result) setPinned({ sql: q.lastSql, result: q.result });
                   }}
-                  onUnpin={() => setPinned(null)}
+                  onUnpin={() => {
+                    setPinned(null);
+                    setSideBySide(false);
+                  }}
+                  onSideBySide={() => setSideBySide(true)}
+                  orientation={resultsOrientation}
+                  onToggleOrientation={toggleResultsOrientation}
                 />
               ) : null}
               {sqlVisible && q.result && !q.explainResult ? (
@@ -4809,7 +4942,9 @@ export default function Workspace({
                 />
               ) : null}
               {sqlVisible && q.result && !q.explainResult ? (
-                dataView === "json" ? (
+                <div className="flex min-h-0 flex-1 overflow-hidden">
+                  <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                {dataView === "json" ? (
                   <JsonResultView
                     result={q.result}
                     onCellEdit={
@@ -4836,8 +4971,34 @@ export default function Workspace({
                     }
                     cellOverride={queuedValue}
                   />
-                )
+                )}
+                  </div>
+                  {pinned && sideBySide ? (
+                    <div
+                      data-testid="pinned-pane"
+                      className="flex min-h-0 w-1/2 shrink-0 flex-col overflow-hidden border-l border-border"
+                    >
+                      <div className="flex shrink-0 items-center gap-1 border-b border-border bg-muted/30 px-3 py-1 text-xs">
+                        <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground">
+                          Pinned · {oneLine(pinned.sql)}
+                        </span>
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          data-testid="pinned-pane-close"
+                          aria-label="Close pinned result"
+                          onClick={() => setSideBySide(false)}
+                        >
+                          Close
+                        </Button>
+                      </div>
+                      <ResultGrid result={pinned.result} />
+                    </div>
+                  ) : null}
+                </div>
               ) : null}
+              </div>
+              </div>
             </div>
             {helpOpen ? (
               <ContextHelpPanel
