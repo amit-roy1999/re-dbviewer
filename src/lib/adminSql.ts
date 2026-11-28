@@ -38,9 +38,11 @@ export function queryTypeBucket(queryType: string): Exclude<QueryTypeFilter, "al
 const MYSQL_SYS = "'mysql','information_schema','performance_schema','sys'";
 
 export const isMysqlFamily = (e: string) => e === "mysql" || e === "mariadb";
-export const adminSupported = (e: string) => isMysqlFamily(e) || e === "postgres";
+export const adminSupported = (e: string) => isMysqlFamily(e) || e === "postgres" || e === "mssql";
 
 export function adminSql(engine: string, tab: AdminTab): string[] {
+  // ponytail: T6 replaces this with mssqlAdminSql(tab); never fall through to Postgres SQL.
+  if (engine === "mssql") return [];
   const my = isMysqlFamily(engine);
   switch (tab) {
     case "processes":

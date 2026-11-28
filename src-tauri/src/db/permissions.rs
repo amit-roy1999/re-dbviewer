@@ -60,7 +60,11 @@ pub fn classify_sql(sql: &str) -> Result<SqlKind, String> {
     let first = first_keyword(trimmed)?;
     Ok(match first.as_str() {
         "select" | "with" | "values" | "show" | "describe" | "desc" | "explain" | "pragma" => {
-            SqlKind::Select
+            if has_side_effect_call(sql) {
+                SqlKind::Ddl
+            } else {
+                SqlKind::Select
+            }
         }
         "insert" | "replace" => SqlKind::Insert,
         "update" => SqlKind::Update,
@@ -121,6 +125,12 @@ pub fn assert_sql_allowed(perms: &Permissions, sql: &str) -> Result<(), String> 
 /// otherwise standard/PG/mssql rules. Callers check both readings (a statement is only
 /// trusted if neither reading sees more than one), since the engine is unknown here.
 fn mask_literals(sql: &str, mysql: bool) -> String {
+    mask_impl(sql, mysql, false)
+}
+
+/// `keep_ident` keeps the text of `"…"` (non-mysql) and `` `…` `` identifiers (quotes dropped),
+/// so a quoted function name like `"pg_terminate_backend"(1)` is still visible.
+fn mask_impl(sql: &str, mysql: bool, keep_ident: bool) -> String {
     let c: Vec<char> = sql.chars().collect();
     let n = c.len();
     let mut out = String::with_capacity(n);
@@ -142,6 +152,7 @@ fn mask_literals(sql: &str, mysql: bool) -> String {
             out.push(' ');
         } else if ch == '\'' || ch == '"' || ch == '`' {
             i += 1;
+            let start = i;
             while i < n {
                 if mysql && ch != '`' && c[i] == '\\' {
                     i += 2;
@@ -157,6 +168,10 @@ fn mask_literals(sql: &str, mysql: bool) -> String {
                 }
             }
             out.push(' ');
+            if keep_ident && (ch == '`' || (ch == '"' && !mysql)) {
+                out.extend(c[start..i.min(n)].iter().filter(|&&x| x != ch));
+                out.push(' ');
+            }
         } else if ch == '[' && !mysql {
             while i < n && c[i] != ']' {
                 i += 1;
@@ -187,6 +202,38 @@ fn mask_literals(sql: &str, mysql: bool) -> String {
         }
     }
     out
+}
+
+/// Functions / clauses that mutate state or touch the server from inside a plain read.
+const SIDE_EFFECT_FNS: &[&str] = &[
+    "pg_terminate_backend", "pg_cancel_backend", "pg_stat_statements_reset", "pg_stat_reset",
+    "pg_stat_reset_shared", "pg_stat_reset_single_table_counters", "pg_reload_conf",
+    "pg_rotate_logfile", "pg_switch_wal", "pg_switch_xlog", "pg_drop_replication_slot",
+    "pg_create_restore_point", "pg_create_physical_replication_slot",
+    "pg_create_logical_replication_slot", "lo_import", "lo_export", "lo_unlink", "lo_create",
+    "pg_read_file", "pg_read_binary_file", "pg_ls_dir", "dblink_exec", "dblink", "set_config",
+    "nextval", "setval", "load_file", "xp_cmdshell", "sp_executesql", "sp_configure",
+    "sp_oacreate",
+];
+
+/// A read statement that calls a side-effect function (word-boundary, optional schema prefix,
+/// followed by `(`) or writes to a file (`INTO OUTFILE|DUMPFILE`) needs DDL permission.
+/// Literals and comments are masked; checked under both readings like `statement_count`.
+fn has_side_effect_call(sql: &str) -> bool {
+    [true, false].iter().any(|&m| {
+        let t = mask_impl(sql, m, true).to_ascii_lowercase();
+        let norm = t.split_whitespace().collect::<Vec<_>>().join(" ");
+        if norm.contains(" into outfile") || norm.contains(" into dumpfile") {
+            return true;
+        }
+        let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+        SIDE_EFFECT_FNS.iter().any(|name| {
+            t.match_indices(name).any(|(pos, _)| {
+                !t[..pos].chars().next_back().map_or(false, ident)
+                    && t[pos + name.len()..].trim_start().starts_with('(')
+            })
+        })
+    })
 }
 
 /// Max non-empty statement count over both readings (see `mask_literals`).
@@ -449,5 +496,55 @@ mod tests {
         let mut q = Permissions::default();
         q.allow_insert = false;
         assert!(assert_sql_allowed(&q, "INSERT INTO t VALUES (1) ON CONFLICT (id) DO UPDATE SET a=1").is_err());
+    }
+
+    #[test]
+    fn side_effect_functions_need_ddl() {
+        let mut ro = Permissions::default();
+        ro.allow_insert = false;
+        ro.allow_update = false;
+        ro.allow_delete = false;
+        ro.allow_ddl = false;
+        for f in [
+            "pg_terminate_backend(1)", "pg_cancel_backend(1)", "pg_stat_statements_reset()",
+            "pg_stat_reset()", "pg_reload_conf()", "pg_rotate_logfile()", "pg_switch_wal()",
+            "pg_drop_replication_slot('s')", "pg_create_restore_point('x')", "lo_import('/etc/passwd')",
+            "lo_export(1, '/tmp/x')", "pg_read_file('x')", "pg_ls_dir('.')", "dblink_exec('c', 'd')",
+            "set_config('a', 'b', false)", "nextval('s')", "setval('s', 1)", "load_file('/x')",
+        ] {
+            let sql = format!("SELECT {f}");
+            assert_eq!(classify_sql(&sql).unwrap(), SqlKind::Ddl, "{sql}");
+            assert!(assert_sql_allowed(&ro, &sql).is_err(), "{sql}");
+            assert!(assert_sql_allowed(&Permissions::default(), &sql).is_ok(), "{sql}");
+        }
+        for sql in [
+            "SELECT pg_catalog.pg_terminate_backend(1)",
+            "select PG_Terminate_Backend (1)",
+            "SELECT \"pg_terminate_backend\"(1)",
+            "SELECT 1 /* x */, pg_cancel_backend(2)",
+            "WITH x AS (SELECT pg_reload_conf()) SELECT * FROM x",
+            "SELECT * FROM t INTO OUTFILE '/tmp/x'",
+            "SELECT * FROM t INTO  DUMPFILE '/tmp/x'",
+        ] {
+            assert_eq!(classify_sql(sql).unwrap(), SqlKind::Ddl, "{sql}");
+            assert!(assert_sql_allowed(&ro, sql).is_err(), "{sql}");
+        }
+    }
+
+    #[test]
+    fn side_effect_names_in_text_are_not_calls() {
+        let ro = Permissions { allow_select: true, allow_insert: false, allow_update: false, allow_delete: false, allow_ddl: false };
+        for sql in [
+            "SELECT 'pg_terminate_backend(1)'",
+            "SELECT 1 -- pg_terminate_backend(1)\n",
+            "SELECT /* pg_reload_conf() */ 1",
+            "SELECT kill_count, nextval_x, my_setval FROM t",
+            "SELECT pg_terminate_backend_count FROM t",
+            "SELECT 'a INTO OUTFILE b'",
+            "SELECT 1",
+        ] {
+            assert_eq!(classify_sql(sql).unwrap(), SqlKind::Select, "{sql}");
+            assert!(assert_sql_allowed(&ro, sql).is_ok(), "{sql}");
+        }
     }
 }

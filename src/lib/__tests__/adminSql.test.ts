@@ -12,6 +12,13 @@ import {
 } from "@/lib/adminSql";
 
 describe("adminSql", () => {
+  it("supports mssql and never returns Postgres SQL for it", () => {
+    expect(adminSupported("mssql")).toBe(true);
+    expect(adminSupported("mongodb")).toBe(false);
+    for (const tab of ["processes", "status", "users", "waitEvents", "queryMonitorRunning"] as const)
+      expect(adminSql("mssql", tab).join(" ")).not.toMatch(/pg_|::text/);
+  });
+
   it("detects mysql family and supported engines", () => {
     expect(isMysqlFamily("mysql")).toBe(true);
     expect(isMysqlFamily("postgres")).toBe(false);

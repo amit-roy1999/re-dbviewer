@@ -1,4 +1,4 @@
-import { ADMIN_NAV, type AdminViewId } from "@/lib/adminNav";
+import { ADMIN_NAV, adminNavFor, type AdminViewId } from "@/lib/adminNav";
 import { adminSupported } from "@/lib/adminSql";
 import type { ToolId } from "@/components/tools/ToolsHost";
 import type { WorkspaceActions } from "@/lib/workspaceActions";
@@ -481,7 +481,11 @@ export function commandAvailable(cmd: AppCommand, ctx: CommandContext): boolean 
     if (!isSqlEngine(ctx.engine)) return false;
     // Workbench admin views exist only for engines adminSql supports.
     return cmd.id.startsWith("admin.")
-      ? !!ctx.engine && adminSupported(ctx.engine)
+      ? !!ctx.engine &&
+          adminSupported(ctx.engine) &&
+          adminNavFor(ctx.engine).some((g) =>
+            g.items.some((i) => `admin.${i.id}` === cmd.id),
+          )
       : true;
   }
   if (cmd.when === "document") return engineFamily(ctx.engine) === "document";

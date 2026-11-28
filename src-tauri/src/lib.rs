@@ -492,6 +492,18 @@ fn run_sql(
     state.session.run_sql_on(connection_id.as_deref(), &sql)
 }
 
+#[tauri::command]
+fn mssql_showplan(
+    state: State<'_, AppState>,
+    sql: String,
+    actual: bool,
+    connection_id: Option<String>,
+) -> Result<Vec<String>, String> {
+    state
+        .session
+        .mssql_showplan_on(connection_id.as_deref(), &sql, actual)
+}
+
 /// Parse-only syntax check (never executes). `None` = fine or skipped.
 #[tauri::command]
 fn check_sql(
@@ -665,6 +677,7 @@ pub fn run() {
             describe_table,
             preview_table,
             run_sql,
+            mssql_showplan,
             check_sql,
             cancel_query,
             generate_fake_data,

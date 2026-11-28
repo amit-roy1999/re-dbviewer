@@ -278,6 +278,39 @@ impl SessionState {
         })
     }
 
+    /// SQL Server showplan XML (one string per statement). Estimated never executes;
+    /// actual runs a SELECT/WITH inside a rolled-back transaction.
+    pub fn mssql_showplan_on(
+        &self,
+        id: Option<&str>,
+        sql: &str,
+        actual: bool,
+    ) -> Result<Vec<String>, String> {
+        let trimmed = sql.trim();
+        if trimmed.is_empty() {
+            return Err("empty SQL".into());
+        }
+        if trimmed.len() > 1_000_000 {
+            return Err("SQL too large".into());
+        }
+        self.with_target_cancellable(id, |conn, db| {
+            let LiveDb::Mssql(c) = db else {
+                return Err("showplan is SQL Server only".into());
+            };
+            assert_sql_allowed(&conn.permissions, "SELECT 1")?;
+            if actual {
+                // classify_sql only sees the first keyword; the ROLLBACK covers anything hidden after it.
+                if crate::db::permissions::classify_sql(trimmed)?
+                    != crate::db::permissions::SqlKind::Select
+                {
+                    return Err("An actual plan is only available for SELECT / WITH queries".into());
+                }
+                assert_sql_allowed(&conn.permissions, trimmed)?;
+            }
+            block_on(mssql::showplan(c, trimmed, actual))
+        })
+    }
+
     /// Parse-only syntax check; never executes `sql`. `Ok(None)` = fine, or skipped (busy session,
     /// unsupported engine, empty / too long / multi-statement text, no read permission).
     pub fn check_sql_on(&self, id: Option<&str>, sql: &str) -> Result<Option<SqlCheck>, String> {

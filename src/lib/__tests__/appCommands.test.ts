@@ -111,3 +111,19 @@ describe("appCommands", () => {
     expect(toggleResultsPane).toHaveBeenCalled();
   });
 });
+
+describe("admin palette per engine", () => {
+  const has = (engine: string, id: string) =>
+    commandAvailable(
+      buildAppCommands().find((c) => c.id === id)!,
+      { connected: true, engine } as never,
+    );
+  it("gates admin.* by adminNavFor", () => {
+    expect(has("mssql", "admin.mssqlJobs")).toBe(true);
+    expect(has("mssql", "admin.pgCatalog")).toBe(false);
+    expect(has("postgres", "admin.rls")).toBe(true);
+    expect(has("postgres", "admin.mssqlJobs")).toBe(false);
+    expect(has("mysql", "admin.innodbStatus")).toBe(true);
+    expect(has("sqlite", "admin.locks")).toBe(false);
+  });
+});

@@ -295,6 +295,87 @@ pub async fn describe_table(
     })
 }
 
+pub const SHOWPLAN_COL: &str = "Microsoft SQL Server 2005 XML Showplan";
+
+pub fn is_showplan_column(name: &str) -> bool {
+    name == SHOWPLAN_COL
+}
+
+/// Plan XML of a row whose first column is the showplan column; `None` for user rows.
+fn plan_xml(row: &Row) -> Option<String> {
+    if !is_showplan_column(row.columns().first()?.name()) {
+        return None;
+    }
+    if let Ok(Some(x)) = row.try_get::<&tiberius::xml::XmlData, _>(0) {
+        return Some(x.to_string());
+    }
+    row.try_get::<&str, _>(0).ok().flatten().map(str::to_string)
+}
+
+/// Run one batch to completion, discarding rows.
+async fn exec_batch(client: &mut MssqlClient, sql: &str) -> Result<(), String> {
+    let stream = client.simple_query(sql).await.map_err(|e| e.to_string())?;
+    stream.into_results().await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Run `sql` and keep only showplan rows; user rows are dropped as they stream by.
+async fn collect_plans(client: &mut MssqlClient, sql: &str) -> Result<Vec<String>, String> {
+    use futures_util::TryStreamExt;
+    let mut rows = client
+        .simple_query(sql)
+        .await
+        .map_err(|e| e.to_string())?
+        .into_row_stream();
+    let mut plans = Vec::new();
+    while let Some(row) = rows.try_next().await.map_err(|e| e.to_string())? {
+        if let Some(x) = plan_xml(&row) {
+            plans.push(x);
+        }
+    }
+    Ok(plans)
+}
+
+/// Estimated (`actual=false`, nothing executes) or actual plan XML, one string per statement.
+/// Actual: caller must have checked the text is a SELECT/WITH; it runs inside a rolled-back transaction.
+pub async fn showplan(
+    client: &mut MssqlClient,
+    sql: &str,
+    actual: bool,
+) -> Result<Vec<String>, String> {
+    const RESET_ERR: &str = "plan mode could not be reset \u{2014} use File \u{2192} Reconnect";
+    if !actual {
+        exec_batch(client, "SET SHOWPLAN_XML ON").await?;
+        let body = collect_plans(client, sql).await;
+        let reset = exec_batch(client, "SET SHOWPLAN_XML OFF").await;
+        if reset.is_err() {
+            return Err(RESET_ERR.into());
+        }
+        return body;
+    }
+    let stream = client
+        .simple_query("SELECT CAST(@@TRANCOUNT AS INT)")
+        .await
+        .map_err(|e| e.to_string())?;
+    let rows: Vec<Row> = stream.into_first_result().await.map_err(|e| e.to_string())?;
+    let open: i32 = rows.first().and_then(|r| r.get(0)).unwrap_or(0);
+    if open > 0 {
+        return Err("Commit or roll back the open transaction before an actual plan".into());
+    }
+    exec_batch(client, "SET STATISTICS XML ON").await?;
+    let body = match exec_batch(client, "BEGIN TRAN").await {
+        Ok(()) => collect_plans(client, sql).await,
+        Err(e) => Err(e),
+    };
+    // ponytail: the user query still runs fully; cap is server time / Stop.
+    let rolled = exec_batch(client, "IF @@TRANCOUNT > 0 ROLLBACK").await;
+    let reset = exec_batch(client, "SET STATISTICS XML OFF").await;
+    if rolled.is_err() || reset.is_err() {
+        return Err(RESET_ERR.into());
+    }
+    body
+}
+
 pub async fn run_sql(client: &mut MssqlClient, sql: &str) -> Result<QueryResult, String> {
     if is_result_query(sql) {
         run_query(client, sql).await
@@ -436,5 +517,17 @@ mod tls_tests {
                 let _ = make_config(&c(m, ca));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod showplan_tests {
+    use super::*;
+
+    #[test]
+    fn showplan_column_match() {
+        assert!(is_showplan_column("Microsoft SQL Server 2005 XML Showplan"));
+        assert!(!is_showplan_column("id"));
+        assert!(!is_showplan_column(""));
     }
 }

@@ -1,4 +1,5 @@
 import type { QueryResult } from "@/types";
+import { mssqlPlanRows } from "@/lib/mssqlShowplan";
 
 /** True when the statement is a read that is safe for EXPLAIN ANALYZE. */
 export function isReadSql(sql: string): boolean {
@@ -38,7 +39,8 @@ export function buildExplainSql(
         ? `EXPLAIN (ANALYZE, FORMAT JSON) ${body}`
         : `EXPLAIN (FORMAT JSON) ${body}`;
     case "mssql":
-      throw new Error("Explain is not supported for SQL Server yet");
+      // Plans come from the `mssql_showplan` command (mssqlApi.ts), not from SQL text.
+      throw new Error("SQL Server plans use mssqlShowplan, not EXPLAIN SQL");
     default:
       throw new Error(`Explain is not supported for engine: ${engine}`);
   }
@@ -178,6 +180,14 @@ function tryParseSqlitePlan(result: QueryResult): ExplainStep[] | null {
 
 /** Extract chart steps from an EXPLAIN QueryResult (engine-agnostic heuristics + PG JSON). */
 export function parseExplainSteps(result: QueryResult): ExplainStep[] {
+  const mssql = mssqlPlanRows(result);
+  if (mssql) {
+    return mssql.slice(0, 40).map((r) => ({
+      label: r.object ? `${r.physicalOp} · ${r.object}` : r.physicalOp,
+      value: r.actualMs ?? r.estCost ?? 0,
+      metric: r.actualMs != null ? "ms" : "cost",
+    }));
+  }
   const fromPg = tryParsePostgresJson(result);
   if (fromPg) return fromPg.slice(0, 40);
 

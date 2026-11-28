@@ -1,4 +1,5 @@
 import type { QueryResult } from "@/types";
+import { mssqlPlanRows } from "@/lib/mssqlShowplan";
 
 export type PlanNode = {
   label: string;
@@ -127,8 +128,34 @@ function tryIndented(result: QueryResult): PlanNode[] | null {
   return roots.length ? roots : null;
 }
 
+/** SQL Server showplan rows: label `physical_op · object`, detail `cost · rows · ms`. */
+function tryMssql(result: QueryResult): PlanNode[] | null {
+  const plan = mssqlPlanRows(result);
+  if (!plan) return null;
+  const byId = new Map<number, PlanNode>();
+  const roots: PlanNode[] = [];
+  for (const r of plan) {
+    const bits: string[] = [];
+    if (r.estCost != null) bits.push(`cost ${r.estCost}`);
+    if (r.actualRows != null) {
+      bits.push(`rows ${r.actualRows}${r.estRows != null ? ` (est ${r.estRows})` : ""}`);
+    } else if (r.estRows != null) bits.push(`rows ${r.estRows}`);
+    if (r.actualMs != null) bits.push(`${r.actualMs} ms`);
+    const node: PlanNode = {
+      label: r.object ? `${r.physicalOp} · ${r.object}` : r.physicalOp,
+      detail: bits.join(" · ") || undefined,
+      children: [],
+    };
+    byId.set(r.nodeId, node);
+    const parent = r.parentId == null ? undefined : byId.get(r.parentId);
+    (parent ? parent.children : roots).push(node);
+  }
+  return roots.length ? roots : null;
+}
+
 export function parseExplainTree(result: QueryResult): PlanNode[] {
   return (
+    tryMssql(result) ??
     tryPgJson(result) ??
     trySqlite(result) ??
     tryMysql(result) ??

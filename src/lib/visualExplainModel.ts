@@ -1,4 +1,5 @@
 import type { QueryResult } from "@/types";
+import { mssqlPlanRows } from "@/lib/mssqlShowplan";
 
 /** Workbench-like access cost band → fill color (white text). */
 export type AccessBand =
@@ -305,10 +306,56 @@ function tryIndented(result: QueryResult): VisualExplainNode[] | null {
   return roots.length ? roots : null;
 }
 
+function mssqlBand(
+  physical: string,
+  logical: string,
+): { kind: VisualExplainNode["kind"]; band: AccessBand; title: string } {
+  if (physical === "Constant Scan") return { kind: "table", band: "blue", title: physical };
+  if (/scan$/i.test(physical)) return { kind: "table", band: "red", title: `Full ${physical}` };
+  if (/seek$/i.test(physical)) return { kind: "table", band: "green", title: physical };
+  if (/lookup$/i.test(physical)) return { kind: "table", band: "orange", title: physical };
+  if (
+    /^(Nested Loops|Merge Join|Hash Match)$/i.test(physical) &&
+    /join/i.test(logical)
+  ) {
+    return { kind: "join", band: "join", title: physical };
+  }
+  return { kind: "op", band: "op", title: physical };
+}
+
+/** SQL Server showplan rows (see mssqlShowplan.ts): node_id / parent_id / physical_op … */
+function tryMssqlRows(result: QueryResult): VisualExplainNode[] | null {
+  const plan = mssqlPlanRows(result);
+  if (!plan) return null;
+  const byId = new Map<number, VisualExplainNode>();
+  const roots: VisualExplainNode[] = [];
+  for (const r of plan) {
+    const m = mssqlBand(r.physicalOp, r.logicalOp);
+    const idx = r.object.match(/^(.*?)(?: \[(.*)\])?$/);
+    const node: VisualExplainNode = {
+      id: nid(),
+      kind: r.parentId == null ? "op" : m.kind,
+      title: m.title,
+      table: idx?.[1] || undefined,
+      key: idx?.[2] || undefined,
+      cost: r.estCost ?? undefined,
+      rows: r.actualRows ?? r.estRows ?? undefined,
+      band: r.parentId == null ? "op" : m.band,
+      tip: bandTip(m.band),
+      children: [],
+    };
+    byId.set(r.nodeId, node);
+    const parent = r.parentId == null ? undefined : byId.get(r.parentId);
+    (parent ? parent.children : roots).push(node);
+  }
+  return roots.length ? roots : null;
+}
+
 /** Build a Workbench-style visual explain tree from an EXPLAIN QueryResult. */
 export function buildVisualExplain(result: QueryResult): VisualExplainNode[] {
   idSeq = 0;
   return (
+    tryMssqlRows(result) ??
     tryPgJson(result) ??
     tryMysql(result) ??
     trySqlite(result) ??
