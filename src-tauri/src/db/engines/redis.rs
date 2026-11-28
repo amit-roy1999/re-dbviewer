@@ -64,8 +64,42 @@ pub fn build_url(cfg: &ConnectionConfig) -> Result<String, String> {
     Ok(format!("{scheme}://{auth}{host}:{port}/{db}{insecure}"))
 }
 
+/// Reads a PEM file; errors name the path but never echo contents.
+fn read_pem(label: &str, path: &str) -> Result<Vec<u8>, String> {
+    let b = std::fs::read(path).map_err(|e| format!("ssl {label} {path}: {}", e.kind()))?;
+    if !b.windows(11).any(|w| w == b"-----BEGIN ") {
+        return Err(format!("ssl {label} {path}: not a PEM file"));
+    }
+    Ok(b)
+}
+
+/// CA / client cert for `rediss://`; None = system trust store, no client auth.
+fn tls_certs(cfg: &ConnectionConfig) -> Result<Option<redis::TlsCertificates>, String> {
+    if !cfg.ssl_enabled() {
+        return Ok(None);
+    }
+    let root_cert = cfg.ssl_ca_path().map(|p| read_pem("CA", p)).transpose()?;
+    let client_tls = match (cfg.ssl_cert_path(), cfg.ssl_key_path()) {
+        (Some(c), Some(k)) => Some(redis::ClientTlsConfig {
+            client_cert: read_pem("cert", c)?,
+            client_key: read_pem("key", k)?,
+        }),
+        (None, None) => None,
+        _ => return Err("client certificate and key must both be set".into()),
+    };
+    if root_cert.is_none() && client_tls.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(redis::TlsCertificates { client_tls, root_cert }))
+}
+
 pub async fn connect(cfg: &ConnectionConfig) -> Result<RedisConn, String> {
-    let client = redis::Client::open(build_url(cfg)?).map_err(|e| e.to_string())?;
+    let url = build_url(cfg)?;
+    let client = match tls_certs(cfg)? {
+        Some(t) => redis::Client::build_with_tls(url, t),
+        None => redis::Client::open(url),
+    }
+    .map_err(|e| e.to_string())?;
     let timeout = redis::AsyncConnectionConfig::new()
         .set_connection_timeout(Some(Duration::from_secs(10)))
         .set_response_timeout(Some(Duration::from_secs(15)));
@@ -413,5 +447,33 @@ mod tests {
         assert!(matches!(prepare("DEL a").unwrap().0, OpKind::Delete));
         assert!(matches!(prepare("FLUSHALL").unwrap().0, OpKind::Delete));
         assert!(matches!(prepare("CONFIG GET *").unwrap().0, OpKind::Ddl));
+    }
+}
+
+#[cfg(test)]
+mod tls_tests {
+    use super::*;
+
+    #[test]
+    fn tls_certs_validation() {
+        let dir = std::env::temp_dir().join(format!("redbv-redis-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ok = dir.join("ca.pem");
+        let bad = dir.join("bad.pem");
+        std::fs::write(&ok, "-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----\n").unwrap();
+        std::fs::write(&bad, "TOP-SECRET-CONTENT").unwrap();
+        let mut c = ConnectionConfig { host: Some("h".into()), ssl_mode: Some("require".into()), ..Default::default() };
+        assert!(tls_certs(&c).unwrap().is_none());
+        c.ssl_ca = Some(ok.to_str().unwrap().into());
+        assert!(tls_certs(&c).unwrap().unwrap().root_cert.is_some());
+        c.ssl_cert = Some(ok.to_str().unwrap().into());
+        assert!(tls_certs(&c).unwrap_err().contains("both"));
+        c.ssl_cert = None;
+        c.ssl_ca = Some(bad.to_str().unwrap().into());
+        let e = tls_certs(&c).unwrap_err();
+        assert!(e.contains("not a PEM") && !e.contains("SECRET"));
+        c.ssl_mode = None; // TLS off: files ignored
+        assert!(tls_certs(&c).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

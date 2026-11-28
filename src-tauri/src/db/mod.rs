@@ -1,4 +1,5 @@
 mod app_store;
+mod cloud_auth;
 mod config;
 mod engines;
 pub mod fake_data;
@@ -7,7 +8,7 @@ pub mod secrets;
 pub mod vault;
 mod session;
 mod transfer;
-mod tunnel;
+pub mod tunnel;
 mod types;
 
 pub use app_store::{AppStore, SavedConnection};

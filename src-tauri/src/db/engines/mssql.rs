@@ -8,19 +8,60 @@ use super::super::types::{
     IndexInfo, PlaceholderStyle, QueryResult, SchemaNode, TableDetails, TableFilter, TableSort,
 };
 
+#[derive(Debug, PartialEq)]
+enum Trust {
+    All,
+    Ca(String),
+    System,
+}
+
+/// Encryption + trust decision from sslMode (pure; tiberius panics if trust_cert and trust_cert_ca are both set).
+/// `off`/empty keeps the legacy local-docker behaviour (no encryption, trust all).
+fn tls_plan(config: &ConnectionConfig) -> (bool, Trust) {
+    let mode = config.ssl_mode.as_deref().unwrap_or("").trim().to_ascii_lowercase();
+    let azure = config.auth_method_or_default() == "azure-ad";
+    if (mode.is_empty() || mode == "disable" || mode == "false") && !azure && !config.ssl_enabled() {
+        return (false, Trust::All);
+    }
+    if mode.starts_with("verify") {
+        return match config.ssl_ca_path() {
+            Some(ca) => (true, Trust::Ca(ca.to_string())),
+            None => (true, Trust::System),
+        };
+    }
+    // require (or azure-ad, which forces encryption): encrypt, do not validate unless the user asked.
+    if azure && config.ssl_ca_path().is_none() && mode.is_empty() {
+        return (true, Trust::System);
+    }
+    (true, Trust::All)
+}
+
 fn make_config(config: &ConnectionConfig) -> Config {
     let mut cfg = Config::new();
     cfg.host(config.host_or("127.0.0.1"));
     cfg.port(config.port.unwrap_or(1433));
-    cfg.authentication(AuthMethod::sql_server(
-        config.user_or("sa"),
-        config.password_or(),
-    ));
+    if config.auth_method_or_default() == "azure-ad" {
+        // resolve_auth puts the Entra access token in `password`
+        cfg.authentication(AuthMethod::aad_token(config.password_or()));
+    } else {
+        cfg.authentication(AuthMethod::sql_server(
+            config.user_or("sa"),
+            config.password_or(),
+        ));
+    }
     let db = config.database_or("master");
     cfg.database(db);
-    // ponytail: trust cert for local/dev; tighten with sslMode later
-    cfg.encryption(EncryptionLevel::NotSupported);
-    cfg.trust_cert();
+    let (encrypted, trust) = tls_plan(config);
+    cfg.encryption(if encrypted {
+        EncryptionLevel::Required
+    } else {
+        EncryptionLevel::NotSupported
+    });
+    match trust {
+        Trust::All => cfg.trust_cert(),
+        Trust::Ca(ca) => cfg.trust_cert_ca(ca),
+        Trust::System => {}
+    }
     cfg
 }
 
@@ -41,6 +82,11 @@ pub async fn session_spid(client: &mut MssqlClient) -> Result<u32, String> {
 }
 
 pub async fn connect(config: &ConnectionConfig) -> Result<MssqlClient, String> {
+    if let (true, Trust::Ca(ca)) = tls_plan(config) {
+        if !std::path::Path::new(&ca).is_file() {
+            return Err(format!("ssl CA file not found: {ca}"));
+        }
+    }
     let cfg = make_config(config);
     let tcp = TcpStream::connect(cfg.get_addr())
         .await
@@ -351,4 +397,44 @@ fn mssql_row_to_json(row: &Row, ncols: usize) -> Vec<serde_json::Value> {
             Value::Null
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tls_tests {
+    use super::*;
+
+    fn c(mode: &str, ca: Option<&str>) -> ConnectionConfig {
+        ConnectionConfig {
+            ssl_mode: Some(mode.into()),
+            ssl_ca: ca.map(Into::into),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn modes_map_to_plans() {
+        assert_eq!(tls_plan(&c("", None)), (false, Trust::All));
+        assert_eq!(tls_plan(&c("disable", None)), (false, Trust::All));
+        assert_eq!(tls_plan(&c("require", None)), (true, Trust::All));
+        assert_eq!(tls_plan(&c("verify-ca", None)), (true, Trust::System));
+        assert_eq!(tls_plan(&c("verify-full", Some("/ca.pem"))), (true, Trust::Ca("/ca.pem".into())));
+        // CA set with require: still no validation (never both trust_cert and trust_cert_ca)
+        assert_eq!(tls_plan(&c("require", Some("/ca.pem"))), (true, Trust::All));
+    }
+
+    #[test]
+    fn azure_forces_encryption() {
+        let mut x = c("", None);
+        x.auth_method = Some("azure-ad".into());
+        assert_eq!(tls_plan(&x), (true, Trust::System));
+    }
+
+    #[test]
+    fn make_config_never_panics() {
+        for m in ["", "require", "verify-ca", "verify-full"] {
+            for ca in [None, Some("/ca.pem")] {
+                let _ = make_config(&c(m, ca));
+            }
+        }
+    }
 }

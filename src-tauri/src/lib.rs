@@ -1,6 +1,7 @@
 #[doc(hidden)]
 pub mod db;
 mod diagnostics;
+mod connections_io;
 mod mongo_cmds;
 mod redis_cmds;
 
@@ -19,85 +20,142 @@ pub(crate) struct AppState {
     pub(crate) session: SessionState,
 }
 
-/// Fill `config.password` from keyring or unlocked vault.
+/// One stored secret of a connection (DB password, SSH password, TLS key passphrase).
+struct Slot {
+    /// Appended to the connection id to form the keyring/vault key ("" keeps the legacy password key).
+    suffix: &'static str,
+    label: &'static str,
+    get: fn(&mut ConnectionConfig) -> &mut Option<String>,
+    in_keyring: fn(&mut ConnectionConfig) -> &mut bool,
+    in_vault: fn(&mut ConnectionConfig) -> &mut bool,
+}
+
+const SLOTS: [Slot; 3] = [
+    Slot {
+        suffix: "",
+        label: "Password",
+        get: |c| &mut c.password,
+        in_keyring: |c| &mut c.password_in_keyring,
+        in_vault: |c| &mut c.password_in_vault,
+    },
+    Slot {
+        suffix: ":ssh",
+        label: "SSH password",
+        get: |c| &mut c.ssh_password,
+        in_keyring: |c| &mut c.ssh_password_in_keyring,
+        in_vault: |c| &mut c.ssh_password_in_vault,
+    },
+    Slot {
+        suffix: ":sslkey",
+        label: "TLS key password",
+        get: |c| &mut c.ssl_key_password,
+        in_keyring: |c| &mut c.ssl_key_password_in_keyring,
+        in_vault: |c| &mut c.ssl_key_password_in_vault,
+    },
+];
+
+fn slot_key(id: &str, slot: &Slot) -> String {
+    format!("{id}{}", slot.suffix)
+}
+
+fn has_secret(v: &Option<String>) -> bool {
+    !v.as_deref().unwrap_or("").is_empty()
+}
+
+/// Remove every secret and storage flag (used before the first plaintext-free insert).
+fn clear_all_secrets(config: &mut ConnectionConfig) {
+    for s in &SLOTS {
+        *(s.get)(config) = None;
+        *(s.in_keyring)(config) = false;
+        *(s.in_vault)(config) = false;
+    }
+}
+
+/// Fill secrets of every slot from keyring or unlocked vault.
 fn hydrate(mut c: SavedConnection) -> SavedConnection {
-    let empty = c.config.password.as_deref().unwrap_or("").is_empty();
-    if !empty {
-        // Legacy plaintext still in SQLite — expose for this session; migrate on save.
-        return c;
-    }
-    if c.config.password_in_keyring {
-        if let Some(pw) = keyring_store::get(&c.id) {
-            c.config.password = Some(pw);
-            return c;
+    for s in &SLOTS {
+        if has_secret((s.get)(&mut c.config)) {
+            // Legacy plaintext still in SQLite — expose for this session; migrate on save.
+            continue;
         }
-    }
-    if c.config.password_in_vault {
-        let id = c.id.clone();
-        if let Ok(Ok(Some(pw))) = vault::with_vault(|v| {
-            if !v.is_unlocked() {
-                return Ok(None);
+        let key = slot_key(&c.id, s);
+        if *(s.in_keyring)(&mut c.config) {
+            if let Some(pw) = keyring_store::get(&key) {
+                *(s.get)(&mut c.config) = Some(pw);
+                continue;
             }
-            v.get(&id)
-        }) {
-            c.config.password = Some(pw);
+        }
+        if *(s.in_vault)(&mut c.config) {
+            if let Ok(Ok(Some(pw))) = vault::with_vault(|v| {
+                if !v.is_unlocked() {
+                    return Ok(None);
+                }
+                v.get(&key)
+            }) {
+                *(s.get)(&mut c.config) = Some(pw);
+            }
         }
     }
     c
 }
 
-/// Persist password to OS keyring, else encrypted vault. Never keeps plaintext in config_json.
-fn secure_config(id: &str, mut config: ConnectionConfig) -> Result<ConnectionConfig, String> {
-    let store = config.store_password;
-    let pw = config.password.clone().unwrap_or_default();
+/// Persist one slot to OS keyring, else encrypted vault. Never keeps plaintext.
+fn secure_slot(id: &str, s: &Slot, config: &mut ConnectionConfig) -> Result<(), String> {
+    let key = slot_key(id, s);
+    let pw = (s.get)(config).clone().unwrap_or_default();
 
-    if !store {
-        keyring_store::delete(id);
+    if !config.store_password {
+        keyring_store::delete(&key);
         let _ = vault::with_vault(|v| {
             if v.is_unlocked() {
-                let _ = v.delete(id);
+                let _ = v.delete(&key);
             }
         });
-        config.password = None;
-        config.password_in_keyring = false;
-        config.password_in_vault = false;
-        config.store_password = false;
-        return Ok(config);
+        *(s.get)(config) = None;
+        *(s.in_keyring)(config) = false;
+        *(s.in_vault)(config) = false;
+        return Ok(());
     }
 
     if pw.is_empty() {
-        config.password = None;
-        return Ok(config);
+        *(s.get)(config) = None;
+        return Ok(());
     }
 
-    if keyring_store::set(id, &pw).is_ok() {
+    if keyring_store::set(&key, &pw).is_ok() {
         let _ = vault::with_vault(|v| {
             if v.is_unlocked() {
-                let _ = v.delete(id);
+                let _ = v.delete(&key);
             }
         });
-        config.password = None;
-        config.password_in_keyring = true;
-        config.password_in_vault = false;
-        config.store_password = true;
-        return Ok(config);
+        *(s.get)(config) = None;
+        *(s.in_keyring)(config) = true;
+        *(s.in_vault)(config) = false;
+        return Ok(());
     }
 
     vault::with_vault(|v| {
         if !v.is_unlocked() {
-            return Err(
-                "OS keyring unavailable and vault is locked. Unlock the vault (or create one) to store the password securely."
-                    .into(),
-            );
+            return Err(format!(
+                "OS keyring unavailable and vault is locked. Unlock the vault (or create one) to store the {} securely.",
+                s.label.to_lowercase()
+            ));
         }
-        v.set(id, &pw)
+        v.set(&key, &pw)
     })??;
 
-    keyring_store::delete(id);
-    config.password = None;
-    config.password_in_keyring = false;
-    config.password_in_vault = true;
-    config.store_password = true;
+    keyring_store::delete(&key);
+    *(s.get)(config) = None;
+    *(s.in_keyring)(config) = false;
+    *(s.in_vault)(config) = true;
+    Ok(())
+}
+
+/// Persist all secret slots to keyring/vault. Never keeps plaintext in config_json.
+fn secure_config(id: &str, mut config: ConnectionConfig) -> Result<ConnectionConfig, String> {
+    for s in &SLOTS {
+        secure_slot(id, s, &mut config)?;
+    }
     Ok(config)
 }
 
@@ -125,14 +183,17 @@ fn persist_secured(
     Ok(secured)
 }
 
-/// Migrate legacy plaintext passwords out of SQLite into keyring/vault when possible.
+/// Migrate legacy plaintext secrets out of SQLite into keyring/vault when possible.
 fn migrate_legacy_plaintext(
     store: &AppStore,
     mut c: SavedConnection,
 ) -> SavedConnection {
-    let has_pw = !c.config.password.as_deref().unwrap_or("").is_empty();
-    let flagged = c.config.password_in_keyring || c.config.password_in_vault;
-    if !has_pw || flagged {
+    let needs = SLOTS.iter().any(|s| {
+        has_secret((s.get)(&mut c.config))
+            && !*(s.in_keyring)(&mut c.config)
+            && !*(s.in_vault)(&mut c.config)
+    });
+    if !needs {
         return c;
     }
     c.config.store_password = true;
@@ -177,19 +238,9 @@ fn save_connection(
 ) -> Result<SavedConnection, String> {
     let accent = accent_color.as_deref().unwrap_or("#2563eb");
     let store = state.store.lock().map_err(|e| e.to_string())?;
-    let mut saved = store.save(
-        &name,
-        &engine,
-        is_favorite,
-        accent,
-        &ConnectionConfig {
-            password: None,
-            password_in_keyring: false,
-            password_in_vault: false,
-            ..config.clone()
-        },
-        &permissions,
-    )?;
+    let mut bare = config.clone();
+    clear_all_secrets(&mut bare);
+    let mut saved = store.save(&name, &engine, is_favorite, accent, &bare, &permissions)?;
     let secured = persist_secured(
         &store,
         &saved.id,
@@ -234,14 +285,16 @@ fn update_connection(
     permissions: Permissions,
 ) -> Result<(), String> {
     let store = state.store.lock().map_err(|e| e.to_string())?;
-    // Preserve storage flags when password field left blank and store remains on.
+    // Per slot: preserve storage flags when the secret field is left blank and store remains on.
     let mut cfg = config;
-    if cfg.store_password
-        && cfg.password.as_deref().unwrap_or("").is_empty()
-    {
-        let existing = store.get(&id)?;
-        cfg.password_in_keyring = existing.config.password_in_keyring;
-        cfg.password_in_vault = existing.config.password_in_vault;
+    if cfg.store_password {
+        let mut existing = store.get(&id)?.config;
+        for s in &SLOTS {
+            if !has_secret((s.get)(&mut cfg)) {
+                *(s.in_keyring)(&mut cfg) = *(s.in_keyring)(&mut existing);
+                *(s.in_vault)(&mut cfg) = *(s.in_vault)(&mut existing);
+            }
+        }
     }
     persist_secured(
         &store,
@@ -271,12 +324,15 @@ fn set_favorite(
 
 #[tauri::command]
 fn delete_connection(state: State<'_, AppState>, id: String) -> Result<(), String> {
-    keyring_store::delete(&id);
-    let _ = vault::with_vault(|v| {
-        if v.is_unlocked() {
-            let _ = v.delete(&id);
-        }
-    });
+    for s in &SLOTS {
+        let key = slot_key(&id, s);
+        keyring_store::delete(&key);
+        let _ = vault::with_vault(|v| {
+            if v.is_unlocked() {
+                let _ = v.delete(&key);
+            }
+        });
+    }
     let _ = state.session.close_id(Some(&id));
     state.store.lock().map_err(|e| e.to_string())?.delete(&id)
 }
@@ -288,21 +344,22 @@ fn clear_connection_password(
 ) -> Result<(), String> {
     let store = state.store.lock().map_err(|e| e.to_string())?;
     let mut conn = store.get(&id)?;
-    keyring_store::delete(&id);
-    if conn.config.password_in_vault {
-        vault::with_vault(|v| {
-            if !v.is_unlocked() {
-                return Err(
-                    "Password is in the app vault but the vault is locked. Unlock the vault first."
-                        .into(),
-                );
-            }
-            v.delete(&id)
-        })??;
+    for s in &SLOTS {
+        let key = slot_key(&id, s);
+        keyring_store::delete(&key);
+        if *(s.in_vault)(&mut conn.config) {
+            vault::with_vault(|v| {
+                if !v.is_unlocked() {
+                    return Err(format!(
+                        "{} is in the app vault but the vault is locked. Unlock the vault first.",
+                        s.label
+                    ));
+                }
+                v.delete(&key)
+            })??;
+        }
     }
-    conn.config.password = None;
-    conn.config.password_in_keyring = false;
-    conn.config.password_in_vault = false;
+    clear_all_secrets(&mut conn.config);
     conn.config.store_password = false;
     store.update(
         &id,
@@ -622,6 +679,13 @@ pub fn run() {
             read_clipboard,
             append_log,
             read_diagnostics,
+            db::tunnel::ssh_config_hosts,
+            db::tunnel::ssh_resolve_host,
+            db::tunnel::ssh_host_fingerprint,
+            db::tunnel::ssh_trust_host,
+            connections_io::export_connections,
+            connections_io::export_connections_json,
+            connections_io::import_connections,
             mongo_cmds::mongo_ping,
             mongo_cmds::mongo_default_db,
             mongo_cmds::mongo_list_databases,
@@ -669,4 +733,48 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod slot_tests {
+    use super::*;
+
+    #[test]
+    fn slot_keys_keep_legacy_password_key() {
+        let k: Vec<String> = SLOTS.iter().map(|s| slot_key("abc", s)).collect();
+        assert_eq!(k, ["abc", "abc:ssh", "abc:sslkey"]);
+    }
+
+    #[test]
+    fn clear_all_secrets_strips_every_slot() {
+        let mut c = ConnectionConfig {
+            password: Some("a".into()),
+            ssh_password: Some("b".into()),
+            ssl_key_password: Some("c".into()),
+            password_in_keyring: true,
+            ssh_password_in_vault: true,
+            ssl_key_password_in_keyring: true,
+            store_password: true,
+            ..Default::default()
+        };
+        clear_all_secrets(&mut c);
+        for s in &SLOTS {
+            assert!(!has_secret((s.get)(&mut c)));
+            assert!(!*(s.in_keyring)(&mut c) && !*(s.in_vault)(&mut c));
+        }
+        assert!(c.store_password);
+    }
+
+    #[test]
+    fn secure_without_store_drops_all_plaintext() {
+        let mut c = ConnectionConfig {
+            password: Some("a".into()),
+            ssh_password: Some("b".into()),
+            ssl_key_password: Some("c".into()),
+            store_password: false,
+            ..Default::default()
+        };
+        let out = secure_config("zz-test-no-store", std::mem::take(&mut c)).unwrap();
+        assert!(out.password.is_none() && out.ssh_password.is_none() && out.ssl_key_password.is_none());
+    }
 }

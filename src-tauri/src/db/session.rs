@@ -86,7 +86,9 @@ impl SessionState {
 
     /// Opens (or re-opens) a connection and makes it active.
     pub fn open(&self, connection: SavedConnection) -> Result<(), String> {
-        let (cfg, tunnel) = maybe_tunnel(&connection.engine, &connection.config)?;
+        // Cloud token is fetched for the real host, before the tunnel rewrites it.
+        let authed = super::cloud_auth::resolve_auth(&connection.engine, &connection.config)?;
+        let (cfg, tunnel) = maybe_tunnel(&connection.engine, &authed)?;
         let db = open_engine(&connection.engine, &cfg)?;
         let id = connection.id.clone();
         let sess = Arc::new(Mutex::new(OpenSession {
@@ -964,7 +966,9 @@ fn cancel_via_side_connection(
     backend_id: u32,
     config: &ConnectionConfig,
 ) -> Result<String, String> {
-    let (cfg, _tunnel) = maybe_tunnel(engine, config)?;
+    // Fresh token: the stored config may hold an expired one.
+    let authed = super::cloud_auth::resolve_auth(engine, config)?;
+    let (cfg, _tunnel) = maybe_tunnel(engine, &authed)?;
     match engine {
         "postgres" => {
             let client = block_on(postgres::open(&cfg))?;
@@ -1043,7 +1047,8 @@ fn open_engine(engine: &str, config: &ConnectionConfig) -> Result<LiveDb, String
 }
 
 pub fn test_engine(engine: &str, config: &ConnectionConfig) -> Result<String, String> {
-    let (config, _tunnel) = maybe_tunnel(engine, config)?;
+    let authed = super::cloud_auth::resolve_auth(engine, config)?;
+    let (config, _tunnel) = maybe_tunnel(engine, &authed)?;
     let config = &config;
     match engine {
         "sqlite" => sqlite::test(config),

@@ -70,10 +70,50 @@ The home screen lists saved connections.
 1. Click **Add** (or edit an existing card). The wide dialog has three sections; **Test** and **Save** stay pinned at the bottom while the body scrolls.
 2. **Connection** — set **name**, **engine**, **favorite** (toggle) and **accent color**. Either paste a **connection URL** (press Enter or leave the field to fill the rest) or use the fields below.
 3. **Server** — host / port / user / password / database (SQLite: file path + Browse). Server engines also have:
-   - **SSL, socket & SSH tunnel**: **SSL mode** + CA / client cert / client key paths (PEM) with **Browse** (PostgreSQL uses all three; MySQL/MariaDB uses the CA only, client cert/key are saved but not used); **Unix socket** (MySQL socket file or PostgreSQL socket directory); **SSH host / user / port / private key** (Browse) via system `ssh` (BatchMode), with optional **Prefer ssh-agent** when the key is already loaded.
+   - **Authentication** (PostgreSQL, MySQL/MariaDB, SQL Server): **Password** (default), **AWS IAM**, **Azure Entra** or **GCP IAM**. See [Cloud sign-in](#cloud-sign-in-aws-iam-azure-entra-gcp-iam). For the token methods the Password field and the Store in Vault option are hidden.
+   - **TLS**: **SSL mode** (Off / require / verify-ca / verify-full) plus CA, client cert and client key files with **Browse**, and **Unix socket** (MySQL socket file or PostgreSQL socket directory). See [TLS per engine](#tls-per-engine).
+   - **SSH tunnel**: see [SSH tunnels](#ssh-tunnels).
    - **Store in Vault** (on by default). See [Password storage](#password-storage).
 4. **Access** (server engines show the Safe mode toggle) — **Safe mode** always confirms INSERT / UPDATE / DELETE / DROP / TRUNCATE before running (banner shown in the workspace). **Custom access** (collapsed; its badge shows the current summary) sets what the connection may do. See [Permissions](#permissions-per-connection).
 5. **Test**, then **Save**.
+
+### TLS per engine
+
+| Engine | What is applied |
+|--------|-----------------|
+| PostgreSQL | SSL mode, CA, client cert + key. The key must be PKCS#8 (`openssl pkcs8 -topk8 -nocrypt -in key.pem`). |
+| MySQL / MariaDB | SSL mode and CA. The client identity must be a **PKCS#12 file** (`.p12` / `.pfx`) set as the client cert, with its passphrase in the key-passphrase field. A PEM pair is rejected with the conversion command: `openssl pkcs12 -export -in client.pem -inkey client.key -out client.p12`. |
+| SQL Server | Off = unencrypted (local dev). require = encrypted, certificate not verified. verify-ca / verify-full = encrypted and verified (against the CA file if set, else the system store; the host name is still checked). Azure Entra forces encryption. |
+| Redis | `rediss://` with optional CA and client cert/key (PEM). |
+| MongoDB | CA and client cert (combined PEM); see the MongoDB section. |
+
+### SSH tunnels
+
+Set **SSH host**, **user** and **port** under **SSH tunnel**; leave the host empty for a direct connection. The tunnel uses the system `ssh` with keep-alive and a 10 s connect timeout.
+
+- **Host alias** dropdown lists the `Host` entries of `~/.ssh/config`; choosing one fills host, user, port, key and jump host from `ssh -G`.
+- **Auth**: **Key file** (Browse; add the key passphrase in the password field if it has one), **ssh-agent** (key must already be loaded) or **Password**. The SSH password / passphrase is stored like database passwords (keyring, else vault) and is only passed to the `ssh` child process.
+- **Jump hosts**: comma-separated `user@host:port` list (up to 5), passed as `ssh -J`.
+- **Host key**: **Trust on first use** (default) adds unknown hosts automatically; **Strict** requires the host to already be in `~/.ssh/known_hosts`. **Trust host key…** shows the server fingerprint(s); only after you confirm is the key appended to `known_hosts`. A changed key is reported with a hint to remove the old entry.
+- Host, user and jump values are validated (letters, digits and `._:[]%-`, not starting with `-`).
+
+### Cloud sign-in (AWS IAM, Azure Entra, GCP IAM)
+
+Choose **Authentication** on the connection form. A short-lived token is fetched with the vendor CLI each time you connect, test or reconnect, used as the password and **never stored or shown**. TLS is turned on automatically. The CLI must be installed and signed in:
+
+| Method | Engines | CLI |
+|--------|---------|-----|
+| AWS IAM (region, optional profile) | PostgreSQL, MySQL/MariaDB | `aws` (v2; `aws sso login` for SSO) |
+| Azure Entra | PostgreSQL, MySQL/MariaDB, SQL Server | `az` (`az login`); the user is the Entra principal |
+| GCP IAM | PostgreSQL, MySQL/MariaDB | `gcloud` (`gcloud auth login`) |
+
+### Import / export connections
+
+On the home screen, **Import / Export** menu:
+
+- **Export connections…** saves all connections to a JSON file. **Passwords, SSH passwords and key passphrases are never exported**; import them elsewhere by typing them again.
+- **Import connections…** reads a `.json` file: either a re-dbviewer export or a DBeaver `data-sources.json` (DBeaver passwords are encrypted in its own file and are not imported). A result dialog lists imported, renamed and skipped connections with reasons. A duplicate name gets ` (2)` appended. Limits: 2 MB, 500 connections; values are validated like any other input.
+- PostgreSQL URLs also carry `sslmode`, `sslrootcert`, `sslcert` and `sslkey`. SSH settings are never put in URLs.
 
 ### Password storage
 
@@ -84,6 +124,8 @@ Passwords are **never** stored as plaintext in the connections SQLite database.
 | **Store in Vault** checked (default) | Prefer **OS keyring** (macOS Keychain / Windows Credential Manager / Linux Secret Service). If keyring set/get fails, use the encrypted **app vault** (Argon2id + AES-256-GCM file under app data). |
 | **Store in Vault** unchecked | Password is not persisted; re-enter when connecting or editing. |
 
+- The SSH password / key passphrase and the MySQL PKCS#12 passphrase use their own keyring/vault entries and are handled the same way (blank = keep stored; **Clear stored password** removes them too).
+- PostgreSQL passwords containing spaces or quotes now work (the connection is built from typed fields, not a string). SSH host / user values are validated so they cannot inject `ssh` options.
 - Config JSON keeps only flags: `passwordInKeyring` / `passwordInVault` (and `storePassword` on save).
 - When the vault is needed and locked, the app opens an **Unlock / Create password vault** dialog (master password stays in memory for the session).
 - On **Edit**, leave Password blank to keep the current stored secret. **Clear stored password** removes keyring/vault entries for that connection.
@@ -447,7 +489,7 @@ re-dbviewer writes a **local-only** error log while you use the app. Nothing is 
 - SQLite cannot change column type / nullability / default or add / drop foreign keys via ALTER (the editor emits a comment instead).
 - Query-tab restore keeps up to 20 tabs / 200,000 characters each per connection.
 - If no OS keyring is available (e.g. no Secret Service on Linux), passwords fall back to the encrypted app vault (not plaintext SQLite). Unlock the vault when opening or saving those connections.
-- SSH tunnels need the `ssh` binary and a key file; password auth is not supported.
+- SSH tunnels need the system `ssh` binary (OpenSSH). Password tunnels answer a single password prompt only; 2FA / OTP prompts are not supported.
 
 ## MongoDB
 
@@ -467,7 +509,7 @@ Pick **MongoDB** (default port 27017) on the connection form, or paste a URL. Th
 | SRV (`mongodb+srv`) | DNS seed list (Atlas). It turns TLS on and **cannot** be combined with an SSH tunnel. |
 | Direct connection | Talk to one host without discovering the replica set. This is forced on when using an SSH tunnel. |
 | TLS | SSL mode → require turns TLS on. *CA file* is passed as `tlsCAFile`. *Client cert* must be a combined PEM, passed as `tlsCertificateKeyFile`. *Allow invalid certificates* is for self-signed dev servers. |
-| SSH tunnel | Same as the SQL engines (system `ssh -L`, key or agent auth). |
+| SSH tunnel | Same as the SQL engines (see [SSH tunnels](#ssh-tunnels)). |
 | Safe mode | Confirms every write: inserts, edits, deletes, index / validator changes, and console writes. |
 
 **Test** pings the server and shows its version.

@@ -8,6 +8,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({
   open: vi.fn(),
+  save: vi.fn(),
 }));
 
 import Home from "@/pages/Home";
@@ -308,5 +309,38 @@ describe("Home", () => {
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(savedArgs()).toBeDefined());
     expect(savedArgs().config.safeMode).toBe(true);
+  });
+  it("renders TLS and SSH network fields for PostgreSQL", async () => {
+    const user = userEvent.setup();
+    render(<Home onOpen={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("home-root")).toBeInTheDocument());
+    await user.click(screen.getByTestId("btn-new-connection"));
+    const dialog = screen.getByRole("dialog");
+    await user.selectOptions(within(dialog).getByTestId("conn-engine"), "postgres");
+    expect(within(dialog).getByText("TLS")).toBeInTheDocument();
+    expect(within(dialog).getByText("SSH tunnel")).toBeInTheDocument();
+    expect(within(dialog).queryByTestId("ssh-use-agent")).not.toBeInTheDocument();
+  });
+
+  it("AWS IAM auth hides the password block", async () => {
+    const user = userEvent.setup();
+    render(<Home onOpen={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("home-root")).toBeInTheDocument());
+    await user.click(screen.getByTestId("btn-new-connection"));
+    const dialog = screen.getByRole("dialog");
+    await user.selectOptions(within(dialog).getByTestId("conn-engine"), "postgres");
+    expect(within(dialog).getByLabelText("Password")).toBeInTheDocument();
+    await user.selectOptions(within(dialog).getByTestId("auth-method"), "aws-iam");
+    expect(within(dialog).queryByLabelText("Password")).not.toBeInTheDocument();
+    expect(within(dialog).queryByTestId("store-password-checkbox")).not.toBeInTheDocument();
+  });
+
+  it("offers Import and Export connections in the header menu", async () => {
+    const user = userEvent.setup();
+    render(<Home onOpen={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("home-root")).toBeInTheDocument());
+    await user.click(screen.getByTestId("btn-connections-io"));
+    expect(await screen.findByText("Import connections…")).toBeInTheDocument();
+    expect(screen.getByText("Export connections…")).toBeInTheDocument();
   });
 });

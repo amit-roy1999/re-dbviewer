@@ -9,13 +9,27 @@ use super::super::types::{
     TableFilter, TableSort,
 };
 
-fn conn_str(config: &ConnectionConfig) -> String {
-    let host = config.socket().unwrap_or_else(|| config.host_or("127.0.0.1"));
-    let port = config.port.unwrap_or(5432);
-    let user = config.user_or("postgres");
-    let password = config.password_or();
-    let db = config.database_or("postgres");
-    format!("host={host} port={port} user={user} password={password} dbname={db}")
+/// Structured connection config (no string formatting: passwords/hosts with spaces, quotes or
+/// `key=value` text can neither break login nor inject connection parameters).
+fn pg_config(config: &ConnectionConfig) -> tokio_postgres::Config {
+    let mut c = tokio_postgres::Config::new();
+    if let Some(sock) = config.socket() {
+        #[cfg(unix)]
+        c.host_path(sock);
+        #[cfg(not(unix))]
+        c.host(sock);
+    } else {
+        let host = config.host_or("127.0.0.1").trim();
+        c.host(host.trim_start_matches('[').trim_end_matches(']'));
+    }
+    c.port(config.port.unwrap_or(5432));
+    c.user(config.user_or("postgres"));
+    c.password(config.password_or());
+    c.dbname(config.database_or("postgres"));
+    if config.ssl_enabled() && config.socket().is_none() {
+        c.ssl_mode(tokio_postgres::config::SslMode::Require);
+    }
+    c
 }
 
 fn tls_connector(config: &ConnectionConfig) -> Result<postgres_native_tls::MakeTlsConnector, String> {
@@ -29,7 +43,9 @@ fn tls_connector(config: &ConnectionConfig) -> Result<postgres_native_tls::MakeT
     if let (Some(cert), Some(key)) = (config.ssl_cert_path(), config.ssl_key_path()) {
         let c = std::fs::read(cert).map_err(|e| format!("ssl cert {cert}: {e}"))?;
         let k = std::fs::read(key).map_err(|e| format!("ssl key {key}: {e}"))?;
-        b.identity(native_tls::Identity::from_pkcs8(&c, &k).map_err(|e| e.to_string())?);
+        b.identity(native_tls::Identity::from_pkcs8(&c, &k).map_err(|e| {
+            format!("client certificate/key rejected ({e}); the key must be PKCS#8 (openssl pkcs8 -topk8 -nocrypt -in key.pem)")
+        })?);
     }
     if !verify {
         b.danger_accept_invalid_certs(true);
@@ -43,19 +59,15 @@ fn tls_connector(config: &ConnectionConfig) -> Result<postgres_native_tls::MakeT
 }
 
 async fn connect(config: &ConnectionConfig) -> Result<tokio_postgres::Client, String> {
-    let s = conn_str(config);
+    let pg = pg_config(config);
     if config.ssl_enabled() && config.socket().is_none() {
-        let (client, connection) = tokio_postgres::connect(&format!("{s} sslmode=require"), tls_connector(config)?)
-            .await
-            .map_err(|e| e.to_string())?;
+        let (client, connection) = pg.connect(tls_connector(config)?).await.map_err(|e| e.to_string())?;
         tokio::spawn(async move {
             let _ = connection.await;
         });
         Ok(client)
     } else {
-        let (client, connection) = tokio_postgres::connect(&s, NoTls)
-            .await
-            .map_err(|e| e.to_string())?;
+        let (client, connection) = pg.connect(NoTls).await.map_err(|e| e.to_string())?;
         tokio::spawn(async move {
             let _ = connection.await;
         });
@@ -721,5 +733,84 @@ mod check_tests {
         assert_eq!(with_pg_position("ERROR: x".into(), None), "ERROR: x");
         assert_eq!(super::format_db_error("m", Some("d")), "m — d");
         assert_eq!(super::format_db_error("m", None), "m");
+    }
+}
+
+#[cfg(test)]
+mod conn_tests {
+    use super::*;
+    use tokio_postgres::config::{Host, SslMode};
+
+    fn base() -> ConnectionConfig {
+        ConnectionConfig {
+            host: Some("db.example".into()),
+            user: Some("u".into()),
+            database: Some("d".into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn awkward_password_is_verbatim_and_cannot_inject() {
+        for pw in ["p@ss word'\"\\", "a b'c sslmode=disable", "x sslmode=disable"] {
+            let mut c = base();
+            c.password = Some(pw.into());
+            c.ssl_mode = Some("require".into());
+            let pg = pg_config(&c);
+            assert_eq!(pg.get_password(), Some(pw.as_bytes()));
+            assert_eq!(pg.get_ssl_mode(), SslMode::Require);
+            assert_eq!(pg.get_dbname(), Some("d"));
+        }
+    }
+
+    #[test]
+    fn hostile_host_and_db_stay_single_values() {
+        let mut c = base();
+        c.host = Some("h sslmode=disable".into());
+        c.database = Some("d user=root".into());
+        c.ssl_mode = Some("require".into());
+        let pg = pg_config(&c);
+        assert_eq!(pg.get_hosts().len(), 1);
+        assert_eq!(pg.get_ssl_mode(), SslMode::Require);
+        assert_eq!(pg.get_dbname(), Some("d user=root"));
+        assert_eq!(pg.get_user(), Some("u"));
+    }
+
+    #[test]
+    fn ipv6_brackets_stripped_and_no_ssl_keeps_default_mode() {
+        let mut c = base();
+        c.host = Some("[::1]".into());
+        c.port = Some(5433);
+        let pg = pg_config(&c);
+        assert!(matches!(&pg.get_hosts()[0], Host::Tcp(h) if h == "::1"));
+        assert_eq!(pg.get_ports(), &[5433]);
+        assert_eq!(pg.get_ssl_mode(), SslMode::Prefer);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_socket_is_a_path_host_without_tls() {
+        let mut c = base();
+        c.socket_path = Some("/var/run/postgresql".into());
+        c.ssl_mode = Some("require".into());
+        let pg = pg_config(&c);
+        assert!(matches!(&pg.get_hosts()[0], Host::Unix(p) if p.to_str() == Some("/var/run/postgresql")));
+        assert_eq!(pg.get_ssl_mode(), SslMode::Prefer);
+    }
+
+    #[test]
+    fn bad_key_error_has_hint_and_no_contents() {
+        let dir = std::env::temp_dir().join(format!("redbv-pg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (c, k) = (dir.join("c.pem"), dir.join("k.pem"));
+        std::fs::write(&c, "SECRET-CERT-BODY").unwrap();
+        std::fs::write(&k, "SECRET-KEY-BODY").unwrap();
+        let mut cfg = base();
+        cfg.ssl_mode = Some("require".into());
+        cfg.ssl_cert = Some(c.to_str().unwrap().into());
+        cfg.ssl_key = Some(k.to_str().unwrap().into());
+        let e = tls_connector(&cfg).err().unwrap();
+        assert!(e.contains("PKCS#8") && !e.contains("SECRET"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

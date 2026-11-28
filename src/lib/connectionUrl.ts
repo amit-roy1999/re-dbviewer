@@ -101,6 +101,13 @@ export function parseConnectionUrl(raw: string): ParsedConnectionUrl {
       password: decodeURIComponent(url.password || "") || null,
       database,
       sslMode,
+      ...(engine === "postgres"
+        ? {
+            sslCert: url.searchParams.get("sslcert"),
+            sslKey: url.searchParams.get("sslkey"),
+            sslCa: url.searchParams.get("sslrootcert"),
+          }
+        : {}),
     },
   };
 }
@@ -189,10 +196,16 @@ export function buildConnectionUrl(engine: Engine, config: ConnectionConfig): st
 
   const scheme = ENGINE_SCHEME[engine];
   const db = config.database ? `/${encodeURIComponent(config.database)}` : "";
-  const ssl = config.sslMode
-    ? `?sslmode=${encodeURIComponent(config.sslMode)}`
-    : "";
-  return `${scheme}://${auth}${host}:${port}${db}${ssl}`;
+  // SSH settings are never encoded in URLs.
+  const params = new URLSearchParams();
+  if (config.sslMode) params.set("sslmode", config.sslMode);
+  if (engine === "postgres") {
+    if (config.sslCert) params.set("sslcert", config.sslCert);
+    if (config.sslKey) params.set("sslkey", config.sslKey);
+    if (config.sslCa) params.set("sslrootcert", config.sslCa);
+  }
+  const q = params.toString();
+  return `${scheme}://${auth}${host}:${port}${db}${q ? `?${q}` : ""}`;
 }
 
 export function defaultPort(engine: Engine): number {

@@ -1,7 +1,7 @@
 import { NativeSelect } from "@/components/ui/native-select";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import {
   MoreHorizontal,
   Plus,
@@ -13,6 +13,8 @@ import {
   Zap,
   Search,
   ChevronDown,
+  Download,
+  Upload,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type {
@@ -70,6 +72,12 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { deleteStoredSqlTabs } from "@/lib/queryTabsStore";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { NetworkFields } from "@/components/connection/NetworkFields";
+import { AuthMethodFields, usesPasswordAuth } from "@/components/connection/AuthMethodFields";
+import { exportConnections, importConnections, type ImportReport } from "@/lib/connectionsIoApi";
+import { importDbeaver } from "@/lib/importDbeaver";
+import { readTextFile } from "@/lib/fileApi";
+import { notify } from "@/lib/notify";
 
 const ENGINE_ICONS: Record<Engine, LucideIcon> = {
   sqlite: HardDrive,
@@ -159,6 +167,7 @@ export default function Home({ onOpen }: Props) {
   const [dialogStatus, setDialogStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [importReport, setImportReport] = useState<ImportReport | null>(null);
   const [vault, setVault] = useState<VaultStatus | null>(null);
   const [unlockOpen, setUnlockOpen] = useState(false);
   const [masterPw, setMasterPw] = useState("");
@@ -264,6 +273,18 @@ export default function Home({ onOpen }: Props) {
             sshPort: draft.config.sshPort,
             sshUser: draft.config.sshUser,
             sshKeyPath: draft.config.sshKeyPath,
+            sshAuth: draft.config.sshAuth,
+            sshPassword: draft.config.sshPassword,
+            sshPasswordInKeyring: draft.config.sshPasswordInKeyring,
+            sshPasswordInVault: draft.config.sshPasswordInVault,
+            sshJumpHosts: draft.config.sshJumpHosts,
+            sshHostKeyPolicy: draft.config.sshHostKeyPolicy,
+            sslKeyPassword: draft.config.sslKeyPassword,
+            sslKeyPasswordInKeyring: draft.config.sslKeyPasswordInKeyring,
+            sslKeyPasswordInVault: draft.config.sslKeyPasswordInVault,
+            authMethod: draft.config.authMethod,
+            awsRegion: draft.config.awsRegion,
+            awsProfile: draft.config.awsProfile,
             passwordInKeyring: draft.config.passwordInKeyring,
             passwordInVault: draft.config.passwordInVault,
             storePassword: draft.config.storePassword ?? true,
@@ -319,6 +340,53 @@ export default function Home({ onOpen }: Props) {
       }
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function exportAll() {
+    try {
+      // The backend writes the file; secrets are never included.
+      const path = await save({
+        defaultPath: "re-dbviewer-connections.json",
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (!path) return;
+      const n = await exportConnections(path);
+      notify.success(`Exported ${n} connection${n === 1 ? "" : "s"} (passwords not included)`);
+    } catch (e) {
+      notify.error(`Export failed: ${String(e)}`);
+    }
+  }
+
+  async function importFromFile() {
+    try {
+      const file = await open({
+        multiple: false,
+        filters: [{ name: "JSON", extensions: ["json"] }],
+      });
+      if (typeof file !== "string") return;
+      const text = await readTextFile(file);
+      let json = text;
+      let dbeaverSkipped: { name: string; reason: string }[] = [];
+      let parsed: { format?: string; connections?: unknown };
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        throw new Error("Not a valid JSON file");
+      }
+      if (parsed?.format !== "re-dbviewer-connections") {
+        // DBeaver data-sources.json: connections keyed by id, each with `configuration`.
+        const r = importDbeaver(text);
+        json = JSON.stringify(r.file);
+        dbeaverSkipped = r.skipped;
+      }
+      const rep = await importConnections(json);
+      const merged = { ...rep, skipped: [...dbeaverSkipped, ...rep.skipped] };
+      setImportReport(merged);
+      notify.success(`Imported ${merged.imported} connection${merged.imported === 1 ? "" : "s"}`);
+      await reload();
+    } catch (e) {
+      notify.error(`Import failed: ${String(e)}`);
     }
   }
 
@@ -582,167 +650,8 @@ export default function Home({ onOpen }: Props) {
     );
   }
 
-  function cfgField(
-    label: string,
-    key: keyof ConnectionConfig,
-    placeholder = "",
-    type: "text" | "number" = "text",
-    browse?: boolean,
-  ) {
-    if (!draft) return null;
-    const v = draft.config[key];
-    return (
-      <div className="grid gap-1.5">
-        <Label>{label}</Label>
-        <div className={browse ? "flex gap-2" : undefined}>
-          <Input
-            type={type}
-            className="font-mono text-xs"
-            placeholder={placeholder}
-            value={typeof v === "string" || typeof v === "number" ? v : ""}
-            onChange={(e) =>
-              setDraft(
-                syncUrl({
-                  ...draft,
-                  config: {
-                    ...draft.config,
-                    [key]:
-                      type === "number"
-                        ? e.target.value
-                          ? Number(e.target.value)
-                          : null
-                        : e.target.value,
-                  },
-                }),
-              )
-            }
-          />
-          {browse ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={async () => {
-                const file = await open({ multiple: false });
-                if (typeof file === "string") {
-                  setDraft(
-                    syncUrl({
-                      ...draft,
-                      config: { ...draft.config, [key]: file },
-                    }),
-                  );
-                }
-              }}
-            >
-              Browse
-            </Button>
-          ) : null}
-        </div>
-      </div>
-    );
-  }
-
-  function networkFields() {
-    if (!draft) return null;
-    const mysqlLike = draft.engine === "mysql" || draft.engine === "mariadb";
-    const hasSsh = !!draft.config.sshHost?.trim();
-    return (
-      <details
-        className="rounded-md border border-border p-2.5"
-        open={
-          !!(
-            draft.config.sslMode ||
-            draft.config.sslCa ||
-            draft.config.socketPath ||
-            hasSsh
-          )
-        }
-      >
-        <summary className="cursor-pointer text-sm font-medium">
-          SSL, socket &amp; SSH tunnel
-        </summary>
-        <div className="mt-2 grid gap-2 sm:grid-cols-2">
-          <div className="grid gap-1.5 sm:col-span-2">
-            <Label>SSL mode</Label>
-            <NativeSelect
-              className="h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30 dark:[color-scheme:dark]"
-              value={draft.config.sslMode ?? ""}
-              onChange={(e) =>
-                setDraft(
-                  syncUrl({
-                    ...draft,
-                    config: { ...draft.config, sslMode: e.target.value || null },
-                  }),
-                )
-              }
-            >
-              <option value="">Off</option>
-              <option value="require">require (no verify)</option>
-              <option value="verify-ca">verify-ca</option>
-              <option value="verify-full">verify-full</option>
-            </NativeSelect>
-          </div>
-          {cfgField("SSL CA file (PEM)", "sslCa", "/path/ca.pem", "text", true)}
-          {cfgField(
-            "SSL client cert (PEM)",
-            "sslCert",
-            mysqlLike ? "saved; not used by MySQL driver" : "/path/client.pem",
-            "text",
-            true,
-          )}
-          {cfgField(
-            "SSL client key (PEM)",
-            "sslKey",
-            mysqlLike ? "saved; not used by MySQL driver" : "/path/client.key",
-            "text",
-            true,
-          )}
-          {draft.engine === "postgres" || mysqlLike ? (
-            <div className="sm:col-span-2">
-              {cfgField(
-                mysqlLike ? "Unix socket file" : "Unix socket directory",
-                "socketPath",
-                mysqlLike ? "/var/run/mysqld/mysqld.sock" : "/var/run/postgresql",
-              )}
-            </div>
-          ) : null}
-          <div className="sm:col-span-2">
-            {cfgField("SSH host", "sshHost", "bastion.example.com")}
-          </div>
-          {cfgField("SSH user", "sshUser")}
-          {cfgField("SSH port", "sshPort", "22", "number")}
-          <div className="sm:col-span-2">
-            {cfgField(
-              "SSH private key file",
-              "sshKeyPath",
-              "~/.ssh/id_ed25519",
-              "text",
-              true,
-            )}
-          </div>
-          <label className="flex items-center gap-2 text-sm sm:col-span-2">
-            <input
-              type="checkbox"
-              data-testid="ssh-use-agent"
-              checked={!!draft.config.sshUseAgent}
-              onChange={(e) =>
-                setDraft({
-                  ...draft,
-                  config: { ...draft.config, sshUseAgent: e.target.checked },
-                })
-              }
-            />
-            Prefer ssh-agent (key must already be loaded; no password prompt)
-          </label>
-          <p className="text-xs text-muted-foreground sm:col-span-2">
-            {hasSsh
-              ? "SSH tunnel uses system `ssh -N -L` (BatchMode). Browse for SSL/SSH files. MySQL client cert/key are stored but not applied by the driver."
-              : "Optional. Leave SSH host empty for a direct connection. Use Browse for SSL PEMs."}{" "}
-            Prefer Store in Vault for DB passwords.
-          </p>
-        </div>
-      </details>
-    );
+  function patchConfig(p: Partial<ConnectionConfig>) {
+    setDraft((d) => (d ? syncUrl({ ...d, config: { ...d.config, ...p } }) : d));
   }
 
   function mongoFields() {
@@ -884,6 +793,24 @@ export default function Home({ onOpen }: Props) {
         </div>
         <div className="flex items-center gap-2">
           <ThemeToggle />
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" data-testid="btn-connections-io">
+                Import / Export
+                <ChevronDown className="size-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem data-testid="menu-import-connections" onClick={() => void importFromFile()}>
+                <Upload className="size-4" />
+                Import connections…
+              </DropdownMenuItem>
+              <DropdownMenuItem data-testid="menu-export-connections" onClick={() => void exportAll()}>
+                <Download className="size-4" />
+                Export connections…
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button
             data-testid="btn-new-connection"
             disabled={busy}
@@ -964,6 +891,47 @@ export default function Home({ onOpen }: Props) {
           </p>
         ) : null}
       </section>
+
+      <Dialog open={importReport != null} onOpenChange={(o) => !o && setImportReport(null)}>
+        <DialogContent data-testid="import-report" className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Import result</DialogTitle>
+            <DialogDescription>
+              Imported {importReport?.imported ?? 0}. Passwords are never imported; enter them when you connect.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid max-h-64 gap-2 overflow-auto text-sm">
+            {importReport?.renamed?.length ? (
+              <div>
+                <p className="font-medium">Renamed</p>
+                <ul className="text-xs text-muted-foreground">
+                  {importReport.renamed.map((r, i) => (
+                    <li key={i}>{r.from} → {r.to}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            {importReport?.skipped.length ? (
+              <div>
+                <p className="font-medium">Skipped</p>
+                <ul className="text-xs text-muted-foreground">
+                  {importReport.skipped.map((s, i) => (
+                    <li key={i}>{s.name}: {s.reason}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            {importReport?.errors?.length ? (
+              <Alert variant="destructive">
+                <AlertDescription>{importReport.errors.join("; ")}</AlertDescription>
+              </Alert>
+            ) : null}
+          </div>
+          <DialogFooter>
+            <Button onClick={() => setImportReport(null)}>Close</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={draft != null} onOpenChange={(o) => !o && setDraft(null)}>
         <DialogContent className="flex max-h-[90vh] flex-col gap-0 p-0 sm:max-w-3xl">
@@ -1193,6 +1161,17 @@ export default function Home({ onOpen }: Props) {
                       }
                     />
                   </div>
+                  {["postgres", "mysql", "mariadb", "mssql"].includes(draft.engine) ? (
+                    <div className="md:col-span-2">
+                      <AuthMethodFields
+                        engine={draft.engine}
+                        config={draft.config}
+                        onChange={patchConfig}
+                      />
+                    </div>
+                  ) : null}
+                  {usesPasswordAuth(draft.config) ? (
+                  <>
                   <div className="grid gap-1.5">
                     <Label htmlFor="conn-password">Password</Label>
                     <Input
@@ -1219,10 +1198,16 @@ export default function Home({ onOpen }: Props) {
                     />
                   </div>
                   {passwordStoreControls()}
+                  </>
+                  ) : null}
                 </>
                 )}
                 {draft.engine === "mongodb" ? <div className="md:col-span-2">{mongoFields()}</div> : null}
-                {draft.engine !== "sqlite" ? <div className="md:col-span-2">{networkFields()}</div> : null}
+                {draft.engine !== "sqlite" ? (
+                  <div className="md:col-span-2">
+                    <NetworkFields engine={draft.engine} config={draft.config} onChange={patchConfig} />
+                  </div>
+                ) : null}
               </section>
 
               <section className="grid gap-3 border-t pt-3">

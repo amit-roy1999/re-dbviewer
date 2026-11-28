@@ -33,6 +33,22 @@ export type ConnectionConfig = {
   safeMode?: boolean;
   /** Prefer keys from ssh-agent (BatchMode; key must already be loaded). */
   sshUseAgent?: boolean;
+  /** Absent: legacy (key if sshKeyPath, agent if sshUseAgent). */
+  sshAuth?: "key" | "agent" | "password" | null;
+  /** SSH password or key passphrase (secret; stripped before persist). */
+  sshPassword?: string | null;
+  sshPasswordInKeyring?: boolean;
+  sshPasswordInVault?: boolean;
+  /** "user@h1:22,h2" */
+  sshJumpHosts?: string | null;
+  sshHostKeyPolicy?: "accept-new" | "strict" | null;
+  /** PKCS#12 passphrase (MySQL client identity; secret). */
+  sslKeyPassword?: string | null;
+  sslKeyPasswordInKeyring?: boolean;
+  sslKeyPasswordInVault?: boolean;
+  authMethod?: "password" | "aws-iam" | "azure-ad" | "gcp-iam" | null;
+  awsRegion?: string | null;
+  awsProfile?: string | null;
   /** MongoDB: credentials database (default admin). */
   authSource?: string | null;
   /** MongoDB: replica set name. */

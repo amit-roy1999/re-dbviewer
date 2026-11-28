@@ -78,3 +78,25 @@ describe("connectionUrl mongodb / redis", () => {
     expect(p.config.port).toBe(6380);
   });
 });
+
+describe("connectionUrl postgres TLS params", () => {
+  const url =
+    "postgresql://u:p@db:5432/app?sslmode=verify-full&sslrootcert=%2Fc%2Fca.pem&sslcert=%2Fc%2Fcert.pem&sslkey=%2Fc%2Fkey.pem";
+
+  it("maps sslmode / sslrootcert / sslcert / sslkey into the config", () => {
+    const { config } = parseConnectionUrl(url);
+    expect(config).toMatchObject({
+      sslMode: "verify-full",
+      sslCa: "/c/ca.pem",
+      sslCert: "/c/cert.pem",
+      sslKey: "/c/key.pem",
+    });
+  });
+
+  it("round-trips and never encodes SSH settings", () => {
+    const { engine, config } = parseConnectionUrl(url);
+    const out = buildConnectionUrl(engine, { ...config, sshHost: "bastion", sshUser: "me" });
+    expect(parseConnectionUrl(out).config).toMatchObject({ sslCa: "/c/ca.pem", sslKey: "/c/key.pem" });
+    expect(out).not.toMatch(/ssh|bastion/i);
+  });
+});
