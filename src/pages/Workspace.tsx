@@ -76,6 +76,9 @@ import { ResultGrid } from "@/components/ResultGrid";
 import { BusyBar, useElapsedSeconds } from "@/components/BusyBar";
 import { Progress } from "@/components/ui/progress";
 import { VisualExplain } from "@/components/VisualExplain";
+import { MssqlMissingIndexNote } from "@/components/MssqlMissingIndexNote";
+import { mssqlShowplan } from "@/lib/mssqlApi";
+import { parseShowplan, showplanToResult, type MissingIndex } from "@/lib/mssqlShowplan";
 import { JsonResultView } from "@/components/JsonResultView";
 import { RelationQueryBuilder } from "@/components/RelationQueryBuilder";
 import { QueryHistoryPanel } from "@/components/QueryHistoryPanel";
@@ -636,6 +639,7 @@ export default function Workspace({
     edits: Record<string, { row: number; column: string; value: string | null }>;
   } | null>(null);
   const [showCompare, setShowCompare] = useState(false);
+  const [mssqlMissing, setMssqlMissing] = useState<MissingIndex[]>([]);
   /** Column names per table, opened on demand (used by column pickers / DDL tools, not autocomplete). */
   const [columnsCache, setColumnsCache] = useState<Record<string, string[]>>(
     {},
@@ -2244,10 +2248,19 @@ export default function Workspace({
       if (qs.analyzeExplain && !useAnalyze) {
         setStatus("Analyze only applies to SELECT / WITH / VALUES — using EXPLAIN");
       }
-      const res = await invoke<QueryResult>("run_sql", {
-        sql: buildExplainSql(engine, stmt, useAnalyze),
-      });
+      let res: QueryResult;
+      let missing: MissingIndex[] = [];
+      if (engine === "mssql") {
+        const xmls = await mssqlShowplan(stmt, useAnalyze, connection.id);
+        res = showplanToResult(xmls);
+        missing = parseShowplan(xmls).missing;
+      } else {
+        res = await invoke<QueryResult>("run_sql", {
+          sql: buildExplainSql(engine, stmt, useAnalyze),
+        });
+      }
       if (isCancelled(token)) return;
+      setMssqlMissing(missing);
       const ms = Math.round(performance.now() - t0);
       setQ(id, {
         result: null,
@@ -3733,7 +3746,7 @@ export default function Workspace({
           </div>
 
           {workspaceMode === "admin" ? (
-            <AdminNav active={adminView} onSelect={setAdminView} />
+            <AdminNav active={adminView} onSelect={setAdminView} engine={engine} />
           ) : (
             <>
           <div className="space-y-1.5 border-b border-border px-2 py-2">
@@ -4615,7 +4628,7 @@ export default function Workspace({
                     disabled={busy}
                     title={
                       connection.engine === "mssql"
-                        ? "Explain is not supported for SQL Server yet"
+                        ? "Show estimated execution plan (nothing is executed)"
                         : "Show query plan (EXPLAIN)"
                     }
                     onClick={() => void explainSql()}
@@ -4630,16 +4643,13 @@ export default function Workspace({
                   <label
                     className={cn(
                       "flex items-center gap-1.5 text-xs text-muted-foreground",
-                      connection.engine === "sqlite" ||
-                        connection.engine === "mssql"
-                        ? "opacity-50"
-                        : null,
+                      connection.engine === "sqlite" ? "opacity-50" : null,
                     )}
                     title={
                       connection.engine === "sqlite"
                         ? "SQLite uses EXPLAIN QUERY PLAN (Analyze N/A)"
                         : connection.engine === "mssql"
-                          ? "Explain not supported on SQL Server yet"
+                          ? "Actual plan — runs the SELECT (rolled back), no open transaction allowed"
                           : "EXPLAIN ANALYZE — SELECT / WITH / VALUES only"
                     }
                   >
@@ -4648,9 +4658,7 @@ export default function Workspace({
                       className="size-3.5 accent-primary"
                       checked={q.analyzeExplain}
                       disabled={
-                        busy ||
-                        connection.engine === "sqlite" ||
-                        connection.engine === "mssql"
+                        busy || connection.engine === "sqlite"
                       }
                       onChange={(e) =>
                         activeTab?.kind === "sql" &&
@@ -4790,8 +4798,16 @@ export default function Workspace({
                   {q.explainView === "table" ? (
                     <ResultGrid result={q.explainResult} />
                   ) : (
-                    <div className="min-h-0 flex-1 overflow-hidden">
-                      <VisualExplain result={q.explainResult} />
+                    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                      <div className="min-h-0 flex-1 overflow-hidden">
+                        <VisualExplain result={q.explainResult} />
+                      </div>
+                      {engine === "mssql" ? (
+                        <MssqlMissingIndexNote
+                          missing={mssqlMissing}
+                          onOpenInEditor={(sql) => insertAtCursor(sql)}
+                        />
+                      ) : null}
                     </div>
                   )}
                 </div>
