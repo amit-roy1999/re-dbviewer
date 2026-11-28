@@ -335,13 +335,26 @@ fn with_pg_position(msg: String, pos: Option<u32>) -> String {
     }
 }
 
-/// `e.to_string()` plus the server's original-query error position, if any.
+/// `message` (+ ` — detail` when present).
+fn format_db_error(message: &str, detail: Option<&str>) -> String {
+    match detail {
+        Some(d) if !d.is_empty() => format!("{message} — {d}"),
+        _ => message.to_string(),
+    }
+}
+
+/// Server message/detail plus the original-query error position, if any.
 fn pg_err(e: tokio_postgres::Error) -> String {
-    let pos = e.as_db_error().and_then(|d| match d.position() {
-        Some(ErrorPosition::Original(n)) => Some(*n),
-        _ => None,
-    });
-    with_pg_position(e.to_string(), pos)
+    match e.as_db_error() {
+        Some(d) => {
+            let pos = match d.position() {
+                Some(ErrorPosition::Original(n)) => Some(*n),
+                _ => None,
+            };
+            with_pg_position(format_db_error(d.message(), d.detail()), pos)
+        }
+        None => e.to_string(),
+    }
 }
 
 /// Parse/describe only (never executes). `Some(message)` = server rejected the statement.
@@ -706,5 +719,7 @@ mod check_tests {
     fn position_suffix() {
         assert_eq!(with_pg_position("ERROR: x".into(), Some(10)), "ERROR: x (at character 10)");
         assert_eq!(with_pg_position("ERROR: x".into(), None), "ERROR: x");
+        assert_eq!(super::format_db_error("m", Some("d")), "m — d");
+        assert_eq!(super::format_db_error("m", None), "m");
     }
 }

@@ -31,6 +31,17 @@ describe("preferences", () => {
     expect(loadPreferences().editorFontSize).toBe(15);
   });
 
+  it("editorLiveCheck defaults on and old stored prefs merge", () => {
+    expect(DEFAULT_PREFS.editorLiveCheck).toBe(true);
+    localStorage.setItem("re-dbviewer:preferences", JSON.stringify({ uiZoom: 90 }));
+    expect(loadPreferences().editorLiveCheck).toBe(true);
+    localStorage.setItem(
+      "re-dbviewer:preferences",
+      JSON.stringify({ editorLiveCheck: false }),
+    );
+    expect(loadPreferences().editorLiveCheck).toBe(false);
+  });
+
   it("queryParams defaults on, old stored prefs merge, and persists", () => {
     expect(DEFAULT_PREFS.queryParams).toBe(true);
     localStorage.setItem("re-dbviewer:preferences", JSON.stringify({ uiZoom: 90 }));

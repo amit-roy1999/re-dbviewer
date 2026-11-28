@@ -138,6 +138,23 @@ export function PreferencesDialog({ open, onClose, onSaved }: Props) {
             />
             Soft wrap
           </label>
+          <label className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={prefs.editorLiveCheck}
+              onChange={(e) =>
+                setPrefs((p) => ({ ...p, editorLiveCheck: e.target.checked }))
+              }
+            />
+            <span>
+              Live SQL syntax check
+              <span className="block text-xs text-muted-foreground">
+                Checks the statement under the cursor with the server without
+                running it (PostgreSQL, MySQL, SQLite)
+              </span>
+            </span>
+          </label>
           <label className="flex items-center gap-2">
             <input
               type="checkbox"

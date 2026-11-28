@@ -311,6 +311,12 @@ export function AppMenuBar({
           >
             Toggle Context Help
           </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={!ws || !actions?.toggleResultsPane}
+            onSelect={() => actions?.toggleResultsPane?.()}
+          >
+            Toggle results pane (bottom/right)
+          </DropdownMenuItem>
             </>
           ) : null}
           <DropdownMenuItem onSelect={() => onCommandPalette?.()}>

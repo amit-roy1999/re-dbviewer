@@ -4,6 +4,8 @@ export type AppPreferences = {
   editorFontSize: number;
   editorTabSize: number;
   editorSoftWrap: boolean;
+  /** Server-side syntax check of the statement under the cursor. */
+  editorLiveCheck: boolean;
   defaultLimit: number;
   confirmDestructive: boolean;
   highContrast: boolean;
@@ -25,6 +27,7 @@ export const DEFAULT_PREFS: AppPreferences = {
   editorFontSize: 13,
   editorTabSize: 2,
   editorSoftWrap: false,
+  editorLiveCheck: true,
   defaultLimit: 100,
   confirmDestructive: true,
   highContrast: false,

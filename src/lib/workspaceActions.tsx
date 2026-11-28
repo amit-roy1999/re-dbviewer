@@ -18,6 +18,8 @@ export type WorkspaceActions = {
   commitTx: () => void;
   rollbackTx: () => void;
   toggleHelp: () => void;
+  /** Move query results between bottom and right of the editor. Optional: non-SQL workspaces omit it. */
+  toggleResultsPane?: () => void;
   globalSearch: () => void;
   inspectTable: () => void;
   dumpSchema: (includeData?: boolean) => void;

@@ -102,4 +102,12 @@ describe("appCommands", () => {
     expect(commandAvailable(byId("mongo.aggregation"), mysql)).toBe(false);
     expect(commandAvailable(byId("mongo.aggregation"), ctx())).toBe(false);
   });
+
+  it("registers the results pane toggle", () => {
+    const cmd = buildAppCommands().find((c) => c.id === "view.results-pane")!;
+    expect(cmd.title).toBe("Toggle results pane (bottom/right)");
+    const toggleResultsPane = vi.fn();
+    cmd.run(ctx({ actions: { toggleResultsPane } as never }));
+    expect(toggleResultsPane).toHaveBeenCalled();
+  });
 });

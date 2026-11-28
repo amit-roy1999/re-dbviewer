@@ -1,5 +1,7 @@
 import { useState } from "react";
 import type { QueryResult } from "@/types";
+import { PanelBottom, PanelRight } from "lucide-react";
+import { IconTip } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -16,10 +18,23 @@ type Props = {
   pinned: PinnedResult | null;
   onPin: () => void;
   onUnpin: () => void;
+  /** Show the pinned result beside the current one. */
+  onSideBySide?: () => void;
+  orientation?: "bottom" | "right";
+  onToggleOrientation?: () => void;
 };
 
 /** Pin the current result, then compare column names / row counts against a later one. */
-export function ResultPinBar({ current, currentSql, pinned, onPin, onUnpin }: Props) {
+export function ResultPinBar({
+  current,
+  currentSql,
+  pinned,
+  onPin,
+  onUnpin,
+  onSideBySide,
+  orientation = "bottom",
+  onToggleOrientation,
+}: Props) {
   const [open, setOpen] = useState(false);
   const all = pinned
     ? [...new Set([...pinned.result.columns, ...current.columns])]
@@ -36,6 +51,11 @@ export function ResultPinBar({ current, currentSql, pinned, onPin, onUnpin }: Pr
           <Button size="xs" variant="ghost" onClick={() => setOpen(true)}>
             Compare pinned
           </Button>
+          {onSideBySide ? (
+            <Button size="xs" variant="ghost" onClick={onSideBySide}>
+              Compare side by side
+            </Button>
+          ) : null}
           <Button size="xs" variant="ghost" onClick={onUnpin}>
             Unpin
           </Button>
@@ -43,6 +63,20 @@ export function ResultPinBar({ current, currentSql, pinned, onPin, onUnpin }: Pr
             pinned: {pinned.result.rows.length} rows · {pinned.result.columns.length} cols
           </span>
         </>
+      ) : null}
+      {onToggleOrientation ? (
+        <IconTip label={orientation === "right" ? "Results below editor" : "Results beside editor"}>
+          <Button
+            size="xs"
+            variant="ghost"
+            className="ml-auto"
+            aria-label="Toggle results pane (bottom/right)"
+            data-testid="results-orientation-toggle"
+            onClick={onToggleOrientation}
+          >
+            {orientation === "right" ? <PanelBottom /> : <PanelRight />}
+          </Button>
+        </IconTip>
       ) : null}
       <Dialog open={open && pinned != null} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-3xl">

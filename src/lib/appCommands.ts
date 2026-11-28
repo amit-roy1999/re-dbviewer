@@ -217,6 +217,14 @@ export function buildAppCommands(): AppCommand[] {
       run: (c) => c.actions?.toggleSnippets(),
     }),
     cmd({
+      id: "view.results-pane",
+      title: "Toggle results pane (bottom/right)",
+      group: "View",
+      when: "sql",
+      keywords: ["layout", "split", "results", "right", "bottom"],
+      run: (c) => c.actions?.toggleResultsPane?.(),
+    }),
+    cmd({
       id: "view.help",
       title: "Toggle Context Help",
       group: "View",
