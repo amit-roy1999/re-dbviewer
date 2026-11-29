@@ -284,7 +284,13 @@ export function tauriInitScriptSource(): string {
 
     const store = {
       connections: [structuredClone(DEMO), structuredClone(RESTRICTED), structuredClone(MONGO), structuredClone(REDIS), structuredClone(MSSQL), structuredClone(PGC)],
-      redisKeys: { "user:1": "ada" },
+      redisTypes: {
+        "user:1": { kind: "string", ttlMs: -1, text: "ada" },
+        "user:2": { kind: "hash", ttlMs: -1, items: [{ field: "name", value: "Grace" }, { field: "city", value: "NYC" }] },
+        "queue:jobs": { kind: "list", ttlMs: -1, items: [{ index: 0, value: "job-a" }] },
+        "events:orders": { kind: "stream", ttlMs: -1, items: [{ id: "1-0", value: "", fields: [["sku", "x1"]] }] },
+      },
+      redisSlowlog: [{ id: 1, ts: 1700000000, durationUs: 1500, args: ["KEYS", "*"], client: "127.0.0.1:50000", name: "" }],
       openIds: [],
       vaultExists: false,
       vaultUnlocked: false,
@@ -342,6 +348,16 @@ export function tauriInitScriptSource(): string {
       };
     }
 
+    // Sends job events on the Tauri Channel (same technique as runStream), then closes it.
+    async function emitJob(args, events) {
+      const cb = () => callbacks.get(args.onEvent.id);
+      for (let i = 0; i < events.length; i++) {
+        if (cb()) cb().callback({ index: i, message: events[i] });
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      if (cb()) cb().callback({ index: events.length, end: true });
+    }
+
     function stripSecrets(cfg) {
       const out = { ...cfg };
       delete out.sshPassword;
@@ -353,7 +369,7 @@ export function tauriInitScriptSource(): string {
       return store.connections.find((c) => c.id === id) || null;
     }
 
-    function handleInvoke(cmd, args) {
+    async function handleInvoke(cmd, args) {
       const e2e = window.__E2E__;
       e2e.lastInvokes.push({ cmd, args: args || {} });
       const flags = e2e.flags || {};
@@ -826,23 +842,127 @@ export function tauriInitScriptSource(): string {
         case "redis_info":
           return "7.2.e2e";
         case "redis_dbsize":
-          return Object.keys(store.redisKeys).length;
+          return Object.keys(store.redisTypes).length;
         case "redis_scan": {
           const pat = (args && args.pattern) || "*";
-          const keys = Object.keys(store.redisKeys).filter((k) => pat === "*" || k.includes(pat.replaceAll("*", "")));
-          return { cursor: "0", keys };
+          const stars = pat.split("*").length - 1;
+          const keys = Object.keys(store.redisTypes).filter((k) =>
+            pat === "*" ? true : stars === 1 && pat.endsWith("*") ? k.startsWith(pat.slice(0, -1)) : k.includes(pat.split("*").join("")),
+          );
+          const out = { cursor: "0", keys };
+          if (args.types) out.types = keys.map((k) => store.redisTypes[k].kind);
+          return out;
+        }
+        case "redis_key_meta": {
+          const e = store.redisTypes[args.key];
+          if (!e) return { key: args.key, kind: "none", ttlMs: -2, len: 0, encoding: null };
+          const len = e.kind === "string" ? e.text.length : e.items.length;
+          return { key: args.key, kind: e.kind, ttlMs: e.ttlMs, len, encoding: null };
         }
         case "redis_key": {
-          const key = args.key;
-          const text = store.redisKeys[key];
-          return { key, kind: text == null ? "none" : "string", ttl: -1, text: text || "", editable: true };
+          const e = store.redisTypes[args.key];
+          return { key: args.key, kind: e ? e.kind : "none", ttl: e && e.ttlMs > 0 ? Math.round(e.ttlMs / 1000) : -1, text: e && e.text ? e.text : "", editable: !!e && e.kind === "string" };
         }
-        case "redis_set":
-          store.redisKeys[args.key] = args.value;
-          return null;
-        case "redis_del":
-          delete store.redisKeys[args.key];
+        case "redis_members": {
+          const e = store.redisTypes[args.key];
+          const items = e && e.items ? e.items.map((m) => Object.assign({ binary: false, truncated: false }, m)) : [];
+          return { cursor: "0", items, ordered: true };
+        }
+        case "redis_member_write": {
+          const op = args.op;
+          let e = store.redisTypes[args.key];
+          const kinds = { hashSet: "hash", hashDel: "hash", listPush: "list", listSet: "list", listRem: "list", setAdd: "set", setRem: "set", zAdd: "zset", zRem: "zset", xAdd: "stream", xDel: "stream" };
+          if (!e) {
+            if (!args.create) throw "no such key";
+            e = store.redisTypes[args.key] = { kind: kinds[op.op], ttlMs: -1, items: [] };
+          }
+          const it = e.items;
+          if (op.op === "hashSet") {
+            const m = it.find((x) => x.field === op.field);
+            if (m) m.value = op.value; else it.push({ field: op.field, value: op.value });
+          } else if (op.op === "hashDel") e.items = it.filter((x) => !op.fields.includes(x.field));
+          else if (op.op === "listPush") {
+            op.values.forEach((v) => (op.head ? it.unshift({ value: v }) : it.push({ value: v })));
+            it.forEach((x, i) => (x.index = i));
+          } else if (op.op === "listSet") it[op.index].value = op.value;
+          else if (op.op === "listRem") {
+            const i = it.findIndex((x) => x.value === op.value);
+            if (i >= 0) it.splice(i, 1);
+            it.forEach((x, j) => (x.index = j));
+          } else if (op.op === "setAdd") op.members.forEach((v) => it.push({ value: v }));
+          else if (op.op === "setRem") e.items = it.filter((x) => !op.members.includes(x.value));
+          else if (op.op === "zAdd") {
+            const m = it.find((x) => x.value === op.member);
+            if (m) m.score = op.score; else it.push({ value: op.member, score: op.score });
+          } else if (op.op === "zRem") e.items = it.filter((x) => !op.members.includes(x.value));
+          else if (op.op === "xAdd") it.push({ id: String(it.length + 1) + "-0", value: "", fields: op.fields });
+          else if (op.op === "xDel") e.items = it.filter((x) => !op.ids.includes(x.id));
           return 1;
+        }
+        case "redis_expire": {
+          const e = store.redisTypes[args.key];
+          if (!e) return false;
+          e.ttlMs = args.ttlMs == null ? -1 : args.ttlMs;
+          return true;
+        }
+        case "redis_rename":
+          if (store.redisTypes[args.to]) throw "target exists";
+          store.redisTypes[args.to] = store.redisTypes[args.from];
+          delete store.redisTypes[args.from];
+          return null;
+        case "redis_stream_groups":
+          return [{ name: "g1", consumers: 1, pending: 0, lastDeliveredId: "1-0", lag: 0, consumerList: [{ name: "c1", pending: 0, idleMs: 10 }] }];
+        case "redis_slowlog":
+          return structuredClone(store.redisSlowlog);
+        case "redis_slowlog_reset":
+          store.redisSlowlog = [];
+          return null;
+        case "redis_info_raw":
+          return "# Server\\r\\nredis_version:7.2.e2e\\r\\nredis_mode:standalone\\r\\nuptime_in_seconds:3600\\r\\n# Clients\\r\\nconnected_clients:3\\r\\nblocked_clients:0\\r\\n# Memory\\r\\nused_memory:1048576\\r\\nused_memory_peak:2097152\\r\\nmaxmemory:0\\r\\nmem_fragmentation_ratio:1.10\\r\\n# Stats\\r\\ninstantaneous_ops_per_sec:42\\r\\nkeyspace_hits:90\\r\\nkeyspace_misses:10\\r\\nevicted_keys:0\\r\\nexpired_keys:5\\r\\n# Replication\\r\\nrole:master\\r\\n# Keyspace\\r\\ndb0:keys=4,expires=0,avg_ttl=0\\r\\n";
+        case "redis_classify": {
+          const name = ((args.line || "").trim().split(" ")[0] || "").toUpperCase();
+          if (name === "MONITOR" || name === "SUBSCRIBE") return { kind: "refused", reason: name + " is not available in the console; use the Profiler tab" };
+          if (["PING", "GET", "HGETALL", "SCAN", "INFO"].includes(name)) return { kind: "read" };
+          if (["DEL", "UNLINK", "FLUSHDB", "FLUSHALL"].includes(name)) return { kind: "destructive" };
+          return { kind: "write" };
+        }
+        case "redis_memory_scan": {
+          await emitJob(args, [{ kind: "progress", scanned: 1, total: 2 }, { kind: "progress", scanned: 2, total: 2 }]);
+          const keys = Object.keys(store.redisTypes);
+          return {
+            scanned: keys.length,
+            byType: [{ kind: "string", count: 1, bytes: 64 }, { kind: "hash", count: 1, bytes: 128 }],
+            topKeys: keys.map((k) => ({ key: k, kind: store.redisTypes[k].kind, bytes: 100 })),
+            topPrefixes: [{ prefix: "user", count: 2, bytes: 192 }],
+            truncated: false,
+          };
+        }
+        case "redis_bulk": {
+          await emitJob(args, [{ kind: "progress", scanned: 1, total: 4 }, { kind: "progress", scanned: 4, total: 4 }]);
+          const p = args.pattern;
+          const hit = Object.keys(store.redisTypes).filter((k) => (p.endsWith("*") ? k.startsWith(p.slice(0, -1)) : k === p));
+          if (args.action === "delete") hit.forEach((k) => delete store.redisTypes[k]);
+          if (args.action === "expire") hit.forEach((k) => (store.redisTypes[k].ttlMs = args.ttlMs));
+          if (args.action === "persist") hit.forEach((k) => (store.redisTypes[k].ttlMs = -1));
+          return { matched: hit.length, affected: args.action === "count" ? 0 : hit.length, cancelled: false };
+        }
+        case "redis_monitor": {
+          const lines = ['1700000000.000001 [0 127.0.0.1:50000] "GET" "user:1"', '1700000000.000002 [0 127.0.0.1:50000] "PING"'];
+          await emitJob(args, [{ kind: "monitor", lines }]);
+          return { lines, reason: "maxLines" };
+        }
+        case "redis_job_cancel":
+          return true;
+        case "redis_set": {
+          const e = store.redisTypes[args.key];
+          if (e) e.text = args.value; else store.redisTypes[args.key] = { kind: "string", ttlMs: -1, text: args.value };
+          return null;
+        }
+        case "redis_del": {
+          const had = !!store.redisTypes[args.key];
+          delete store.redisTypes[args.key];
+          return had ? 1 : 0;
+        }
         case "redis_command":
           return args.line && args.line.trim().toUpperCase() === "PING" ? "PONG" : "OK";
         default:

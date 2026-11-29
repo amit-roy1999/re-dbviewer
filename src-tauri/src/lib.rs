@@ -4,6 +4,7 @@ mod diagnostics;
 mod connections_io;
 mod mongo_cmds;
 mod redis_cmds;
+mod redis_jobs;
 
 use db::{
     fake_data::{FakeDataPlan, FakeDataResult},
@@ -774,7 +775,21 @@ pub fn run() {
             redis_cmds::redis_key,
             redis_cmds::redis_set,
             redis_cmds::redis_del,
-            redis_cmds::redis_command
+            redis_cmds::redis_command,
+            redis_cmds::redis_key_meta,
+            redis_cmds::redis_members,
+            redis_cmds::redis_member_write,
+            redis_cmds::redis_expire,
+            redis_cmds::redis_rename,
+            redis_cmds::redis_stream_groups,
+            redis_cmds::redis_slowlog,
+            redis_cmds::redis_slowlog_reset,
+            redis_cmds::redis_info_raw,
+            redis_cmds::redis_classify,
+            redis_cmds::redis_memory_scan,
+            redis_cmds::redis_bulk,
+            redis_cmds::redis_monitor,
+            redis_cmds::redis_job_cancel
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

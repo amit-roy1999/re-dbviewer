@@ -719,6 +719,67 @@ Redis opens its own workspace. SQL tools stay hidden.
 
 ### Layout
 
+Tabs along the top: **Keys**, **Info**, **Slowlog**, **Profiler**, **Memory**, **Bulk**.
+
+**Keys tab**
+
+- **Sidebar:** `SCAN` with a glob (default `*`). **List** shows keys flat (200 at a time, **More** continues). **Tree** groups keys by a delimiter (default `:`, saved per connection); folders show how many keys were seen (`n+` while the scan of that prefix is unfinished) and load lazily when expanded.
+- **Add:** type a key name, pick a type (string, hash, list, set, zset, stream), **Add**. Aggregate types are created with one placeholder member (Redis has no empty hash/list/set/zset/stream); edit or remove it afterwards.
+- **Key header:** type, size, TTL. **Set TTL** takes seconds (**Persist** removes the TTL), **Rename** refuses an existing target, **Delete** removes the key.
+- **Editors:** strings are edited as text and saved (`SET`). Hashes, lists, zsets: edit a value or score inline, add, remove. Sets: add, remove. Streams: add an entry (`field=value ...`), delete entries, and a **Groups** sub-tab with groups and consumers. Members load 200 per page (**Load more**, up to 5000 per key); hashes and sets can be filtered by glob (a filtered zset is unordered). Binary or truncated values are read-only.
+- **Console:** one redis-cli-style command. `Ctrl+Enter` runs it. Replies are capped at 256KB. The backend classifies each command; `MONITOR`, `SUBSCRIBE` and blocking commands are refused (use Profiler).
+
+**Info** polls `INFO` every 2 s while visible (server, clients, memory, ops/s history, hit rate, keyspace). **Slowlog** lists `SLOWLOG GET` (25/128/512) and can reset it (DDL permission). **Profiler** runs `MONITOR`: it slows the server and shows commands from all clients, so use it briefly; it stops at the chosen line or time limit. **Memory** samples keys with `MEMORY USAGE ... SAMPLES 5` (sizes are approximate) with a progress bar and Cancel, and lists types, largest keys and largest prefixes; click a key to open it. **Bulk** counts keys for a pattern (dry run), then applies Delete, Set TTL or Remove TTL; Apply is enabled only after a dry run of the same pattern and always asks to confirm.
+
+| Permission | Redis |
+|------------|--------|
+| Select | Reads (`GET`, `SCAN`, `INFO`, `XRANGE`, `MEMORY USAGE`, ...) |
+| Update | Value changes (`SET`, `HSET`, `LPUSH`, `ZINCRBY`, `EXPIRE`, `RENAME`, ...) |
+| Delete | `DEL`, `HDEL`, `LREM`, `LTRIM`, `FLUSHDB` / `FLUSHALL`, bulk delete |
+| DDL | Everything else (`CONFIG`, `ACL`, `EVAL`, `SLOWLOG RESET`, ...) |
+
+`SHUTDOWN`, `DEBUG`, `MIGRATE`, replica commands, `MONITOR`, `SUBSCRIBE` and blocking reads are refused. Safe mode confirms every write.
+
+Start it with `re-dbviewer-seeds` (`bin/start.sh mongo && bin/seed.sh --engines mongo`):
+
+```text
+mongodb://root:redev@127.0.0.1:27017/app_demo?authSource=admin
+```
+
+The `re-dbviewer-seeds` seeder fills `app_demo` (and `app_demo_logs`) with `users` (`$jsonSchema` validator, unique email index, nested addresses, arrays), `orders` (ObjectId references, `NumberDecimal` totals, dates), plus text, geospatial and TTL indexes, views, a capped collection, a time-series collection, and a sample of every BSON type.
+
+Rust integration tests run against a live server when `REDBV_MONGO_URL` is set:
+
+```bash
+REDBV_MONGO_URL='mongodb://root:redev@localhost:27017/?authSource=admin' npm run test:rust
+```
+
+### Not yet supported
+
+- Sharded-cluster admin (balancer, chunks).
+- A change streams UI.
+- GridFS file upload / download (buckets are listed and browsable as collections).
+- Client-side field-level encryption.
+- mongosh JavaScript beyond the subset above.
+
+---
+
+## Redis
+
+Redis opens its own workspace. SQL tools stay hidden.
+
+| Field | What it does |
+|-------|----------------|
+| Host / port | Default port is `6379`. |
+| DB index | Logical database (`SELECT` is fixed here; the console rejects `SELECT`). |
+| ACL user / password | Optional. Password is stored in the OS keyring or the vault. |
+| TLS | SSL mode turns the URL into `rediss://`. *Allow invalid certificates* is for self-signed dev servers. |
+| SSH tunnel | Same as the SQL engines. |
+
+**Test** runs `PING` and shows the server version.
+
+### Layout
+
 - **Sidebar:** `SCAN` with a glob (default `*`), 200 keys at a time. **More** continues the cursor. **Add** creates an empty string key.
 - **Value:** strings can be edited and saved (`SET`). Hashes, lists, sets, and sorted sets are shown read-only (first 500 members). Other types say to use the console.
 - **Console:** one redis-cli-style command. `Ctrl+Enter` runs it. Replies are capped at 256KB.
@@ -742,7 +803,7 @@ redis://default:redev@127.0.0.1:6379/0
 REDBV_REDIS_URL='redis://default:redev@127.0.0.1:6379/0' npm run test:rust
 ```
 
-Cluster mode, Redis modules, and editors for hashes and lists are not in this workspace yet. Use the console for those commands.
+Cluster mode and Redis modules are not supported.
 
 ---
 
