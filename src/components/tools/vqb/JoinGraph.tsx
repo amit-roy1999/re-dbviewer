@@ -72,7 +72,7 @@ export function JoinGraph({ query, scope, broken, optionsFor, onChange, relation
     onChange({ ...query, steps: query.steps.map((s) => s.id !== stepId ? s : { ...s, join: s.join === "left" ? "inner" : "left" }) });
 
   return (
-    <div data-testid="vqb-graph" className="min-h-48 max-h-96 overflow-auto rounded-md border border-border bg-muted/20">
+    <div data-testid="vqb-graph" className="min-h-0 flex-1 overflow-auto rounded-md border border-border bg-muted/20">
       <svg width={g.w} height={g.h} className="block" role="group" aria-label="Query tables and relations">
         {g.edges.map((e) => {
           const a = byId.get(e.from), b = byId.get(e.to);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { confirm as confirmNative, open as openDialog } from "@tauri-apps/plugin-dialog";
 import { PanelLeft } from "lucide-react";
 import type { SavedConnection } from "@/types";
@@ -24,6 +24,7 @@ import { ColumnsPanel } from "./vqb/ColumnsPanel";
 import { ConditionsPanel } from "./vqb/ConditionsPanel";
 import { JoinTree } from "./vqb/JoinTree";
 import { JoinGraph } from "./vqb/JoinGraph";
+import { Splitter, useStoredSize } from "./vqb/Splitter";
 import { QueryOptionsBar } from "./vqb/QueryOptionsBar";
 import { RelationDialog } from "./vqb/RelationDialog";
 import { RelationsManager } from "./vqb/RelationsManager";
@@ -74,6 +75,10 @@ export function VisualQueryBuilder({ connection }: { connection: SavedConnection
   const [activeId, setActiveId] = useState<string | null>(null);
   const [baseline, setBaseline] = useState("");
   const [saved, setSaved] = useState<SavedQuery[]>([]);
+  const [topH, setTopH] = useStoredSize("topH", 340, 160, 900);
+  const [leftW, setLeftW] = useStoredSize("leftW", 60, 25, 80); // % of the top row
+  const [sqlH, setSqlH] = useStoredSize("sqlH", 220, 100, 800);
+  const topRef = useRef<HTMLDivElement>(null);
   const [scope, setScope] = useState<ScopeStep[]>([]);
   const [broken, setBroken] = useState<Record<string, string>>({});
   const [showSaved, setShowSaved] = useState(true);
@@ -282,8 +287,8 @@ export function VisualQueryBuilder({ connection }: { connection: SavedConnection
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-auto">
           {query ? (
             <>
-              <div className="grid shrink-0 gap-3 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-                <div className="grid content-start gap-2">
+              <div ref={topRef} className="flex shrink-0 gap-1" style={{ height: topH }}>
+                <div className="flex min-h-0 min-w-0 flex-col gap-2" style={{ width: `${leftW}%` }}>
                   <div className="flex items-center gap-2">
                     <Label htmlFor="vqb-root">From</Label>
                     <NativeSelect id="vqb-root" data-testid="vqb-root-table"
@@ -297,11 +302,20 @@ export function VisualQueryBuilder({ connection }: { connection: SavedConnection
                     </NativeSelect>
                   </div>
                   <JoinGraph query={query} scope={scope} broken={broken} optionsFor={options} onChange={setQuery} relations={relations} />
-                  <JoinTree query={query} scope={scope} broken={broken} optionsFor={options} onChange={setQuery}
-                    onAddRelation={(from) => setDialog({ initial: { from } })} />
+                  <div className="max-h-28 shrink-0 overflow-auto">
+                    <JoinTree query={query} scope={scope} broken={broken} optionsFor={options} onChange={setQuery}
+                      onAddRelation={(from) => setDialog({ initial: { from } })} />
+                  </div>
                 </div>
-                <ColumnsPanel query={query} scope={scope} engine={engine} optionsFor={options} onChange={setQuery} />
+                <Splitter dir="x" label="Resize graph and columns" testId="vqb-split-x"
+                  onDelta={(d) => setLeftW((v) => v + (d / Math.max(1, topRef.current?.clientWidth ?? 1000)) * 100)}
+                  onReset={() => setLeftW(60)} />
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                  <ColumnsPanel query={query} scope={scope} engine={engine} optionsFor={options} onChange={setQuery} />
+                </div>
               </div>
+              <Splitter dir="y" label="Resize graph section height" testId="vqb-split-top"
+                onDelta={(d) => setTopH((v) => v + d)} onReset={() => setTopH(340)} />
               <section data-testid="vqb-conditions" className="grid gap-2 border-t border-border pt-2">
                 <ConditionsPanel group={query.where} query={query} scope={scope} engine={engine} ctx={ctx}
                   optionsFor={async (step) => {
@@ -321,7 +335,9 @@ export function VisualQueryBuilder({ connection }: { connection: SavedConnection
                 ) : null}
                 <QueryOptionsBar query={query} scope={scope} onChange={(p) => setQuery({ ...query, ...p })} />
               </section>
-              <div className="flex min-h-[200px] flex-col border-t border-border pt-2">
+              <Splitter dir="y" label="Resize SQL section height" testId="vqb-split-sql"
+                onDelta={(d) => setSqlH((v) => v - d)} onReset={() => setSqlH(220)} />
+              <div className="flex shrink-0 flex-col pt-1" style={{ height: sqlH }}>
                 <SqlPreviewPanel connectionId={connection.id} sql={gen.sql} previewSql={previewGen.sql}
                   errors={gen.errors} warnings={gen.warnings} snapshot={snapshot}
                   onOpenInTab={(sql) => actions?.openSqlInTab?.(sql)} />

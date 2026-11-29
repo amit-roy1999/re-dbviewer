@@ -502,6 +502,8 @@ Tools → Visual Query Builder (SQL engines only) builds a SELECT from a root ta
 
 **Table graph.** The top of the builder draws the query as boxes: the root table and each joined table (key and first columns), connected by curves labelled LEFT/INNER (click the label to toggle; INNER is not available for "all targets" polymorphic joins). Dashed boxes are relations you can add: click one to include it, `+`/`−` on a box shows or hides that table's relations, `×` removes a joined table and everything under it. Dashed edges are custom (virtual/polymorphic) relations, solid edges are foreign keys. The "Join details" list below the graph edits the same joins.
 
+**Resizing.** Drag the thin bars between sections to change their size: the bar between the graph and the columns list (width), the bar under the graph section (height) and the bar above the SQL preview (height). Arrow keys on a focused bar nudge it, double-click resets it. Sizes are remembered on this computer.
+
 - **Relations.** Foreign keys are offered automatically (and their inverse). The **Relations manager** adds **custom (virtual) relations** for schemas without FKs, including composite keys. Custom relations are stored per connection and appear only in this builder (not in FK peek, Structure → Relations or the EER diagram). Kinds, with ORM equivalents:
 
 | Kind | Laravel | Rails | Django |

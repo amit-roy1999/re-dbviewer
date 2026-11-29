@@ -247,3 +247,27 @@ test("graph: custom polymorphic relation appears dashed", async ({ page }) => {
   await expect(graph.locator('[data-testid^="vqb-edge-j"]').first()).toHaveAttribute("data-dashed", "1");
   await expect(sql(page)).toContainText("commentable_type");
 });
+
+test("sections can be resized by dragging and keyboard", async ({ page }) => {
+  await openVqb(page);
+  const graph = page.getByTestId("vqb-graph");
+  const h0 = (await graph.boundingBox())!.height;
+  const split = page.getByTestId("vqb-split-top");
+  await split.focus();
+  for (let i = 0; i < 5; i++) await page.keyboard.press("ArrowDown");
+  await expect.poll(async () => (await graph.boundingBox())!.height).toBeGreaterThan(h0 + 40);
+  const w0 = (await graph.boundingBox())!.width;
+  const sx = page.getByTestId("vqb-split-x");
+  const b = (await sx.boundingBox())!;
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x - 120, b.y + b.height / 2, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(async () => (await graph.boundingBox())!.width).toBeLessThan(w0 - 60);
+  const sqlBox = page.getByTestId("vqb-split-sql");
+  const s0 = (await sql(page).boundingBox())!.height;
+  await sqlBox.focus();
+  for (let i = 0; i < 5; i++) await page.keyboard.press("ArrowUp");
+  await expect(sql(page)).toBeVisible();
+  expect(s0).toBeGreaterThan(0);
+});

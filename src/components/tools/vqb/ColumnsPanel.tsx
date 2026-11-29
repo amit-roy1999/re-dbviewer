@@ -63,7 +63,7 @@ export function ColumnsPanel({ query, scope, engine, optionsFor, onChange }: Pro
   };
 
   return (
-    <div data-testid="vqb-columns" className="flex min-h-0 flex-col gap-2">
+    <div data-testid="vqb-columns" className="flex h-full min-h-0 flex-col gap-2">
       <div className="flex items-center gap-2">
         <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Columns</h3>
         <Input aria-label="Search columns" data-testid="vqb-column-search" className="h-7 text-xs" placeholder="search…"
