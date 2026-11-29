@@ -32,7 +32,8 @@ cp "$APPIMG" "$OUT/$PFX.AppImage"
 # Root-relative tarball (usr/bin/..., usr/share/...) taken from the .deb payload; Arch's PKGBUILD and
 # the AppImage fallback (icon + desktop entry) both read it.
 STAGE=$(mktemp -d)
-trap 'rm -rf "$STAGE"' EXIT INT TERM HUP
+trap 'rm -rf "$STAGE"' EXIT
+trap 'exit 130' INT TERM HUP
 for member in data.tar.gz data.tar.xz data.tar.zst; do
   if ar t "$DEB" | grep -qx "$member"; then
     case $member in
@@ -44,6 +45,9 @@ for member in data.tar.gz data.tar.xz data.tar.zst; do
   fi
 done
 [ -x "$STAGE/usr/bin/$APP" ] || { echo "no usr/bin/$APP in $DEB" >&2; exit 1; }
+if command -v objdump >/dev/null 2>&1; then
+  echo "minimum glibc of $APP: $(objdump -T "$STAGE/usr/bin/$APP" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -n 1)"
+fi
 tar -C "$STAGE" --owner=0 --group=0 --numeric-owner -czf "$OUT/$PFX.tar.gz" usr
 
 (cd "$OUT" && sha256sum "$PFX.deb" "$PFX.rpm" "$PFX.AppImage" "$PFX.tar.gz" > SHA256SUMS)

@@ -58,6 +58,14 @@ detect_family() {
   if [ -r /etc/os-release ]; then
     # shellcheck disable=SC1091
     ids=$(. /etc/os-release; printf '%s %s' "${ID:-}" "${ID_LIKE:-}")
+    # RHEL clones before 10 (Rocky/Alma/CentOS Stream 9) have no webkit2gtk-4.1: use the self-contained AppImage.
+    # shellcheck disable=SC1091
+    osid=$(. /etc/os-release; printf '%s' "${ID:-}")
+    # shellcheck disable=SC1091
+    osver=$(. /etc/os-release; printf '%s' "${VERSION_ID:-0}")
+    case $osid in
+      rhel|rocky|almalinux|centos|ol) [ "${osver%%.*}" -ge 10 ] 2>/dev/null || { printf 'other\n'; return; } ;;
+    esac
   fi
   case " $ids " in
     *" arch "*|*" manjaro "*|*" endeavouros "*|*" cachyos "*|*" omarchy "*) fam=arch ;;
@@ -81,11 +89,17 @@ detect_family() {
   printf '%s\n' "$fam"
 }
 
+# GitHub's /releases/latest skips drafts and may point at an older release without Linux assets, so the
+# version is read from the checksum file of whatever release is "latest" (no API call, no rate limit).
 latest_version() {
-  tag=$(fetch_stdout "https://api.github.com/repos/$REPO/releases/latest" | sed -n 's/.*"tag_name"[^"]*"v\{0,1\}\([^"]*\)".*/\1/p' | head -n 1)
-  [ -n "$tag" ] || die "could not find the latest release (is one published at https://github.com/$REPO/releases ?). Use --version X.Y.Z"
-  printf '%s\n' "$tag"
+  sums=$(fetch_stdout "https://github.com/$REPO/releases/latest/download/SHA256SUMS") || sums=""
+  v=$(printf '%s\n' "$sums" | sed -n 's/.*re-dbviewer-\([0-9A-Za-z.+~-]*\)-linux-x86_64\..*/\1/p' | head -n 1)
+  [ -n "$v" ] || die "the latest release has no Linux installer assets (yet); use --version X.Y.Z (see https://github.com/$REPO/releases)"
+  printf '%s\n' "$v"
 }
+
+# Single-quote a string for safe use inside a generated shell script.
+sq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 
 sha256_of() {
   if have sha256sum; then sha256sum "$1" | cut -d' ' -f1
@@ -107,8 +121,9 @@ download_verified() { # download_verified <name> ; needs $BASE, $TMP
 need_root_tool() {
   SUDO=""
   if [ "$(id -u)" -ne 0 ]; then
-    have sudo || die "need root: install sudo or run as root"
-    SUDO="sudo"
+    if have sudo; then SUDO="sudo"
+    elif have doas; then SUDO="doas"
+    else die "need root: install sudo (or doas) or run as root"; fi
   fi
 }
 
@@ -127,6 +142,9 @@ appimage_paths() {
 
 install_appimage() {
   appimage_paths
+  if have ldd && ldd --version 2>&1 | grep -qi musl; then
+    die "this system uses musl libc (e.g. Alpine); the AppImage needs glibc. Use a glibc distro, or build from source: https://github.com/$REPO"
+  fi
   say "Installing the portable AppImage under $APPDIR"
   [ "$DRY" = 1 ] && { say "would download $PFX.AppImage and $PFX.tar.gz, then create $BINDIR/$APP and a desktop entry"; return; }
   download_verified "$PFX.AppImage"
@@ -135,9 +153,10 @@ install_appimage() {
   cp "$TMP/$PFX.AppImage" "$APPDIR/$APP.AppImage"
   chmod 755 "$APPDIR/$APP.AppImage"
   # Launcher: AppImages need FUSE 2; fall back to extract-and-run when it is missing.
+  imgq=$(sq "$APPDIR/$APP.AppImage")
   cat > "$BINDIR/$APP" <<EOF
 #!/bin/sh
-img="$APPDIR/$APP.AppImage"
+img=$imgq
 if [ ! -e /dev/fuse ] || ! command -v fusermount >/dev/null 2>&1; then
   export APPIMAGE_EXTRACT_AND_RUN=1
 fi
@@ -152,12 +171,12 @@ EOF
   src=""
   for f in "$TMP"/x/usr/share/applications/*.desktop; do [ -f "$f" ] && { src=$f; break; }; done
   if [ -n "$src" ]; then
-    sed -e "s|^Exec=.*|Exec=$BINDIR/$APP|" -e "s|^TryExec=.*||" "$src" > "$DESKTOP_DIR/$APP.desktop"
+    execesc=$(printf '%s' "$BINDIR/$APP" | sed 's/[&|\\]/\\&/g')
+    sed -e "s|^Exec=.*|Exec=\"$execesc\"|" -e "s|^TryExec=.*||" "$src" > "$DESKTOP_DIR/$APP.desktop"
   else
-    printf '[Desktop Entry]\nType=Application\nName=re-dbviewer\nExec=%s\nIcon=%s\nCategories=Development;Database;\n' "$BINDIR/$APP" "$APP" > "$DESKTOP_DIR/$APP.desktop"
+    printf '[Desktop Entry]\nType=Application\nName=re-dbviewer\nExec="%s"\nIcon=%s\nCategories=Development;Database;\n' "$BINDIR/$APP" "$APP" > "$DESKTOP_DIR/$APP.desktop"
   fi
   have update-desktop-database && update-desktop-database "$DESKTOP_DIR" >/dev/null 2>&1 || true
-  have gtk-update-icon-cache && gtk-update-icon-cache -q -t "$ICON_DIR" >/dev/null 2>&1 || true
   case ":$PATH:" in *":$BINDIR:"*) ;; *) warn "$BINDIR is not on your PATH; add it, or start the app from your launcher" ;; esac
   say "Installed. Run: $APP    Remove with: install.sh --uninstall"
 }
@@ -196,7 +215,7 @@ pkgdesc="Fast, low-resource database workbench (SQLite, PostgreSQL, MySQL, SQL S
 arch=('x86_64')
 url="https://github.com/$REPO"
 license=('MIT')
-depends=('webkit2gtk-4.1' 'gtk3' 'libayatana-appindicator' 'openssl' 'zlib')
+depends=('webkit2gtk-4.1' 'gtk3' 'openssl' 'zlib' 'dbus')
 options=('!strip' '!debug')
 source=("$PFX.tar.gz")
 sha256sums=('$sum')
@@ -216,7 +235,7 @@ install_debian() {
   [ "$DRY" = 1 ] && { say "would download $PFX.deb and run: apt-get install -y ./$PFX.deb"; return; }
   download_verified "$PFX.deb"
   chmod 755 "$TMP"
-  $SUDO apt-get install -y "$TMP/$PFX.deb" || die "apt-get install failed"
+  $SUDO apt-get install -y --allow-downgrades "$TMP/$PFX.deb" || die "apt-get install failed"
   say "Installed with apt. Run: $APP    Remove with: sudo apt-get remove $APP   (or install.sh --uninstall)"
 }
 
@@ -226,7 +245,10 @@ install_rhel() {
   [ "$DRY" = 1 ] && { say "would download $PFX.rpm and run: dnf install -y ./$PFX.rpm"; return; }
   download_verified "$PFX.rpm"
   chmod 755 "$TMP"
-  if have dnf; then $SUDO dnf install -y "$TMP/$PFX.rpm"; else $SUDO yum install -y "$TMP/$PFX.rpm"; fi || die "rpm install failed"
+  if have dnf; then
+    if rpm -q "$APP" >/dev/null 2>&1; then $SUDO dnf install -y "$TMP/$PFX.rpm" || $SUDO dnf downgrade -y "$TMP/$PFX.rpm"
+    else $SUDO dnf install -y "$TMP/$PFX.rpm"; fi
+  else $SUDO yum install -y "$TMP/$PFX.rpm"; fi || die "rpm install failed"
   say "Installed with dnf. Run: $APP    Remove with: sudo dnf remove $APP   (or install.sh --uninstall)"
 }
 
@@ -236,7 +258,7 @@ install_suse() {
   [ "$DRY" = 1 ] && { say "would download $PFX.rpm and run: zypper install $PFX.rpm"; return; }
   download_verified "$PFX.rpm"
   chmod 755 "$TMP"
-  $SUDO zypper --non-interactive install --allow-unsigned-rpm "$TMP/$PFX.rpm" || die "zypper install failed"
+  $SUDO zypper --non-interactive install --oldpackage --allow-unsigned-rpm "$TMP/$PFX.rpm" || die "zypper install failed"
   say "Installed with zypper. Run: $APP    Remove with: sudo zypper remove $APP   (or install.sh --uninstall)"
 }
 
@@ -290,7 +312,8 @@ main() {
 
   [ "$(uname -s)" = "Linux" ] || die "this installer is for Linux; see https://github.com/$REPO/releases for other systems"
   [ -n "${HOME:-}" ] || die "HOME is not set"
-  trap cleanup EXIT INT TERM HUP
+  trap cleanup EXIT
+  trap 'exit 130' INT TERM HUP
 
   if [ "$DO_UNINSTALL" = 1 ]; then uninstall; exit 0; fi
 
@@ -306,6 +329,7 @@ main() {
     [ -n "$VER" ] || VER=$(latest_version)
     BASE="https://github.com/$REPO/releases/download/v$VER"
   fi
+  case $VER in ''|*[!0-9A-Za-z.+~-]*) die "bad version: $VER" ;; esac
   PFX="$APP-$VER-linux-x86_64"
 
   fam=$(detect_family)
@@ -314,11 +338,8 @@ main() {
   [ "$DRY" = 1 ] && say "(dry run: nothing will be changed)"
 
   TMP=$(mktemp -d)
-  # An old portable install would shadow the package; remove it first.
-  if [ "$fam" != other ]; then
-    appimage_paths
-    [ -e "$APPDIR/$APP.AppImage" ] && { say "Replacing the earlier AppImage install"; remove_appimage; }
-  fi
+  # Fail on a wrong/unpublished release before any large download.
+  [ "$DRY" = 1 ] || fetch "$BASE/SHA256SUMS" "$TMP/SHA256SUMS" || die "could not download $BASE/SHA256SUMS (does release v$VER have the Linux installer assets?)"
 
   case $fam in
     arch) install_arch ;;
@@ -327,6 +348,12 @@ main() {
     suse) install_suse ;;
     *) install_appimage ;;
   esac
+
+  # A portable install would shadow the package; remove it only after the new install succeeded.
+  if [ "$fam" != other ]; then
+    appimage_paths
+    if [ -e "$APPDIR/$APP.AppImage" ]; then say "Removing the earlier AppImage install"; remove_appimage; fi
+  fi
 }
 
 main "$@"

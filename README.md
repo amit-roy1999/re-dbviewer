@@ -30,7 +30,7 @@ Prebuilt installers for **Linux**, **Windows**, and **macOS** are published on e
 curl -fsSL https://raw.githubusercontent.com/amit-roy1999/re-dbviewer/main/install.sh | sh
 ```
 
-It detects your distro and installs the prebuilt release as a **native package** — Arch/Manjaro/Omarchy (pacman), Debian/Ubuntu/Mint (apt), Fedora/RHEL (dnf), openSUSE (zypper) — so it shows up in your package manager and is removed there. Any other distro gets the portable AppImage under `~/.local` with a launcher entry. x86_64 only. Remove it again with:
+It detects your distro and installs the prebuilt release as a **native package** — Arch/Manjaro/Omarchy (pacman), Debian/Ubuntu/Mint (apt), Fedora/RHEL (dnf), openSUSE (zypper) — so it shows up in your package manager and is removed there. Any other glibc distro gets the portable AppImage under `~/.local` with a launcher entry. x86_64 only (no Alpine/musl). Remove it again with:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/amit-roy1999/re-dbviewer/main/install.sh | sh -s -- --uninstall
