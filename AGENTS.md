@@ -49,7 +49,7 @@ SemVer (`MAJOR.MINOR.PATCH`). `main` is always releasable; it only receives fini
 
 1. **Start a version:** `git switch main && git pull && git switch -c release/vX.Y.Z`. All new features for that version are committed on this branch (small topic branches off it are fine).
 2. **Bump the version in all five places, together:** `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.lock`.
-3. **Before every push:** run `npm test`, `npm run test:rust`, and `npm run build`; never push a red branch. CI also runs on every push to `release/**` and on PRs.
+3. **Before every push:** run `npm test`, `npm run test:rust`, and `npm run build`; never push a red branch. CI runs only for `main`: on pushes to `main` and on PRs targeting `main` (pushing a `release/**` branch alone does not trigger it — run the three commands locally).
 4. **Finish:** write `docs/RELEASE_NOTES_vX.Y.Z.md`, update `docs/USER_GUIDE.md`, open a PR `release/vX.Y.Z` → `main`, merge only when CI is green.
 5. **Publish:** from updated `main`, `git tag vX.Y.Z && git push origin vX.Y.Z`. The tag triggers the installer build and the GitHub Release. Tag version must equal the version in the files above.
 6. Never commit directly to `main`, never move or delete a published tag; fix forward with a new patch version (`vX.Y.Z+1`).
