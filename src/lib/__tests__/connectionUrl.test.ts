@@ -100,3 +100,27 @@ describe("connectionUrl postgres TLS params", () => {
     expect(out).not.toMatch(/ssh|bastion/i);
   });
 });
+
+import { defaultPort } from "@/lib/connectionUrl";
+
+describe("duckdb / clickhouse urls", () => {
+  it("duckdb paths", () => {
+    expect(parseConnectionUrl("duckdb:///tmp/a.duckdb")).toEqual({ engine: "duckdb", config: { path: "/tmp/a.duckdb" } });
+    expect(parseConnectionUrl("duckdb://").config.path).toBe("");
+    expect(parseConnectionUrl("duckdb::memory:").engine).toBe("duckdb");
+    expect(parseConnectionUrl("/data/x.duckdb").engine).toBe("duckdb");
+    expect(parseConnectionUrl("/data/x.db").engine).toBe("sqlite");
+    expect(buildConnectionUrl("duckdb", { path: "/tmp/a.duckdb" })).toBe("duckdb:///tmp/a.duckdb");
+    expect(buildConnectionUrl("duckdb", {})).toBe("duckdb://");
+  });
+  it("clickhouse", () => {
+    const p = parseConnectionUrl("clickhouse://default:pw@127.0.0.1/app_demo");
+    expect(p.engine).toBe("clickhouse");
+    expect(p.config).toMatchObject({ host: "127.0.0.1", port: 8123, user: "default", password: "pw", database: "app_demo", sslMode: null });
+    const s = parseConnectionUrl("clickhouses://h/db");
+    expect(s.config).toMatchObject({ port: 8443, sslMode: "require" });
+    expect(defaultPort("clickhouse", true)).toBe(8443);
+    expect(buildConnectionUrl("clickhouse", { host: "h", sslMode: "require", database: "db" })).toBe("clickhouses://h:8443/db");
+    expect(buildConnectionUrl("clickhouse", { host: "h" })).toBe("clickhouse://h:8123");
+  });
+});

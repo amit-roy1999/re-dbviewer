@@ -387,7 +387,7 @@ impl AppStore {
 
 fn validate_engine(engine: &str) -> Result<(), String> {
     match engine {
-        "sqlite" | "postgres" | "mysql" | "mariadb" | "mssql" | "mongodb" | "redis" => Ok(()),
+        "sqlite" | "duckdb" | "postgres" | "mysql" | "mariadb" | "mssql" | "mongodb" | "redis" | "clickhouse" => Ok(()),
         _ => Err(format!("unsupported engine: {engine}")),
     }
 }

@@ -39,6 +39,14 @@ export function tableStatsSql(engine: string, table: string): string | null {
     const sch = schema ?? "dbo";
     return `SELECT SUM(p.rows) FROM sys.partitions p INNER JOIN sys.tables t ON p.object_id = t.object_id INNER JOIN sys.schemas s ON t.schema_id = s.schema_id WHERE s.name = N${sqlStr(sch)} AND t.name = N${sqlStr(name)} AND p.index_id IN (0, 1)`;
   }
+  if (engine === "duckdb") {
+    const sch = schema ? sqlStr(schema) : "current_schema()";
+    return `SELECT estimated_size FROM duckdb_tables() WHERE schema_name = ${sch} AND table_name = ${sqlStr(name)} LIMIT 1`;
+  }
+  if (engine === "clickhouse") {
+    const db = schema ? sqlStr(schema) : "currentDatabase()";
+    return `SELECT total_rows, total_bytes FROM system.tables WHERE database = ${db} AND name = ${sqlStr(name)} LIMIT 1`;
+  }
   return null;
 }
 
@@ -54,10 +62,10 @@ export function parseTableStats(engine: string, result: QueryResult): TableStats
       : Number(rowsRaw);
   const rowsNum = rows != null && Number.isFinite(rows) ? rows : null;
 
-  if (engine === "sqlite" || engine === "mssql") {
+  if (engine === "sqlite" || engine === "mssql" || engine === "duckdb") {
     return {
       rows: rowsNum,
-      rowsApprox: engine === "mssql",
+      rowsApprox: engine !== "sqlite",
       sizeBytes: null,
     };
   }
@@ -69,7 +77,7 @@ export function parseTableStats(engine: string, result: QueryResult): TableStats
       : Number(sizeRaw);
   return {
     rows: rowsNum,
-    rowsApprox: true,
+    rowsApprox: engine !== "clickhouse",
     sizeBytes: size != null && Number.isFinite(size) ? size : null,
   };
 }

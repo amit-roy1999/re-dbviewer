@@ -15,6 +15,8 @@ test("home loads and opens new connection dialog", async ({ page }) => {
     "MySQL",
     "MariaDB",
     "SQL Server",
+    "DuckDB",
+    "ClickHouse",
     "MongoDB",
     "Redis",
   ]);

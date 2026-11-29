@@ -41,6 +41,13 @@ zeroize = "1.9.1"
 mongodb = "3"
 futures-util = "0.3"
 redis = { version = "1.8.0", features = ["tokio-native-tls-comp"] }
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json"] }
+# no httpfs / extensions-full: DuckDB never touches the network
+duckdb = { version = "=1.20001.0", features = ["bundled", "parquet", "json"], optional = true }
+
+[features]
+default = ["engine-duckdb"]
+engine-duckdb = ["dep:duckdb"]
 
 [profile.release]
 codegen-units = 1

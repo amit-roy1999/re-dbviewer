@@ -1,3 +1,6 @@
+#[cfg(feature = "engine-duckdb")]
+pub mod duckdb;
+pub mod clickhouse;
 pub mod mssql;
 pub mod mysql;
 pub mod postgres;

@@ -65,3 +65,16 @@ describe("tableStats", () => {
     expect(formatTableStatsLine({ table: "t", loading: true })).toContain("…");
   });
 });
+
+import { tableStatsSql as tss, parseTableStats as pts } from "@/lib/tableStats";
+
+describe("duckdb / clickhouse stats", () => {
+  it("builds sql", () => {
+    expect(tss("duckdb", "main.t")).toContain("schema_name = 'main' AND table_name = 't'");
+    expect(tss("clickhouse", "db.t")).toContain("database = 'db' AND name = 't'");
+  });
+  it("parses", () => {
+    expect(pts("clickhouse", { columns: [], rows: [[5, 100]], rowsAffected: 0 } as never)).toEqual({ rows: 5, rowsApprox: false, sizeBytes: 100 });
+    expect(pts("duckdb", { columns: [], rows: [[7]], rowsAffected: 0 } as never)).toEqual({ rows: 7, rowsApprox: true, sizeBytes: null });
+  });
+});

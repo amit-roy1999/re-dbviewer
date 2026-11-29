@@ -2,7 +2,7 @@
 
 Fast, low-resource SQL client for local and remote databases. Built with Tauri 2.
 
-Supported engines: **SQLite**, **PostgreSQL**, **MySQL**, **MariaDB**, **SQL Server**, and **MongoDB** (see [MongoDB](#mongodb)).
+Supported engines: **SQLite**, **PostgreSQL**, **MySQL**, **MariaDB**, **SQL Server**, **DuckDB**, **ClickHouse** (see [DuckDB](#duckdb) and [ClickHouse](#clickhouse)), **MongoDB** (see [MongoDB](#mongodb)) and **Redis**. CockroachDB, YugabyteDB and Redshift connect as **PostgreSQL** (see [PostgreSQL flavours](#postgresql-flavours)).
 
 ---
 
@@ -140,6 +140,8 @@ Passwords are **never** stored as plaintext in the connections SQLite database.
 | MySQL | `mysql://root:redev@127.0.0.1:3306/app_demo` |
 | MariaDB | `mariadb://user:pass@127.0.0.1:3306/dbname` |
 | SQL Server | `mssql://user:pass@127.0.0.1:1433/dbname` |
+| DuckDB | `duckdb:///path/to/file.duckdb`, or `duckdb://` for in-memory |
+| ClickHouse | `clickhouse://default:pw@127.0.0.1:8123/app_demo` (`clickhouses://` = TLS, port 8443) |
 | MongoDB | `mongodb://root:redev@127.0.0.1:27017/app_demo?authSource=admin` |
 | MongoDB Atlas (SRV) | `mongodb+srv://user:pass@cluster0.abcde.mongodb.net/app` |
 
@@ -243,6 +245,8 @@ Edit column name / type / nullability / default / PK, see the generated DDL, the
 | MySQL / MariaDB | `EXPLAIN` / `EXPLAIN ANALYZE` |
 | Postgres | `EXPLAIN (FORMAT JSON)` / `EXPLAIN (ANALYZE, FORMAT JSON)` — chart flattens plan nodes |
 | SQL Server | Estimated plan via `SET SHOWPLAN_XML` (statement not executed); Analyze = actual plan via `SET STATISTICS XML` (executes the query, always rolled back). Table / Visual / Tree views, Compare plans, and a **missing-index note** under the plan (Copy CREATE INDEX / open in editor). Not verified against a live SQL Server yet. |
+
+DuckDB and ClickHouse show a **text plan** (Table view only; no Visual tab). DuckDB: `EXPLAIN` / `EXPLAIN ANALYZE`. ClickHouse: `EXPLAIN indexes = 1` (no Analyze). CockroachDB / Redshift (PostgreSQL connections) also show a text plan; Redshift has no `ANALYZE`.
 
 One statement at a time for permission checks; use **Import SQL file** for multi-statement scripts (Settings or import flows). Empty editor shows shortcut hints.
 
@@ -540,6 +544,32 @@ re-dbviewer writes a **local-only** error log while you use the app. Nothing is 
 - Query-tab restore keeps up to 20 tabs / 200,000 characters each per connection.
 - If no OS keyring is available (e.g. no Secret Service on Linux), passwords fall back to the encrypted app vault (not plaintext SQLite). Unlock the vault when opening or saving those connections.
 - SSH tunnels need the system `ssh` binary (OpenSSH). Password tunnels answer a single password prompt only; 2FA / OTP prompts are not supported.
+
+## DuckDB
+
+An embedded analytical database. Pick **DuckDB** as the engine.
+
+- **File or in-memory** — set a `.duckdb` / `.db` file (Browse), or leave the path empty for an in-memory database (a hint under the field says so). In-memory data is gone when you close the connection.
+- **Query files directly** — `SELECT * FROM 'orders.parquet'`, `read_csv('x.csv')`, `read_json_auto('x.json')`. Command palette: **DuckDB: Query a file...** picks a Parquet / CSV / JSON file and opens `SELECT * FROM read_parquet('<path>') LIMIT 100;` in a new SQL tab (CSV and JSON use `read_csv_auto` / `read_json_auto`).
+- The schema tree, table data view, filters, sort, export, Explain (text plan) and Stop work as for other SQL engines.
+- **Limits:** extension autoload and autoinstall are off, so there is no `httpfs` / S3 / remote URL access (Parquet, CSV and JSON are built in). A connection with no write permissions opens the file read-only. The engine materialises the whole result before it is shown, so very large results use memory; add a `LIMIT`. `COPY ... TO`, `INSTALL`, `LOAD` and `EXPORT DATABASE` count as DDL for permissions. Fake data and migration target are not available.
+
+## ClickHouse
+
+Pick **ClickHouse**. Fields: host, port (**8123**, or **8443** when TLS is on), user, password, database, TLS mode, SSH tunnel. URL: `clickhouse://default:pw@127.0.0.1:8123/app_demo` (`clickhouses://` = TLS).
+
+- **HTTP interface** — the app talks to ClickHouse over HTTP(S). Client certificates are not supported (use a CA file and `verify-ca` / `verify-full`).
+- **Stateless** — each statement is its own request, so `SET` and `USE` do not persist between runs. Put settings in the connection or in the statement (`SELECT ... SETTINGS ...`).
+- **Read-only** — connections without write permissions send `readonly=2`.
+- **Paging** — the data tab has no stable order unless you sort; it shows an "unordered, add a sort for stable paging" hint.
+- **Values** — numbers and decimals arrive as strings to keep precision.
+- **Names** — table names are limited to `[A-Za-z0-9_.]`.
+- **Mutations are asynchronous** — `ALTER TABLE ... UPDATE / DELETE` return before the data changes, and count as DDL for permissions.
+- Explain uses `EXPLAIN indexes = 1`; Stop uses `KILL QUERY`. The table editor, EER foreign-key editing, fake data, transactions and migration target are hidden (ClickHouse has none of these).
+
+## PostgreSQL flavours
+
+CockroachDB, YugabyteDB and Amazon Redshift have no engine of their own: pick **PostgreSQL**. The session strip shows the detected flavour (for example `PostgreSQL · CockroachDB v24.x`). Features a flavour lacks are disabled with a tooltip: Cockroach and Redshift use text Explain instead of JSON, and Redshift has no `EXPLAIN ANALYZE`. Redshift support is **unverified** against a live cluster. Oracle is not supported.
 
 ## MongoDB
 

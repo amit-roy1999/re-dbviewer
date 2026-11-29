@@ -68,7 +68,7 @@ jobs:
             | **macOS** | `.dmg` |
 
             ### Highlights
-            - Multi-engine SQL workbench (SQLite, PostgreSQL, MySQL/MariaDB, SQL Server)
+            - Multi-engine SQL workbench (SQLite, PostgreSQL, MySQL/MariaDB, SQL Server, DuckDB, ClickHouse, plus MongoDB and Redis workspaces)
             - Relation builder, Visualize Data, Visual Query Builder, Search Data
             - FK navigate/peek, vault/keyring passwords, safe mode, admin tools
 

@@ -86,6 +86,7 @@ pub enum PlaceholderStyle {
     Question, // ?, ?
     Dollar,   // $1, $2
     Inline,   // 'escaped' literals (mssql)
+    ClickHouse, // {p1:String} typed HTTP query parameters
 }
 
 pub fn quote_ident(name: &str) -> Result<String, String> {
@@ -197,6 +198,7 @@ fn next_placeholder(style: PlaceholderStyle, n: usize) -> String {
     match style {
         PlaceholderStyle::Question => "?".into(),
         PlaceholderStyle::Dollar => format!("${n}"),
+        PlaceholderStyle::ClickHouse => format!("{{p{n}:String}}"),
         PlaceholderStyle::Inline => unreachable!(),
     }
 }

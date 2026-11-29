@@ -252,7 +252,7 @@ pub fn maybe_tunnel(
     let Some(ssh_host) = config.ssh_host_opt() else {
         return Ok((config.clone(), None));
     };
-    if engine == "sqlite" {
+    if engine == "sqlite" || engine == "duckdb" {
         return Ok((config.clone(), None));
     }
     if engine == "mongodb" && config.srv {
@@ -343,6 +343,7 @@ pub fn default_port(engine: &str) -> u16 {
         "mssql" => 1433,
         "mongodb" => 27017,
         "redis" => 6379,
+        "clickhouse" => 8123,
         _ => 3306,
     }
 }

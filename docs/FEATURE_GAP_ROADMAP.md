@@ -12,7 +12,7 @@ Tracks competitive gaps vs DBeaver / DataGrip / TablePlus / Beekeeper / Workbenc
 | Remote OS service control / options file on server FS | Impossible over SQL alone |
 | Enterprise audit/backup/firewall, HeatWave | OOS |
 | Plugins/scripting API (v1), mobile companion | OOS |
-| Oracle/ClickHouse/etc. | Separate engine epic |
+| Oracle and other engines | Separate engine epic (Oracle deferred; ClickHouse and DuckDB are built, see the user guide) |
 | Team cloud sync of connections | Needs backend product |
 
 ## P0

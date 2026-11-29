@@ -24,7 +24,7 @@ import { useWorkspaceActions } from "@/lib/workspaceActions";
 import { cn } from "@/lib/utils";
 import type { ToolId } from "@/components/tools/ToolsHost";
 import { AppLogo } from "@/components/AppLogo";
-import { engineFamily } from "@/lib/engineCaps";
+import { engineCaps, engineFamily } from "@/lib/engineCaps";
 
 type Props = {
   connected: boolean;
@@ -427,7 +427,9 @@ export function AppMenuBar({
                   ["pivot", "Pivot / Crosstab…"],
                   ["notebook", "Query Notebook…"],
                 ] as const
-              ).map(([id, label]) => (
+              )
+                .filter(([id]) => id !== "fakeData" || engineCaps(engine).fakeData)
+                .map(([id, label]) => (
                 <DropdownMenuItem
                   key={id}
                   disabled={!connected}

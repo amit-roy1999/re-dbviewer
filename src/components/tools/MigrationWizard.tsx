@@ -15,6 +15,7 @@ import { Progress } from "@/components/ui/progress";
 import { defaultTypeMap, type TypeRule } from "@/lib/typeMap";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { engineCaps } from "@/lib/engineCaps";
 
 const sel =
   "h-7 rounded-lg border border-input bg-transparent px-2 text-xs dark:bg-input/30 dark:[color-scheme:dark]";
@@ -117,10 +118,10 @@ export function MigrationWizard({ connection }: { connection: SavedConnection })
     }
   }
 
-  const connSelect = (v: string, set: (s: string) => void, blank: string) => (
+  const connSelect = (v: string, set: (s: string) => void, blank: string, isTarget = false) => (
     <NativeSelect className={sel} value={v} onChange={(e) => { set(e.target.value); setTables([]); }}>
       <option value="">{blank}</option>
-      {saved.map((c) => (
+      {saved.filter((c) => !isTarget || engineCaps(c.engine).migrationTarget).map((c) => (
         <option key={c.id} value={c.id}>
           {c.name} ({c.engine})
         </option>
@@ -132,7 +133,7 @@ export function MigrationWizard({ connection }: { connection: SavedConnection })
     <div className="flex h-full min-h-0 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-3 text-xs">
         <span>Source</span> {connSelect(sourceId, setSourceId, "Pick source…")}
-        <span>→ Target</span> {connSelect(targetId, setTargetId, "Pick target…")}
+        <span>→ Target</span> {connSelect(targetId, setTargetId, "Pick target…", true)}
         <Button size="sm" variant="outline" disabled={!source || busy} onClick={() => void loadTables()}>
           List tables
         </Button>

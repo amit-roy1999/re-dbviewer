@@ -22,6 +22,11 @@ const isMysql = (e: string) => e === "mysql" || e === "mariadb";
 /** Rows: [table, column, dataType], ordered by table, ordinal. */
 export function columnsCatalogSql(engine: string, schema: string): string {
   const s = sqlLiteral(schema, engine);
+  if (engine === "duckdb" || engine === "clickhouse")
+    return (
+      "SELECT table_name, column_name, data_type FROM information_schema.columns " +
+      `WHERE table_schema = ${s} ORDER BY table_name, ordinal_position LIMIT ${CAP}`
+    );
   if (engine === "postgres")
     return (
       "SELECT table_name::text, column_name::text, data_type::text FROM information_schema.columns " +
@@ -46,6 +51,8 @@ export function columnsCatalogSql(engine: string, schema: string): string {
 /** Rows: [constraint, table, column, refSchema, refTable, refColumn], ordered by constraint then position. */
 export function fkCatalogSql(engine: string, schema: string): string {
   const s = sqlLiteral(schema, engine);
+  // ponytail: no FK autocomplete hints for these engines (no cheap catalog query)
+  if (engine === "duckdb" || engine === "clickhouse") return "SELECT '', '', '', '', '', '' WHERE 1 = 0";
   if (engine === "postgres")
     return (
       "SELECT c.conname::text, cl.relname::text, a.attname::text, rn.nspname::text, rcl.relname::text, ra.attname::text " +

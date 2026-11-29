@@ -11,7 +11,7 @@ const FORMAT: &str = "re-dbviewer-connections";
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 const MAX_ENTRIES: usize = 500;
 const MAX_PATH: usize = 4096;
-const ENGINES: [&str; 7] = ["sqlite", "postgres", "mysql", "mariadb", "mssql", "mongodb", "redis"];
+const ENGINES: [&str; 9] = ["sqlite", "duckdb", "postgres", "mysql", "mariadb", "mssql", "mongodb", "redis", "clickhouse"];
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

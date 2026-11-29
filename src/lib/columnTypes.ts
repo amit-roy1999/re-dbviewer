@@ -82,7 +82,7 @@ const MSSQL = [
 
 export function columnTypeOptions(engine: string): string[] {
   if (engine === "mysql" || engine === "mariadb") return MYSQL;
-  if (engine === "postgres") return POSTGRES;
+  if (engine === "postgres" || engine === "duckdb") return POSTGRES;
   if (engine === "mssql") return MSSQL;
   return SQLITE;
 }

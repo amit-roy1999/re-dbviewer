@@ -12,6 +12,9 @@ const SCHEME_TO_ENGINE: Record<string, Engine> = {
   "mongodb+srv": "mongodb",
   redis: "redis",
   rediss: "redis",
+  duckdb: "duckdb",
+  clickhouse: "clickhouse",
+  clickhouses: "clickhouse",
 };
 
 const ENGINE_SCHEME: Record<Engine, string> = {
@@ -22,6 +25,8 @@ const ENGINE_SCHEME: Record<Engine, string> = {
   mssql: "mssql",
   mongodb: "mongodb",
   redis: "redis",
+  duckdb: "duckdb",
+  clickhouse: "clickhouse",
 };
 
 export type ParsedConnectionUrl = {
@@ -39,6 +44,10 @@ export function parseConnectionUrl(raw: string): ParsedConnectionUrl {
   if (!input) throw new Error("URL is empty");
 
   // sqlite file paths without scheme
+  if (input === "duckdb::memory:") return { engine: "duckdb", config: { path: "" } };
+  if (!input.includes("://") && /\.(duckdb|ddb)$/i.test(input)) {
+    return { engine: "duckdb", config: { path: input } };
+  }
   if (!input.includes("://") && (input.endsWith(".db") || input.endsWith(".sqlite") || input.endsWith(".sqlite3") || input.startsWith("/"))) {
     return { engine: "sqlite", config: { path: input } };
   }
@@ -58,6 +67,15 @@ export function parseConnectionUrl(raw: string): ParsedConnectionUrl {
     throw new Error("Invalid connection URL");
   }
 
+  if (engine === "duckdb") {
+    // duckdb:///abs/x.duckdb; empty path / "duckdb://" / duckdb://:memory: = in-memory
+    let path = decodeURIComponent(url.pathname || "");
+    if (url.hostname && url.hostname !== "localhost" && url.hostname !== ":memory:") {
+      path = `/${url.hostname}${path}`;
+    }
+    return { engine, config: { path: path === "/" || path === ":memory:" ? "" : path } };
+  }
+
   if (engine === "sqlite") {
     // sqlite:///tmp/x.db → pathname /tmp/x.db
     // sqlite://localhost/tmp/x.db → /tmp/x.db (ignore host)
@@ -71,7 +89,8 @@ export function parseConnectionUrl(raw: string): ParsedConnectionUrl {
     return { engine, config: { path } };
   }
 
-  const port = url.port ? Number(url.port) : defaultPort(engine);
+  const tls = scheme === "clickhouses";
+  const port = url.port ? Number(url.port) : defaultPort(engine, tls);
   const pathPart = decodeURIComponent(url.pathname.replace(/^\//, ""));
 
   if (engine === "redis") {
@@ -90,7 +109,8 @@ export function parseConnectionUrl(raw: string): ParsedConnectionUrl {
   }
 
   const database = pathPart || null;
-  const sslMode = url.searchParams.get("sslmode") ?? url.searchParams.get("ssl") ?? null;
+  const sslMode =
+    url.searchParams.get("sslmode") ?? url.searchParams.get("ssl") ?? (tls ? "require" : null);
 
   return {
     engine,
@@ -167,6 +187,11 @@ export function buildConnectionUrl(engine: Engine, config: ConnectionConfig): st
       : `sqlite:///${path}`;
   }
 
+  if (engine === "duckdb") {
+    const path = config.path?.trim() || "";
+    return !path ? "duckdb://" : path.startsWith("/") ? `duckdb://${path}` : `duckdb:///${path}`;
+  }
+
   const user = config.user ? encodeURIComponent(config.user) : "";
   const pass = config.password ? encodeURIComponent(config.password) : "";
   const auth =
@@ -187,18 +212,19 @@ export function buildConnectionUrl(engine: Engine, config: ConnectionConfig): st
     return `${scheme}://${auth}${hostPort}${db}${q ? `?${q}` : ""}`;
   }
 
-  const port = config.port ?? defaultPort(engine);
+  const port = config.port ?? defaultPort(engine, engine === "clickhouse" && !!config.sslMode);
 
   if (engine === "redis") {
     const scheme = config.sslMode ? "rediss" : "redis";
     return `${scheme}://${auth}${host}:${port}/${config.dbIndex ?? 0}`;
   }
 
-  const scheme = ENGINE_SCHEME[engine];
+  const chTls = engine === "clickhouse" && !!config.sslMode;
+  const scheme = chTls ? "clickhouses" : ENGINE_SCHEME[engine];
   const db = config.database ? `/${encodeURIComponent(config.database)}` : "";
   // SSH settings are never encoded in URLs.
   const params = new URLSearchParams();
-  if (config.sslMode) params.set("sslmode", config.sslMode);
+  if (config.sslMode && !chTls) params.set("sslmode", config.sslMode);
   if (engine === "postgres") {
     if (config.sslCert) params.set("sslcert", config.sslCert);
     if (config.sslKey) params.set("sslkey", config.sslKey);
@@ -208,8 +234,10 @@ export function buildConnectionUrl(engine: Engine, config: ConnectionConfig): st
   return `${scheme}://${auth}${host}:${port}${db}${q ? `?${q}` : ""}`;
 }
 
-export function defaultPort(engine: Engine): number {
+export function defaultPort(engine: Engine, tls = false): number {
   switch (engine) {
+    case "clickhouse":
+      return tls ? 8443 : 8123;
     case "postgres":
       return 5432;
     case "mysql":

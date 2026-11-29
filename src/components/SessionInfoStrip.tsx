@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
 import type { SavedConnection } from "@/types";
 import { runSql } from "@/lib/dbApi";
+import { engineCaps } from "@/lib/engineCaps";
+import { detectPgFlavor, pgFlavorCaps, pgFlavorLabel } from "@/lib/pgFlavor";
 import { cn } from "@/lib/utils";
 
 function versionSql(engine: string) {
+  if (engine === "duckdb") return "SELECT version()";
   if (engine === "sqlite") return "SELECT sqlite_version()";
   if (engine === "mssql") return "SELECT @@VERSION";
   return "SELECT VERSION()";
@@ -42,24 +45,32 @@ export function SessionInfoStrip({
   }, [engine, connection.id, versionOverride]);
 
   const where =
-    engine === "sqlite"
-      ? config.path
+    engineCaps(engine).fileBased
+      ? config.path || ":memory:"
       : config.socketPath
         ? `socket ${config.socketPath}`
         : `${config.host ?? "localhost"}${config.port ? `:${config.port}` : ""}`;
 
   const db =
     database?.trim() ||
-    (engine === "sqlite" ? null : config.database);
+    (engineCaps(engine).fileBased ? null : config.database);
+  const shownVersion = versionOverride !== undefined ? versionOverride : version;
+  const flavor = engine === "postgres" && shownVersion ? detectPgFlavor(shownVersion) : "postgres";
+  const lacks = Object.keys(pgFlavorCaps(flavor));
+  const verNum = shownVersion?.match(/v?\d+(\.\d+)+/)?.[0];
   const parts = [
-    engine,
+    engine === "postgres" && flavor !== "postgres"
+      ? `PostgreSQL · ${pgFlavorLabel(flavor)}${verNum ? ` ${verNum.startsWith("v") ? verNum : `v${verNum}`}` : ""}`
+      : engine,
     where,
-    engine === "sqlite" ? null : config.user,
+    engineCaps(engine).fileBased ? null : config.user,
     db,
     (versionOverride !== undefined ? versionOverride : version) ?? "…",
   ].filter(Boolean) as string[];
 
-  const title = parts.join(" · ");
+  const title =
+    parts.join(" · ") +
+    (lacks.length ? ` — ${pgFlavorLabel(flavor)} lacks: JSON Explain${flavor === "redshift" ? ", EXPLAIN ANALYZE" : ""}` : "");
 
   return (
     <div

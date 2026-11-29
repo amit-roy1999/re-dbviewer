@@ -59,8 +59,9 @@ pub fn classify_sql(sql: &str) -> Result<SqlKind, String> {
 
     let first = first_keyword(trimmed)?;
     Ok(match first.as_str() {
-        "select" | "with" | "values" | "show" | "describe" | "desc" | "explain" | "pragma" => {
-            if has_side_effect_call(sql) {
+        "select" | "with" | "values" | "show" | "describe" | "desc" | "explain" | "pragma"
+        | "from" | "summarize" => {
+            if has_side_effect_call(sql) || is_pragma_write(sql) {
                 SqlKind::Ddl
             } else {
                 SqlKind::Select
@@ -214,6 +215,11 @@ const SIDE_EFFECT_FNS: &[&str] = &[
     "pg_read_file", "pg_read_binary_file", "pg_ls_dir", "dblink_exec", "dblink", "set_config",
     "nextval", "setval", "load_file", "xp_cmdshell", "sp_executesql", "sp_configure",
     "sp_oacreate",
+    // ClickHouse table functions reaching files / network (SSRF) from a plain SELECT
+    "urlcluster", "url", "filecluster", "file", "s3cluster", "s3", "hdfscluster", "hdfs",
+    "remotesecure", "remote", "clusterallreplicas", "cluster", "mysql", "postgresql", "mongodb",
+    "redis", "jdbc", "odbc", "sqlite", "azureblobstorage", "gcs", "deltalake", "iceberg", "hudi",
+    "executable", "input",
 ];
 
 /// A read statement that calls a side-effect function (word-boundary, optional schema prefix,
@@ -234,6 +240,12 @@ fn has_side_effect_call(sql: &str) -> bool {
             })
         })
     })
+}
+
+/// `PRAGMA x = v` (SQLite/DuckDB) changes settings; reading `PRAGMA x` / `PRAGMA f(t)` is fine.
+fn is_pragma_write(sql: &str) -> bool {
+    first_keyword(strip_leading_noise(sql)).map_or(false, |k| k == "pragma")
+        && mask_literals(sql, false).contains('=')
 }
 
 /// Max non-empty statement count over both readings (see `mask_literals`).
@@ -406,6 +418,50 @@ mod tests {
         assert_eq!(classify_sql("CREATE TABLE t (id INT)").unwrap(), SqlKind::Ddl);
         assert!(classify_sql("").is_err());
         assert!(classify_sql("SELECT 1; DELETE FROM t").is_err());
+    }
+
+    #[test]
+    fn clickhouse_table_functions_need_ddl() {
+        for f in [
+            "url", "urlCluster", "file", "fileCluster", "s3", "s3Cluster", "hdfs", "hdfsCluster",
+            "remote", "remoteSecure", "cluster", "clusterAllReplicas", "mysql", "postgresql",
+            "mongodb", "redis", "jdbc", "odbc", "sqlite", "azureBlobStorage", "gcs", "deltaLake",
+            "iceberg", "hudi", "executable", "input",
+        ] {
+            for q in [format!("SELECT * FROM {f}('x')"), format!("select * from {}  ('x')", f.to_uppercase())] {
+                assert_eq!(classify_sql(&q).unwrap(), SqlKind::Ddl, "{q}");
+            }
+        }
+        let mut p = Permissions::default();
+        p.allow_ddl = false;
+        assert!(assert_sql_allowed(&p, "SELECT * FROM url('http://169.254.169.254/', CSV)").is_err());
+        assert!(assert_sql_allowed(&p, "SELECT * FROM system.remote('h')").is_err());
+    }
+
+    #[test]
+    fn clickhouse_fn_names_no_false_positives() {
+        for q in [
+            "SELECT file, url, input FROM t",
+            "SELECT 'url(1)' , \"file\" FROM t -- s3(1)",
+            "SELECT /* redis(1) */ my_url(1), profile(2), t.file FROM t",
+            "WITH cluster AS (SELECT 1) SELECT * FROM cluster",
+            "SELECT * FROM t WHERE x IN (1,2)",
+        ] {
+            assert_eq!(classify_sql(q).unwrap(), SqlKind::Select, "{q}");
+        }
+    }
+
+    #[test]
+    fn duckdb_statements_need_ddl() {
+        for q in [
+            "ATTACH 'a.db'", "DETACH a", "INSTALL httpfs", "LOAD httpfs",
+            "EXPORT DATABASE 'd'", "IMPORT DATABASE 'd'", "COPY t TO 'f.csv'", "SET file_search_path='/'",
+            "PRAGMA threads=4", "PRAGMA enable_profiling = 'json'",
+        ] {
+            assert!(matches!(classify_sql(q).unwrap(), SqlKind::Ddl | SqlKind::Other), "{q}");
+        }
+        assert_eq!(classify_sql("PRAGMA table_info('t')").unwrap(), SqlKind::Select);
+        assert_eq!(classify_sql("SELECT * FROM read_csv('a.csv')").unwrap(), SqlKind::Select);
     }
 
     #[test]

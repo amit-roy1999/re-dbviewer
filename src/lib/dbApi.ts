@@ -61,10 +61,12 @@ export function sqlLiteral(v: unknown, engine: string): string {
   if (v === null || v === undefined) return "NULL";
   if (typeof v === "number") return Number.isFinite(v) ? String(v) : "NULL";
   if (typeof v === "boolean")
-    return engine === "postgres" ? (v ? "TRUE" : "FALSE") : v ? "1" : "0";
+    return engine === "postgres" || engine === "duckdb" || engine === "clickhouse"
+      ? v ? "TRUE" : "FALSE"
+      : v ? "1" : "0";
   const s = typeof v === "string" ? v : JSON.stringify(v);
   const esc = s.split("'").join("''");
-  const body = isMysql(engine) ? esc.split("\\").join("\\\\") : esc;
+  const body = isMysql(engine) || engine === "clickhouse" ? esc.split("\\").join("\\\\") : esc;
   // eslint-disable-next-line no-control-regex
   return `${engine === "mssql" && /[^\u0000-\u007f]/.test(s) ? "N" : ""}'${body}'`;
 }

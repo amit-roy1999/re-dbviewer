@@ -4,6 +4,8 @@ export type Engine =
   | "mysql"
   | "mariadb"
   | "mssql"
+  | "duckdb"
+  | "clickhouse"
   | "mongodb"
   | "redis";
 
@@ -190,8 +192,8 @@ export function isRestricted(p: Permissions): boolean {
 }
 
 export function connectionSummary(c: SavedConnection): string {
-  if (c.engine === "sqlite") {
-    return c.config.path ?? "";
+  if (c.engine === "sqlite" || c.engine === "duckdb") {
+    return c.config.path || (c.engine === "duckdb" ? ":memory:" : "");
   }
   if (c.config.socketPath) return `socket ${c.config.socketPath}`;
   const host = c.config.host ?? "localhost";

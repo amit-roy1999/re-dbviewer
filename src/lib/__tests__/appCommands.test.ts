@@ -128,3 +128,17 @@ describe("admin palette per engine", () => {
     expect(has("sqlite", "admin.locks")).toBe(false);
   });
 });
+
+describe("duckdb.query-file", () => {
+  it("is available only for duckdb", async () => {
+    const c = buildAppCommands().find((x) => x.id === "duckdb.query-file")!;
+    expect(commandAvailable(c, ctx({ connected: true, engine: "duckdb" }))).toBe(true);
+    expect(commandAvailable(c, ctx({ connected: true, engine: "postgres" }))).toBe(false);
+  });
+  it("picks reader by extension and escapes quotes", async () => {
+    const { duckdbFileQuery } = await import("@/lib/appCommands");
+    expect(duckdbFileQuery("/a/o'x.csv")).toBe("SELECT * FROM read_csv_auto('/a/o''x.csv') LIMIT 100;");
+    expect(duckdbFileQuery("/a/b.json")).toContain("read_json_auto");
+    expect(duckdbFileQuery("/a/b.parquet")).toContain("read_parquet");
+  });
+});

@@ -121,6 +121,38 @@ export const PG_CONNECTION = {
   },
 } as const;
 
+export const DUCKDB_CONNECTION = {
+  id: "conn-duckdb-1",
+  name: "Demo DuckDB",
+  engine: "duckdb",
+  isFavorite: false,
+  accentColor: "#eab308",
+  config: { path: "" },
+  permissions: {
+    allowSelect: true,
+    allowInsert: true,
+    allowUpdate: true,
+    allowDelete: true,
+    allowDdl: true,
+  },
+} as const;
+
+export const CLICKHOUSE_CONNECTION = {
+  id: "conn-clickhouse-1",
+  name: "Demo ClickHouse",
+  engine: "clickhouse",
+  isFavorite: false,
+  accentColor: "#f97316",
+  config: { host: "127.0.0.1", port: 8123, user: "default", database: "app_demo" },
+  permissions: {
+    allowSelect: true,
+    allowInsert: true,
+    allowUpdate: true,
+    allowDelete: true,
+    allowDdl: true,
+  },
+} as const;
+
 /** Small estimated showplan: expensive Clustered Index Scan plus one MissingIndex group. */
 export const MSSQL_SHOWPLAN_XML =
   '<?xml version="1.0"?><ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan" Version="1.5" Build="16.0.1000.6"><BatchSequence><Batch><Statements>' +
@@ -187,6 +219,8 @@ export function tauriInitScriptSource(): string {
   const mssqlConn = JSON.stringify(MSSQL_CONNECTION);
   const pgConn = JSON.stringify(PG_CONNECTION);
   const showplanXml = JSON.stringify(MSSQL_SHOWPLAN_XML);
+  const duckConn = JSON.stringify(DUCKDB_CONNECTION);
+  const chConn = JSON.stringify(CLICKHOUSE_CONNECTION);
 
   return `(() => {
     const DEMO = ${demo};
@@ -198,6 +232,8 @@ export function tauriInitScriptSource(): string {
     const REDIS = ${redisConn};
     const MSSQL = ${mssqlConn};
     const PGC = ${pgConn};
+    const DUCK = ${duckConn};
+    const CH = ${chConn};
     const SHOWPLAN_XML = ${showplanXml};
     const MONGO_DOCS = {
       "shop.users": ${mongoUsers},
@@ -300,7 +336,7 @@ export function tauriInitScriptSource(): string {
     }
 
     const store = {
-      connections: [structuredClone(DEMO), structuredClone(RESTRICTED), structuredClone(MONGO), structuredClone(REDIS), structuredClone(MSSQL), structuredClone(PGC)],
+      connections: [structuredClone(DEMO), structuredClone(RESTRICTED), structuredClone(MONGO), structuredClone(REDIS), structuredClone(MSSQL), structuredClone(PGC), structuredClone(DUCK), structuredClone(CH)],
       redisTypes: {
         "user:1": { kind: "string", ttlMs: -1, text: "ada" },
         "user:2": { kind: "hash", ttlMs: -1, items: [{ field: "name", value: "Grace" }, { field: "city", value: "NYC" }] },
@@ -570,6 +606,13 @@ export function tauriInitScriptSource(): string {
           const sql = String((args && args.sql) || "");
           if (/\\bFORM\\b/.test(sql)) {
             throw new Error("You have an error in your SQL syntax; check the manual near 'FORM users' at line 1");
+          }
+          // DuckDB / ClickHouse text plans (one row per plan line).
+          if (/^\\s*EXPLAIN\\s+indexes\\s*=\\s*1/i.test(sql)) {
+            return { columns: ["explain"], rows: [["Expression ((Project names))"], ["  ReadFromMergeTree (app_demo.users)"]], rowsAffected: null };
+          }
+          if (/^\\s*EXPLAIN\\s+(?!QUERY PLAN)(?!\\()/i.test(sql) && !/FORMAT JSON/i.test(sql)) {
+            return { columns: ["explain_key", "explain_value"], rows: [["physical_plan", "SEQ_SCAN users"]], rowsAffected: null };
           }
           // Plan 09 admin-depth patterns (specific on purpose; never match plain SELECT star).
           if (/AS blocked_by/.test(sql)) {

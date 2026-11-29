@@ -130,7 +130,7 @@ const MENU_SEP = "my-1 h-px bg-border";
 const FIXED_WIDTH = 160;
 const clampWidth = (w: number) => Math.min(800, Math.max(60, Math.round(w)));
 
-const STATEMENT_ENGINES = ["sqlite", "postgres", "mysql", "mariadb", "mssql"];
+const STATEMENT_ENGINES = ["sqlite", "postgres", "mysql", "mariadb", "mssql", "duckdb", "clickhouse"];
 
 type FkPeekState = {
   rowIndex: number;

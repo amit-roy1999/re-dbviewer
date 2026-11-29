@@ -23,9 +23,12 @@ export function buildExplainSql(
   engine: string,
   sql: string,
   analyze: boolean,
+  /** Postgres-protocol flavours without FORMAT JSON (Cockroach, Redshift). */
+  textPlan = false,
 ): string {
   const body = stripTrailingSemi(sql);
   if (!body) throw new Error("Write a query before Explain");
+  if (engine === "postgres" && textPlan) return analyze ? `EXPLAIN ANALYZE ${body}` : `EXPLAIN ${body}`;
 
   switch (engine) {
     case "sqlite":
@@ -38,6 +41,11 @@ export function buildExplainSql(
       return analyze
         ? `EXPLAIN (ANALYZE, FORMAT JSON) ${body}`
         : `EXPLAIN (FORMAT JSON) ${body}`;
+    case "duckdb":
+      return analyze ? `EXPLAIN ANALYZE ${body}` : `EXPLAIN ${body}`;
+    case "clickhouse":
+      // ClickHouse has no EXPLAIN ANALYZE; indexes = 1 shows index/part pruning
+      return `EXPLAIN indexes = 1 ${body}`;
     case "mssql":
       // Plans come from the `mssql_showplan` command (mssqlApi.ts), not from SQL text.
       throw new Error("SQL Server plans use mssqlShowplan, not EXPLAIN SQL");

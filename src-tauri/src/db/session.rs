@@ -3,7 +3,9 @@ use std::sync::{Arc, Mutex};
 
 use super::app_store::SavedConnection;
 use super::config::ConnectionConfig;
-use super::engines::{mongo, mssql, mysql, postgres, redis, sqlite};
+#[cfg(feature = "engine-duckdb")]
+use super::engines::duckdb as duck;
+use super::engines::{clickhouse as ch, mongo, mssql, mysql, postgres, redis, sqlite};
 use super::permissions::{assert_sql_allowed, Permissions};
 use super::tunnel::{maybe_tunnel, Tunnel};
 use super::transfer::{
@@ -15,11 +17,14 @@ use super::types::{is_result_query, QueryResult, SchemaNode, TableDetails, Table
 
 enum LiveDb {
     Sqlite(rusqlite::Connection),
+    #[cfg(feature = "engine-duckdb")]
+    Duckdb(::duckdb::Connection),
     Postgres(tokio_postgres::Client),
     Mysql(mysql_async::Conn),
     Mssql(mssql::MssqlClient),
     Mongo(mongo::MongoConn),
     Redis(redis::RedisConn),
+    ClickHouse(ch::ChConn),
 }
 
 const CHECK_SQL_MAX_CHARS: usize = 20_000;
@@ -57,6 +62,8 @@ struct OpenSession {
 /// How to interrupt a running statement without waiting on the session mutex.
 enum CancelToken {
     Sqlite(rusqlite::InterruptHandle),
+    #[cfg(feature = "engine-duckdb")]
+    Duckdb(Arc<::duckdb::InterruptHandle>),
     /// Separate short-lived connection runs KILL / pg_cancel_backend / KILL session.
     Server {
         engine: String,
@@ -65,6 +72,8 @@ enum CancelToken {
     },
     /// MongoDB ops carry `comment: tag`; cancel finds them via currentOp and runs killOp.
     Mongo { client: mongodb::Client, tag: String },
+    /// KILL QUERY WHERE query_id = … over HTTP.
+    ClickHouse { conn: ch::ChConn, query_id: String },
 }
 
 /// Several open connections keyed by saved-connection id; one is "active" and is what
@@ -90,7 +99,10 @@ impl SessionState {
         // Cloud token is fetched for the real host, before the tunnel rewrites it.
         let authed = super::cloud_auth::resolve_auth(&connection.engine, &connection.config)?;
         let (cfg, tunnel) = maybe_tunnel(&connection.engine, &authed)?;
-        let db = open_engine(&connection.engine, &cfg)?;
+        // read-only = no write permission of any kind (DuckDB opens the file read-only)
+        let p = &connection.permissions;
+        let read_only = !(p.allow_insert || p.allow_update || p.allow_delete || p.allow_ddl);
+        let db = open_engine(&connection.engine, &cfg, read_only)?;
         let id = connection.id.clone();
         let sess = Arc::new(Mutex::new(OpenSession {
             connection,
@@ -239,10 +251,13 @@ impl SessionState {
 
     pub fn list_schema_on(&self, id: Option<&str>) -> Result<Vec<SchemaNode>, String> {
         self.with_target(id, |_, db| match db {
+            #[cfg(feature = "engine-duckdb")]
+            LiveDb::Duckdb(c) => duck::list_schema(c),
             LiveDb::Sqlite(c) => sqlite::list_schema(c),
             LiveDb::Postgres(c) => block_on(postgres::list_schema(c)),
             LiveDb::Mysql(c) => block_on(mysql::list_schema(c)),
             LiveDb::Mssql(c) => block_on(mssql::list_schema(c)),
+            LiveDb::ClickHouse(c) => block_on(ch::list_schema(c)),
             LiveDb::Mongo(_) | LiveDb::Redis(_) => Err(NOT_SQL.into()),
         })
     }
@@ -311,10 +326,13 @@ impl SessionState {
             };
             let mut sink = stream::Sink::new(lim, Some(guard.ack.clone()), emit);
             let res = match db {
+                #[cfg(feature = "engine-duckdb")]
+                LiveDb::Duckdb(c) => duck::stream(c, trimmed, &mut sink),
                 LiveDb::Sqlite(c) => stream::sqlite_stream(c, trimmed, &mut sink),
                 LiveDb::Postgres(c) => block_on(stream::pg_stream(c, trimmed, &mut sink, &stop)),
                 LiveDb::Mysql(c) => block_on(stream::mysql_stream(c, trimmed, &mut sink, &stop)),
                 LiveDb::Mssql(c) => block_on(stream::mssql_stream(c, trimmed, &mut sink)),
+                LiveDb::ClickHouse(c) => block_on(ch::stream(c, trimmed, &mut sink)),
                 LiveDb::Mongo(_) | LiveDb::Redis(_) => Err(NOT_SQL.into()),
             };
             sink.finish(res)
@@ -369,10 +387,12 @@ impl SessionState {
                 return Ok(None);
             }
             match db {
+                #[cfg(feature = "engine-duckdb")]
+                LiveDb::Duckdb(c) => Ok(duck::check_sql(c, trimmed)),
                 LiveDb::Sqlite(c) => Ok(sqlite::check_sql(c, trimmed)),
                 LiveDb::Postgres(c) => block_on(postgres::check_sql(c, trimmed)),
                 LiveDb::Mysql(c) => block_on(mysql::check_sql(c, trimmed)),
-                LiveDb::Mssql(_) => Ok(None),
+                LiveDb::Mssql(_) | LiveDb::ClickHouse(_) => Ok(None),
                 LiveDb::Mongo(_) | LiveDb::Redis(_) => Err(NOT_SQL.into()),
             }
         })?;
@@ -396,6 +416,11 @@ impl SessionState {
             return Ok("No running query to cancel".into());
         };
         match token {
+            #[cfg(feature = "engine-duckdb")]
+            CancelToken::Duckdb(handle) => {
+                handle.interrupt();
+                Ok("Interrupted DuckDB statement".into())
+            }
             CancelToken::Sqlite(handle) => {
                 handle.interrupt();
                 Ok("Interrupted SQLite statement".into())
@@ -410,6 +435,11 @@ impl SessionState {
                 let config = config.clone();
                 drop(running);
                 cancel_via_side_connection(&engine, backend_id, &config)
+            }
+            CancelToken::ClickHouse { conn, query_id } => {
+                let (conn, query_id) = (conn.clone(), query_id.clone());
+                drop(running);
+                block_on(ch::kill(&conn, &query_id, true))
             }
             CancelToken::Mongo { client, tag } => {
                 let (client, tag) = (client.clone(), tag.clone());
@@ -455,12 +485,15 @@ impl SessionState {
         }
         self.with_target(id, |conn, db| {
             assert_sql_allowed(&conn.permissions, "SELECT 1")?;
-            let mysql_style = matches!(db, LiveDb::Mysql(_));
+            let mysql_style = matches!(db, LiveDb::Mysql(_) | LiveDb::ClickHouse(_));
             let mut out = String::new();
             if include_schema {
                 let ddl = match db {
+                    #[cfg(feature = "engine-duckdb")]
+                    LiveDb::Duckdb(c) => duck::create_sql(c, table)?,
                     LiveDb::Sqlite(c) => sqlite::create_sql(c, table)?,
                     LiveDb::Mysql(c) => block_on(mysql::create_sql(c, table))?,
+                    LiveDb::ClickHouse(c) => block_on(ch::create_sql(c, table))?,
                     LiveDb::Postgres(_) | LiveDb::Mssql(_) => {
                         let details = describe_table_inner(db, table)?;
                         synthesize_create(table, &details, false)?
@@ -823,10 +856,13 @@ impl SessionState {
 
 fn describe_table_inner(db: &mut LiveDb, table: &str) -> Result<TableDetails, String> {
     match db {
+        #[cfg(feature = "engine-duckdb")]
+        LiveDb::Duckdb(c) => duck::describe_table(c, table),
         LiveDb::Sqlite(c) => sqlite::describe_table(c, table),
         LiveDb::Postgres(c) => block_on(postgres::describe_table(c, table)),
         LiveDb::Mysql(c) => block_on(mysql::describe_table(c, table)),
         LiveDb::Mssql(c) => block_on(mssql::describe_table(c, table)),
+        LiveDb::ClickHouse(c) => block_on(ch::describe_table(c, table)),
         LiveDb::Mongo(_) | LiveDb::Redis(_) => Err(NOT_SQL.into()),
     }
 }
@@ -973,22 +1009,28 @@ fn preview_table_inner(
     sort: Option<&TableSort>,
 ) -> Result<QueryResult, String> {
     match db {
+        #[cfg(feature = "engine-duckdb")]
+        LiveDb::Duckdb(c) => duck::preview_table(c, table, limit, offset, filters, sort),
         LiveDb::Sqlite(c) => sqlite::preview_table(c, table, limit, offset, filters, sort),
         LiveDb::Postgres(c) => {
             block_on(postgres::preview_table(c, table, limit, offset, filters, sort))
         }
         LiveDb::Mysql(c) => block_on(mysql::preview_table(c, table, limit, offset, filters, sort)),
         LiveDb::Mssql(c) => block_on(mssql::preview_table(c, table, limit, offset, filters, sort)),
+        LiveDb::ClickHouse(c) => block_on(ch::preview_table(c, table, limit, offset, filters, sort)),
         LiveDb::Mongo(_) | LiveDb::Redis(_) => Err(NOT_SQL.into()),
     }
 }
 
 fn run_sql_inner(db: &mut LiveDb, sql: &str) -> Result<QueryResult, String> {
     match db {
+        #[cfg(feature = "engine-duckdb")]
+        LiveDb::Duckdb(c) => duck::run_sql(c, sql),
         LiveDb::Sqlite(c) => sqlite::run_sql(c, sql),
         LiveDb::Postgres(c) => block_on(postgres::run_sql(c, sql)),
         LiveDb::Mysql(c) => block_on(mysql::run_sql(c, sql)),
         LiveDb::Mssql(c) => block_on(mssql::run_sql(c, sql)),
+        LiveDb::ClickHouse(c) => block_on(ch::run_sql(c, sql)),
         LiveDb::Mongo(_) | LiveDb::Redis(_) => Err(NOT_SQL.into()),
     }
 }
@@ -998,6 +1040,8 @@ fn begin_cancel_token(
     db: &mut LiveDb,
 ) -> Result<CancelToken, String> {
     match db {
+        #[cfg(feature = "engine-duckdb")]
+        LiveDb::Duckdb(c) => Ok(CancelToken::Duckdb(duck::interrupt_handle(c))),
         LiveDb::Sqlite(c) => Ok(CancelToken::Sqlite(c.get_interrupt_handle())),
         LiveDb::Postgres(c) => {
             let row = block_on(c.query_one("SELECT pg_backend_pid()", &[]))
@@ -1033,6 +1077,7 @@ fn begin_cancel_token(
                 config: connection.config.clone(),
             })
         }
+        LiveDb::ClickHouse(c) => Ok(CancelToken::ClickHouse { conn: c.clone(), query_id: c.begin() }),
         LiveDb::Mongo(_) | LiveDb::Redis(_) => Err(NOT_SQL.into()),
     }
 }
@@ -1110,14 +1155,20 @@ fn fetch_all_inner(
     })
 }
 
-fn open_engine(engine: &str, config: &ConnectionConfig) -> Result<LiveDb, String> {
+#[cfg_attr(not(feature = "engine-duckdb"), allow(unused_variables))]
+fn open_engine(engine: &str, config: &ConnectionConfig, read_only: bool) -> Result<LiveDb, String> {
     match engine {
         "sqlite" => Ok(LiveDb::Sqlite(sqlite::open(config)?)),
+        #[cfg(feature = "engine-duckdb")]
+        "duckdb" => Ok(LiveDb::Duckdb(duck::open(config, read_only)?)),
+        #[cfg(not(feature = "engine-duckdb"))]
+        "duckdb" => Err("DuckDB support not compiled in".into()),
         "postgres" => Ok(LiveDb::Postgres(block_on(postgres::open(config))?)),
         "mysql" | "mariadb" => Ok(LiveDb::Mysql(block_on(mysql::open(config))?)),
         "mssql" => Ok(LiveDb::Mssql(block_on(mssql::connect(config))?)),
         "mongodb" => Ok(LiveDb::Mongo(block_on(mongo::connect(config))?)),
         "redis" => Ok(LiveDb::Redis(block_on(redis::connect(config))?)),
+        "clickhouse" => Ok(LiveDb::ClickHouse(block_on(ch::connect(config, read_only))?)),
         other => Err(format!("unsupported engine: {other}")),
     }
 }
@@ -1128,11 +1179,16 @@ pub fn test_engine(engine: &str, config: &ConnectionConfig) -> Result<String, St
     let config = &config;
     match engine {
         "sqlite" => sqlite::test(config),
+        #[cfg(feature = "engine-duckdb")]
+        "duckdb" => duck::test(config),
+        #[cfg(not(feature = "engine-duckdb"))]
+        "duckdb" => Err("DuckDB support not compiled in".into()),
         "postgres" => block_on(postgres::test(config)),
         "mysql" | "mariadb" => block_on(mysql::test(config)),
         "mssql" => block_on(mssql::test(config)),
         "mongodb" => block_on(mongo::test(config)),
         "redis" => block_on(redis::test(config)),
+        "clickhouse" => block_on(ch::test(config)),
         other => Err(format!("unsupported engine: {other}")),
     }
 }

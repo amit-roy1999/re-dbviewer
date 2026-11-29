@@ -3,6 +3,7 @@ import { adminSupported } from "@/lib/adminSql";
 import type { ToolId } from "@/components/tools/ToolsHost";
 import type { WorkspaceActions } from "@/lib/workspaceActions";
 import { UI_ZOOM_STEP } from "@/lib/preferences";
+import { open } from "@tauri-apps/plugin-dialog";
 import { engineFamily, isSqlEngine } from "@/lib/engineCaps";
 
 /**
@@ -51,9 +52,30 @@ function cmd(
   return { keywords: [], ...partial };
 }
 
+/** `SELECT * FROM read_*('<path>') LIMIT 100;` for a Parquet/CSV/JSON file. */
+export function duckdbFileQuery(path: string): string {
+  const fn = /\.(csv|tsv)$/i.test(path) ? "read_csv_auto" : /\.(json|jsonl|ndjson)$/i.test(path) ? "read_json_auto" : "read_parquet";
+  return `SELECT * FROM ${fn}('${path.replace(/'/g, "''")}') LIMIT 100;`;
+}
+
 /** Full app feature catalog (not database rows). */
 export function buildAppCommands(): AppCommand[] {
   const list: AppCommand[] = [
+    cmd({
+      id: "duckdb.query-file",
+      title: "DuckDB: Query a file…",
+      group: "File",
+      when: "sql",
+      keywords: ["parquet", "csv", "json", "duckdb"],
+      run: (c) => {
+        void open({
+          multiple: false,
+          filters: [{ name: "Parquet / CSV / JSON", extensions: ["parquet", "csv", "tsv", "json", "jsonl", "ndjson"] }],
+        }).then((f) => {
+          if (typeof f === "string") c.actions?.openSqlInTab?.(duckdbFileQuery(f));
+        });
+      },
+    }),
     cmd({
       id: "file.new-query",
       title: "New Query Tab",
@@ -486,6 +508,7 @@ export function commandAvailable(cmd: AppCommand, ctx: CommandContext): boolean 
   if (cmd.when === "always") return true;
   if (!ctx.connected) return false;
   if (cmd.when === "connected") return true;
+  if (cmd.id === "duckdb.query-file") return ctx.engine === "duckdb";
   if (cmd.when === "sql") {
     if (!isSqlEngine(ctx.engine)) return false;
     // Workbench admin views exist only for engines adminSql supports.

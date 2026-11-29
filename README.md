@@ -1,6 +1,6 @@
 # re-dbviewer
 
-**A fast, low-resource database workbench** for SQLite, PostgreSQL, MySQL, MariaDB, SQL Server, MongoDB, and Redis — built with Tauri 2 + React.
+**A fast, low-resource database workbench** for SQLite, PostgreSQL, MySQL, MariaDB, SQL Server, DuckDB, ClickHouse, MongoDB, and Redis — built with Tauri 2 + React.
 
 Browse schema, edit data, write SQL, explore relationships, and chart results without a heavy IDE.
 
@@ -74,7 +74,7 @@ Refresh stills/GIF: `npx playwright test e2e/demo-media.spec.ts` then rebuild `d
 
 ## Features
 
-- **Multi-engine** — SQLite · PostgreSQL · MySQL · MariaDB · SQL Server · MongoDB · Redis  
+- **Multi-engine** — SQLite · PostgreSQL · MySQL · MariaDB · SQL Server · DuckDB · ClickHouse · MongoDB · Redis  
 - **MongoDB workspace** — Compass-style filter / project / sort, Table & JSON views, document editor, mongosh console, aggregation pipeline builder with stage previews, schema sampling, indexes, validation, explain, import/export, server admin  
 - **Redis workspace** — key scan, string edit, and a redis-cli console  
 - **Workspace** — schema tree, paginated data grid, SQL editor, structure / relations  

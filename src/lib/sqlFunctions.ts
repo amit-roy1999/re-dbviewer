@@ -188,7 +188,11 @@ export function functionsFor(engine: string): SqlFunction[] {
   const g: FunctionGroup =
     engine === "postgres" || engine === "sqlite" || engine === "mssql"
       ? engine
-      : engine === "mysql" || engine === "mariadb"
+      : engine === "duckdb"
+        ? "postgres"
+        : engine === "clickhouse"
+          ? "common"
+          : engine === "mysql" || engine === "mariadb"
         ? "mysql"
         : "sqlite";
   const seen = new Set<string>();

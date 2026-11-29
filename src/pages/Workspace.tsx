@@ -180,7 +180,8 @@ import {
   type AppPreferences,
 } from "@/lib/preferences";
 import { runSqlStream } from "@/lib/sqlStream";
-import { isSqlEngine } from "@/lib/engineCaps";
+import { engineCaps, isSqlEngine } from "@/lib/engineCaps";
+import { detectPgFlavor, pgFlavorCaps, pgFlavorLabel, type PgFlavor } from "@/lib/pgFlavor";
 import { isDestructiveSql, isSafeModeConfirmSql } from "@/lib/destructiveSql";
 import {
   ROUTINES_SQL,
@@ -489,6 +490,9 @@ function dialectFor(engine: string) {
       return MariaSQL;
     case "mssql":
       return MSSQL;
+    case "duckdb":
+    case "clickhouse":
+      return PostgreSQL; // closest built-in dialect
     default:
       return SQLite;
   }
@@ -531,6 +535,18 @@ export default function Workspace({
   onSchemaTables,
 }: Props) {
   const engine = connection.engine;
+  const [pgFlavor, setPgFlavor] = useState<PgFlavor>("postgres");
+  useEffect(() => {
+    if (engine !== "postgres") return;
+    let dead = false;
+    invoke<QueryResult>("run_sql", { sql: "SELECT version()" })
+      .then((r) => !dead && setPgFlavor(detectPgFlavor(String(r.rows[0]?.[0] ?? ""))))
+      .catch(() => {});
+    return () => {
+      dead = true;
+    };
+  }, [engine, connection.id]);
+  const pgCaps = { ...engineCaps(engine), ...pgFlavorCaps(pgFlavor) };
   const [schema, setSchema] = useState<SchemaNode[]>([]);
   const [schemaReady, setSchemaReady] = useState(false);
   /** Active schema/database in the sidebar. `""` = all schemas. */
@@ -2355,7 +2371,7 @@ const [dataExhausted, setDataExhausted] = useState(false);
     setStatus("");
     const t0 = performance.now();
     try {
-      const useAnalyze = qs.analyzeExplain && isReadSql(stmt);
+      const useAnalyze = qs.analyzeExplain && pgCaps.explainAnalyze !== false && isReadSql(stmt);
       if (qs.analyzeExplain && !useAnalyze) {
         setStatus("Analyze only applies to SELECT / WITH / VALUES — using EXPLAIN");
       }
@@ -2367,7 +2383,7 @@ const [dataExhausted, setDataExhausted] = useState(false);
         missing = parseShowplan(xmls).missing;
       } else {
         res = await invoke<QueryResult>("run_sql", {
-          sql: buildExplainSql(engine, stmt, useAnalyze),
+          sql: buildExplainSql(engine, stmt, useAnalyze, pgCaps.explain === "text"),
         });
       }
       if (isCancelled(token)) return;
@@ -3936,10 +3952,10 @@ const [dataExhausted, setDataExhausted] = useState(false);
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-44">
-                  <DropdownMenuItem onSelect={() => openNewTable()}>
+                  <DropdownMenuItem disabled={!engineCaps(engine).ddlEditor} onSelect={() => openNewTable()}>
                     New table
                   </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => setTemplatesOpen(true)}>
+                  <DropdownMenuItem disabled={!engineCaps(engine).ddlEditor} onSelect={() => setTemplatesOpen(true)}>
                     New table from template…
                   </DropdownMenuItem>
                   <DropdownMenuItem
@@ -3948,10 +3964,11 @@ const [dataExhausted, setDataExhausted] = useState(false);
                   >
                     Import file as new table…
                   </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={openNewView}>
+                  <DropdownMenuItem disabled={!engineCaps(engine).ddlEditor} onSelect={openNewView}>
                     New view
                   </DropdownMenuItem>
                   <DropdownMenuItem
+                    disabled={!engineCaps(engine).ddlEditor}
                     onSelect={() => openNewRoutine()}
                   >
                     New routine
@@ -4617,6 +4634,7 @@ const [dataExhausted, setDataExhausted] = useState(false);
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
+                  {engineCaps(engine).transactions ? (
                   <div className="flex items-center gap-0.5 rounded-md border border-border px-0.5">
                     {txActive ? (
                       <Badge
@@ -4658,6 +4676,7 @@ const [dataExhausted, setDataExhausted] = useState(false);
                       Rollback
                     </Button>
                   </div>
+                  ) : null}
                   {busy && busyAction ? (
                     <Button
                       size="sm"
@@ -4745,11 +4764,15 @@ const [dataExhausted, setDataExhausted] = useState(false);
                   <label
                     className={cn(
                       "flex items-center gap-1.5 text-xs text-muted-foreground",
-                      connection.engine === "sqlite" ? "opacity-50" : null,
+                      connection.engine === "sqlite" || !pgCaps.explainAnalyze ? "opacity-50" : null,
                     )}
                     title={
                       connection.engine === "sqlite"
                         ? "SQLite uses EXPLAIN QUERY PLAN (Analyze N/A)"
+                        : !pgCaps.explainAnalyze
+                          ? (connection.engine === "clickhouse"
+                            ? "ClickHouse has no EXPLAIN ANALYZE"
+                            : `${pgFlavorLabel(pgFlavor)} does not support EXPLAIN ANALYZE`)
                         : connection.engine === "mssql"
                           ? "Actual plan — runs the SELECT (rolled back), no open transaction allowed"
                           : "EXPLAIN ANALYZE — SELECT / WITH / VALUES only"
@@ -4760,7 +4783,7 @@ const [dataExhausted, setDataExhausted] = useState(false);
                       className="size-3.5 accent-primary"
                       checked={q.analyzeExplain}
                       disabled={
-                        busy || connection.engine === "sqlite"
+                        busy || connection.engine === "sqlite" || !pgCaps.explainAnalyze
                       }
                       onChange={(e) =>
                         activeTab?.kind === "sql" &&
@@ -5872,6 +5895,11 @@ const [dataExhausted, setDataExhausted] = useState(false);
               <span className="min-w-6 text-center font-mono text-muted-foreground">
                 {Math.floor(activeTab.offset / pageSize) + 1}
               </span>
+              {engine === "clickhouse" ? (
+                <span className="text-xs text-muted-foreground" data-testid="ch-unordered-hint">
+                  unordered, add a sort for stable paging
+                </span>
+              ) : null}
 
               <Button
                 size="sm"

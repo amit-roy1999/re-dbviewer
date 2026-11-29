@@ -11,6 +11,8 @@ import {
   Server,
   Leaf,
   Zap,
+  Feather,
+  BarChart3,
   Search,
   ChevronDown,
   Download,
@@ -78,6 +80,7 @@ import { exportConnections, importConnections, type ImportReport } from "@/lib/c
 import { importDbeaver } from "@/lib/importDbeaver";
 import { readTextFile } from "@/lib/fileApi";
 import { notify } from "@/lib/notify";
+import { engineCaps, engineLabel } from "@/lib/engineCaps";
 
 const ENGINE_ICONS: Record<Engine, LucideIcon> = {
   sqlite: HardDrive,
@@ -85,6 +88,8 @@ const ENGINE_ICONS: Record<Engine, LucideIcon> = {
   mysql: Server,
   mariadb: Server,
   mssql: Server,
+  duckdb: Feather,
+  clickhouse: BarChart3,
   mongodb: Leaf,
   redis: Zap,
 };
@@ -115,6 +120,8 @@ const ENGINES: { id: Engine; label: string; defaultPort?: number }[] = [
   { id: "mysql", label: "MySQL", defaultPort: 3306 },
   { id: "mariadb", label: "MariaDB", defaultPort: 3306 },
   { id: "mssql", label: "SQL Server", defaultPort: 1433 },
+  { id: "duckdb", label: "DuckDB" },
+  { id: "clickhouse", label: "ClickHouse", defaultPort: 8123 },
   { id: "mongodb", label: "MongoDB", defaultPort: 27017 },
   { id: "redis", label: "Redis", defaultPort: 6379 },
 ];
@@ -205,7 +212,11 @@ export default function Home({ onOpen }: Props) {
   async function pickFile() {
     const file = await open({
       multiple: false,
-      filters: [{ name: "SQLite", extensions: ["db", "sqlite", "sqlite3"] }],
+      filters: [
+        draft?.engine === "duckdb"
+          ? { name: "DuckDB", extensions: ["duckdb", "db"] }
+          : { name: "SQLite", extensions: ["db", "sqlite", "sqlite3"] },
+      ],
     });
     if (typeof file === "string" && draft) {
       setDraft(
@@ -233,7 +244,7 @@ export default function Home({ onOpen }: Props) {
   function setEngine(engine: Engine) {
     if (!draft) return;
     const meta = ENGINES.find((e) => e.id === engine);
-    if (engine === "sqlite") {
+    if (engineCaps(engine).fileBased) {
       setDraft(
         syncUrl({
           ...draft,
@@ -249,7 +260,7 @@ export default function Home({ onOpen }: Props) {
           config: {
             host: draft.config.host ?? "127.0.0.1",
             port:
-              draft.engine === "sqlite" ||
+              engineCaps(draft.engine).fileBased ||
               ENGINES.some((e) => e.defaultPort === draft.config.port)
                 ? (meta?.defaultPort ?? 5432)
                 : (draft.config.port ?? meta?.defaultPort ?? 5432),
@@ -299,11 +310,12 @@ export default function Home({ onOpen }: Props) {
       setError("Name is required.");
       return;
     }
+    const fileBased = engineCaps(draft.engine).fileBased;
     if (draft.engine === "sqlite" && !draft.config.path?.trim()) {
       setError("SQLite path is required.");
       return;
     }
-    if (draft.engine !== "sqlite" && !draft.config.host?.trim()) {
+    if (!fileBased && !draft.config.host?.trim()) {
       setError("Host is required (or paste a connection URL).");
       return;
     }
@@ -716,7 +728,7 @@ export default function Home({ onOpen }: Props) {
   }
 
   function passwordStoreControls() {
-    if (!draft || draft.engine === "sqlite") return null;
+    if (!draft || engineCaps(draft.engine).fileBased) return null;
     const storeOn = draft.config.storePassword !== false;
     const stored =
       !!draft.config.passwordInKeyring || !!draft.config.passwordInVault;
@@ -999,7 +1011,7 @@ export default function Home({ onOpen }: Props) {
                   />
                   <p className="text-xs text-muted-foreground">
                     Paste a URL and press Enter / blur to fill fields. Supports
-                    postgresql, mysql, mariadb, mssql, sqlite, mongodb,
+                    postgresql, mysql, mariadb, mssql, sqlite, duckdb, clickhouse, mongodb,
                     mongodb+srv, redis, and rediss.
                   </p>
                 </div>
@@ -1047,12 +1059,13 @@ export default function Home({ onOpen }: Props) {
 
               <section className="grid grid-cols-1 gap-x-4 gap-y-3 border-t pt-3 md:grid-cols-2">
                 <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase md:col-span-2">Server</h3>
-                {draft.engine === "sqlite" ? (
+                {engineCaps(draft.engine).fileBased ? (
                 <div className="grid gap-1.5 md:col-span-2">
-                  <Label htmlFor="conn-path">SQLite path</Label>
+                  <Label htmlFor="conn-path">{engineLabel(draft.engine)} path</Label>
                   <div className="flex gap-2">
                     <Input
                       id="conn-path"
+                      data-testid="conn-path"
                       className="font-mono text-xs"
                       value={draft.config.path ?? ""}
                       onChange={(e) =>
@@ -1063,12 +1076,17 @@ export default function Home({ onOpen }: Props) {
                           }),
                         )
                       }
-                      placeholder="/path/to/file.sqlite"
+                      placeholder={draft.engine === "duckdb" ? "/path/to/file.duckdb (empty = in-memory)" : "/path/to/file.sqlite"}
                     />
                     <Button type="button" variant="outline" onClick={pickFile}>
                       Browse
                     </Button>
                   </div>
+                  {draft.engine === "duckdb" && !draft.config.path?.trim() ? (
+                    <p className="text-xs text-muted-foreground" data-testid="duckdb-memory-hint">
+                      No file: an in-memory database is used and its data is lost on disconnect.
+                    </p>
+                  ) : null}
                 </div>
                 ) : (
                 <>
@@ -1203,16 +1221,16 @@ export default function Home({ onOpen }: Props) {
                 </>
                 )}
                 {draft.engine === "mongodb" ? <div className="md:col-span-2">{mongoFields()}</div> : null}
-                {draft.engine !== "sqlite" ? (
+                {engineCaps(draft.engine).fileBased ? null : (
                   <div className="md:col-span-2">
                     <NetworkFields engine={draft.engine} config={draft.config} onChange={patchConfig} />
                   </div>
-                ) : null}
+                )}
               </section>
 
               <section className="grid gap-3 border-t pt-3">
                 <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">Access</h3>
-                {draft.engine !== "sqlite" ? (
+                {!engineCaps(draft.engine).fileBased ? (
                   <div className="flex items-center justify-between gap-3">
                     <div className="grid gap-0.5">
                       <Label htmlFor="conn-safe-mode">Safe mode</Label>
