@@ -57,6 +57,12 @@ jobs:
           node-version: lts/*
           cache: npm
 
+      # Tauri's Linux build needs GTK / WebKit headers (same set as release.yml).
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
       - uses: dtolnay/rust-toolchain@stable
 
       # duckdb (default feature) compiles bundled C++; cache the build.
