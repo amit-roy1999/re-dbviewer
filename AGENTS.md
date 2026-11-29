@@ -52,4 +52,5 @@ SemVer (`MAJOR.MINOR.PATCH`). `main` is always releasable; it only receives fini
 3. **Before every push:** run `npm test`, `npm run test:rust`, and `npm run build`; never push a red branch. CI runs only for `main`: on pushes to `main` and on PRs targeting `main` (pushing a `release/**` branch alone does not trigger it — run the three commands locally).
 4. **Finish:** write `docs/RELEASE_NOTES_vX.Y.Z.md`, update `docs/USER_GUIDE.md`, open a PR `release/vX.Y.Z` → `main`, merge only when CI is green.
 5. **Publish:** from updated `main`, `git tag vX.Y.Z && git push origin vX.Y.Z`. The tag triggers the installer build and the GitHub Release. Tag version must equal the version in the files above.
+   `install.sh` (repo root) downloads `re-dbviewer-<version>-linux-x86_64.{deb,rpm,AppImage,tar.gz}` + `SHA256SUMS`, which `scripts/package-linux.sh` creates in the release workflow — change asset names in both places together. It is served from `main`, so it must be merged before announcing a release.
 6. Never commit directly to `main`, never move or delete a published tag; fix forward with a new patch version (`vX.Y.Z+1`).

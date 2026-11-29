@@ -50,3 +50,6 @@ Second release: new engines, a much deeper grid and editor, import and schedulin
 
 ## Visualize Data v2
 - Group and aggregate in SQL (count / sum / avg / min / max / distinct, day-to-year buckets, histograms, sort, Top N + "Other"), chart options (titles, stacked / grouped / 100%, log scale, second series), SQL and saved-visual-query sources, "Visualize Result", PNG / SVG / copy / CSV export, refresh and auto-refresh, recipe v2. See [Tools](USER_GUIDE.md#tools).
+
+## Linux installer
+- One-line installer (`install.sh`) that detects the distro and installs a native package (pacman, apt, dnf, zypper) or a portable AppImage, verifies checksums, and uninstalls cleanly. The release now also ships an `.rpm`. See the [README](../README.md#download).

@@ -680,6 +680,9 @@ export function tauriInitScriptSource(): string {
           if (/\\bFORM\\b/.test(sql)) {
             throw new Error("You have an error in your SQL syntax; check the manual near 'FORM users' at line 1");
           }
+          if (/_rdbviz_src/.test(sql) && /region, total FROM orders/.test(sql)) {
+            return { columns: ["region", "total"], rows: [["North", 60], ["North", 60], ["South", 80], ["East", 40]], rowsAffected: null };
+          }
           // Visualize Data: histogram stats + aggregate queries (aliases are quoted after AS).
           if (/^SELECT MIN\\(/.test(sql) && /AS _v/.test(sql)) return { columns: ["min", "max"], rows: [[0, 100]], rowsAffected: null };
           if (/\\) AS _v\\s+GROUP BY/.test(sql)) {

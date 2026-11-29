@@ -19,6 +19,27 @@ npm run tauri dev
 
 Tagged versions (`v0.1.0`, …) build AppImage/deb, Windows, and macOS installers via GitHub Actions (`.github/workflows/release.yml`). Grab the asset for your OS from the repo’s **Releases** page.
 
+### Linux one-line installer
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/amit-roy1999/re-dbviewer/main/install.sh | sh
+```
+
+`install.sh` detects the distro (from `/etc/os-release`), downloads the matching prebuilt asset from the latest GitHub Release, verifies it against `SHA256SUMS` and installs it:
+
+| Distro family | How it installs | Remove with |
+|---|---|---|
+| Arch, Manjaro, EndeavourOS, Omarchy | builds a small local package with `makepkg` from the release tarball, installs it with pacman (run it as your normal user; needs `base-devel`) | `sudo pacman -Rns re-dbviewer` |
+| Debian, Ubuntu, Mint, Pop!_OS | `.deb` through `apt-get` (dependencies resolved by apt) | `sudo apt-get remove re-dbviewer` |
+| Fedora, RHEL/Rocky/Alma | `.rpm` through `dnf` | `sudo dnf remove re-dbviewer` |
+| openSUSE | `.rpm` through `zypper` | `sudo zypper remove re-dbviewer` |
+| Anything else (Alpine, Void, NixOS…) | portable AppImage in `~/.local/share/re-dbviewer`, launcher `~/.local/bin/re-dbviewer`, desktop entry | `install.sh --uninstall` |
+
+- **Update:** run the one-liner again (or `--version X.Y.Z` for a specific release).
+- **Uninstall:** `… | sh -s -- --uninstall` finds how it was installed and removes it. Saved connections and settings are kept unless you add `--purge-data`.
+- **Other options:** `--appimage` (force the portable install), `--dry-run` (print what would happen).
+- **Limits:** x86_64 only for now; the packages are not signed (integrity comes from the checksum over HTTPS); the script needs `curl` or `wget`, and `sudo` for the native package managers.
+
 ### Linux AppImage (local)
 
 ```bash

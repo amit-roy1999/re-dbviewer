@@ -77,6 +77,9 @@ test("capture demo media for README", async ({ page }) => {
   await page.getByTestId("menubar-tools").click();
   await page.getByRole("menuitem", { name: /Visual Query Builder/i }).click();
   await expect(page.getByTestId("visual-query-builder")).toBeVisible();
+  await page.getByTestId("vqb-root-table").selectOption("demo.users");
+  await page.getByTestId("vqb-graph").locator('[data-kind="ghost"]', { hasText: /orders/ }).first().click();
+  await expect(page.getByTestId("vqb-sql")).toContainText(/JOIN/);
   await page.waitForTimeout(400);
   await shot(page, "03-visual-query-builder.png");
 
@@ -87,7 +90,14 @@ test("capture demo media for README", async ({ page }) => {
   await page.getByTestId("menubar-tools").click();
   await page.getByRole("menuitem", { name: /Visualize Data/i }).click();
   await expect(page.getByTestId("visualize-data")).toBeVisible();
-  await page.waitForTimeout(400);
+  await page.getByTestId("visualize-source-sql").click();
+  await page.getByTestId("visualize-sql").fill("SELECT region, total FROM orders");
+  await page.getByTestId("visualize-run-sql").click();
+  await page.getByTestId("visualize-agg-fn").selectOption("sum");
+  await page.getByTestId("visualize-agg-sort").selectOption("y-desc");
+  await page.getByRole("button", { name: /3\.\s*Preview/i }).click();
+  await expect(page.getByTestId("visualize-chart-host").locator("canvas")).toBeVisible();
+  await page.waitForTimeout(800);
   await shot(page, "04-visualize-data.png");
 
   await page.keyboard.press("Escape").catch(() => {});
@@ -111,4 +121,11 @@ test("capture demo media for README", async ({ page }) => {
   await expect(page.getByTestId("json-result-view")).toBeVisible();
   await page.waitForTimeout(400);
   await shot(page, "07-json-view.png");
+
+  await page.keyboard.press("Escape").catch(() => {});
+  await page.getByTestId("menubar-tools").click();
+  await page.getByRole("menuitem", { name: /MCP/ }).click();
+  await expect(page.getByTestId("mcp-dialog")).toBeVisible();
+  await page.waitForTimeout(400);
+  await shot(page, "08-mcp-server.png");
 });

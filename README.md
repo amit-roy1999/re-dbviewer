@@ -24,11 +24,25 @@ Browse schema, edit data, write SQL, explore relationships, and chart results wi
 
 Prebuilt installers for **Linux**, **Windows**, and **macOS** are published on every `v*` tag via [GitHub Actions](.github/workflows/release.yml) (free CI builds — no paid signing required to try the app).
 
+### Linux: one line
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/amit-roy1999/re-dbviewer/main/install.sh | sh
+```
+
+It detects your distro and installs the prebuilt release as a **native package** — Arch/Manjaro/Omarchy (pacman), Debian/Ubuntu/Mint (apt), Fedora/RHEL (dnf), openSUSE (zypper) — so it shows up in your package manager and is removed there. Any other distro gets the portable AppImage under `~/.local` with a launcher entry. x86_64 only. Remove it again with:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/amit-roy1999/re-dbviewer/main/install.sh | sh -s -- --uninstall
+```
+
+Options: `--version X.Y.Z`, `--appimage`, `--dry-run`, `--purge-data` (with `--uninstall`). Downloads are verified against the release's `SHA256SUMS`.
+
 ### Get the latest build
 
 | Platform | What to download |
 |----------|------------------|
-| **Linux** | `.AppImage` (chmod +x, then run) or `.deb` |
+| **Linux** | the one-liner above, or `.AppImage` (chmod +x, then run) / `.deb` / `.rpm` |
 | **Windows** | NSIS setup (`.exe`) or `.msi` |
 | **macOS** | `.dmg` |
 
@@ -43,7 +57,7 @@ Open the release page, expand **Assets**, and pick the file for your OS. First l
 npm ci
 npm run tauri build
 # Linux example:
-npm run tauri build -- --bundles appimage,deb
+npm run tauri build -- --bundles appimage,deb,rpm
 ```
 
 </details>
@@ -64,9 +78,9 @@ Quick tour (home → data grid → relation builder → Visualize Data → Visua
 |--------------------|-----------|
 | ![Table with filters](docs/media/06-filtered-data.png) | ![JSON result view](docs/media/07-json-view.png) |
 
-| Visual Query Builder |
-|----------------------|
-| ![Visual Query Builder](docs/media/03-visual-query-builder.png) |
+| Visual Query Builder | MCP server (read-only AI access) |
+|----------------------|--------------------------------|
+| ![Visual Query Builder](docs/media/03-visual-query-builder.png) | ![MCP server settings](docs/media/08-mcp-server.png) |
 
 Refresh stills/GIF: `npx playwright test e2e/demo-media.spec.ts` then rebuild `docs/media/demo-tour.gif` if needed.
 
@@ -80,7 +94,9 @@ Refresh stills/GIF: `npx playwright test e2e/demo-media.spec.ts` then rebuild `d
 - **Workspace** — schema tree, paginated data grid, SQL editor, structure / relations  
 - **MCP server (read-only)** — opt-in per connection; lets Claude Code / Cursor / Claude Desktop read schema and up to 300 rows per call, no write tools  
 - **Relation query builder** — FK graph both directions, filters, open as SQL  
-- **Visualize Data** — query → Vega-Lite charts; Visual Query Builder for joins  
+- **Visual Query Builder** — table graph, custom / polymorphic relations, has / doesn't-have / count conditions, saved queries per connection  
+- **Visualize Data** — any SELECT → Vega-Lite charts with in-database group / aggregate / sort / top-N, PNG / SVG export  
+- **JSON cells** — parsed, auto-collapsed JSON view and a searchable cell viewer  
 - **Search Data** — find values across tables; command palette for actions  
 - **FK navigate & peek** — jump to or preview referenced rows from the grid  
 - **Admin & tools** — query monitor, EER, schema/data compare & sync, dump/restore, Excel export  
@@ -132,6 +148,7 @@ Set `REDBV_MONGO_URL` to run the live MongoDB integration tests (`src-tauri/test
 | Doc | Description |
 |-----|-------------|
 | [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | Features, workspace, admin, tools |
+| [docs/RELEASE_NOTES_v0.2.0.md](docs/RELEASE_NOTES_v0.2.0.md) | v0.2.0 release notes |
 | [docs/RELEASE_NOTES_v0.1.0.md](docs/RELEASE_NOTES_v0.1.0.md) | v0.1.0 release notes |
 | [docs/README.md](docs/README.md) | Doc index |
 | [GOALS.md](GOALS.md) | Product goals |
