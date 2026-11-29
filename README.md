@@ -107,6 +107,8 @@ npm run test:e2e      # Playwright (mocked Tauri IPC)
 npm run test:all
 ```
 
+Optional: `PW_GPU=1 npm run test:e2e` renders Chromium on the NVIDIA GPU (local only, ignored in CI; needs the NVIDIA EGL driver). Off by default because it used ~40% more CPU than the default headless shell on the light e2e specs.
+
 ### Local test databases (Docker)
 
 MySQL, PostgreSQL, MongoDB and Redis with configurable fake data live in the companion project **`re-dbviewer-seeds`** (kept next to this repo):

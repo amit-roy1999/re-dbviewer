@@ -12,7 +12,7 @@ Single source of truth for every coding agent (Claude Code, Cursor, Codex, Copil
 ## Commands
 - Dev: `npm run tauri dev` · Typecheck/build: `npm run build`
 - Test DBs: `../re-dbviewer-seeds` (`bin/start.sh`, `bin/seed.sh`, `bin/destroy.sh`) — MySQL, PostgreSQL, MongoDB, Redis with fake data; use `REDBV_MONGO_URL` / `REDBV_REDIS_URL` for live Rust tests (see README)
-- Test: `npm test` (vitest) · `npm run test:rust` · `npm run test:e2e` · all: `npm run test:all`
+- Test: `npm test` (vitest) · `npm run test:rust` · `npm run test:e2e` (`PW_GPU=1` = NVIDIA GPU chromium, opt-in) · all: `npm run test:all`
 
 ## Rules
 **General**
