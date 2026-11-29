@@ -33,12 +33,12 @@ curl -fsSL https://raw.githubusercontent.com/amit-roy1999/re-dbviewer/main/insta
 | Debian, Ubuntu, Mint, Pop!_OS | `.deb` through `apt-get` (dependencies resolved by apt) | `sudo apt-get remove re-dbviewer` |
 | Fedora, RHEL/Rocky/Alma | `.rpm` through `dnf` | `sudo dnf remove re-dbviewer` |
 | openSUSE | `.rpm` through `zypper` | `sudo zypper remove re-dbviewer` |
-| Anything else (Alpine, Void, NixOS…) | portable AppImage in `~/.local/share/re-dbviewer`, launcher `~/.local/bin/re-dbviewer`, desktop entry | `install.sh --uninstall` |
+| Any other glibc distro (Void, Gentoo…) | portable AppImage in `~/.local/share/re-dbviewer`, launcher `~/.local/bin/re-dbviewer`, desktop entry (needs FUSE 2, or it falls back to extract-and-run) | `install.sh --uninstall` |
 
-- **Update:** run the one-liner again (or `--version X.Y.Z` for a specific release).
-- **Uninstall:** `… | sh -s -- --uninstall` finds how it was installed and removes it. Saved connections and settings are kept unless you add `--purge-data`.
+- **Update:** run the one-liner again (or `--version X.Y.Z` for a specific release; apt and zypper also allow going back to an older release).
+- **Uninstall:** `… | sh -s -- --uninstall` finds how it was installed and removes it. Saved connections and settings are kept unless you add `--purge-data` (passwords stored in your OS keyring are not touched by it).
 - **Other options:** `--appimage` (force the portable install), `--dry-run` (print what would happen).
-- **Limits:** x86_64 only for now; the packages are not signed (integrity comes from the checksum over HTTPS); the script needs `curl` or `wget`, and `sudo` for the native package managers.
+- **Limits:** x86_64 only for now; musl systems such as Alpine are not supported (the app needs glibc); NixOS users should run the AppImage with `appimage-run`; the packages are not signed (integrity comes from the checksum over HTTPS); the script needs `curl` or `wget`, and `sudo` for the native package managers.
 
 ### Linux AppImage (local)
 

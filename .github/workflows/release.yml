@@ -27,6 +27,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The release is named after the version in the files; a tag that disagrees would upload into the wrong release.
+      - name: Tag must match the app version
+        if: github.ref_type == 'tag'
+        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+
       - name: Install Linux dependencies
         if: matrix.platform == 'ubuntu-22.04'
         run: |
@@ -51,7 +56,6 @@ jobs:
         run: npm ci
 
       - uses: tauri-apps/tauri-action@v1
-        id: tauri
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
@@ -86,20 +90,13 @@ jobs:
           args: ${{ matrix.args }}
 
       # Stable-named Linux assets + checksums for install.sh (same script the local install test uses).
+      # --clobber makes a re-run of a failed job idempotent.
       - name: Package Linux assets for install.sh
         if: matrix.platform == 'ubuntu-22.04'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_ID: ${{ steps.tauri.outputs.releaseId }}
         run: |
           set -eu
           VER=$(node -p "require('./package.json').version")
           scripts/package-linux.sh src-tauri/target/release/bundle "$VER" dist-linux
-          for f in dist-linux/*; do
-            name=$(basename "$f")
-            gh api --method POST \
-              -H "Content-Type: application/octet-stream" \
-              "https://uploads.github.com/repos/${{ github.repository }}/releases/${RELEASE_ID}/assets?name=${name}" \
-              --input "$f" >/dev/null
-            echo "uploaded $name"
-          done
+          gh release upload "v$VER" dist-linux/* --clobber --repo "$GITHUB_REPOSITORY"

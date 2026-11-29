@@ -4,7 +4,7 @@
  * Not part of CI (filename matched only when invoked explicitly).
  */
 import { test, expect } from "./fixtures";
-import { openDemoWorkspace, openTableMenu } from "./helpers";
+import { openDemoWorkspace, openTableMenu, setE2eFlags } from "./helpers";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -101,6 +101,7 @@ test("capture demo media for README", async ({ page }) => {
   await shot(page, "04-visualize-data.png");
 
   await page.keyboard.press("Escape").catch(() => {});
+  await setE2eFlags(page, { vqb: true }); // demo schema with the orders → users foreign key
   await openTableMenu(page, "orders");
   await page.getByRole("menuitem", { name: "View Structure" }).click();
   await page.getByRole("button", { name: /^Relations$/i }).click();
@@ -128,4 +129,13 @@ test("capture demo media for README", async ({ page }) => {
   await expect(page.getByTestId("mcp-dialog")).toBeVisible();
   await page.waitForTimeout(400);
   await shot(page, "08-mcp-server.png");
+
+  await page.keyboard.press("Escape").catch(() => {});
+  await page.getByTestId("schema-open-prefs").click();
+  const jsonBtn = page.getByTestId("json-cell-btn").first();
+  await jsonBtn.locator("xpath=ancestor::td").hover();
+  await jsonBtn.click();
+  await expect(page.getByTestId("json-cell-dialog")).toBeVisible();
+  await page.waitForTimeout(500);
+  await shot(page, "09-json-cell.png");
 });
