@@ -167,7 +167,7 @@ fn require_repo(folder: &Path) -> Result<String, String> {
 fn parse_status(raw: &str, prefix: &str) -> GitStatus {
     let mut st = GitStatus { is_repo: true, ..Default::default() };
     let mut toks = raw.split('\0');
-    let mut push = |st: &mut GitStatus, path: &str, x: char, y: char| match path.strip_prefix(prefix) {
+    let push = |st: &mut GitStatus, path: &str, x: char, y: char| match path.strip_prefix(prefix) {
         Some(rel) if is_sql(rel) => st.files.push(GitFile { path: rel.to_string(), index: x, worktree: y }),
         _ => st.other_changes += 1,
     };

@@ -14,9 +14,6 @@ use super::config::ConnectionConfig;
 
 const CLI_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_OUTPUT: u64 = 16 * 1024;
-/// AWS RDS tokens last 15 min; Azure/GCP access tokens ~60 min.
-const AWS_TTL: Duration = Duration::from_secs(15 * 60);
-const OAUTH_TTL: Duration = Duration::from_secs(55 * 60);
 
 /// One CLI invocation: tool name (`aws`/`az`/`gcloud`) and its argument vector.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,23 +24,6 @@ pub struct CliCall {
 
 /// Runs a [`CliCall`] and returns its raw stdout. Injectable for tests.
 pub type CliRunner<'a> = &'a dyn Fn(&CliCall) -> Result<String, String>;
-
-/// Remembers when a token was issued so callers can decide to refresh it.
-#[derive(Debug, Clone, Copy)]
-pub struct TokenExpiry {
-    issued: Instant,
-    ttl: Duration,
-}
-
-impl TokenExpiry {
-    pub fn new(method: &str) -> Self {
-        let ttl = if method == "aws-iam" { AWS_TTL } else { OAUTH_TTL };
-        Self { issued: Instant::now(), ttl }
-    }
-    pub fn expired(&self) -> bool {
-        self.issued.elapsed() >= self.ttl
-    }
-}
 
 // ---------- validation ----------
 
@@ -192,11 +172,6 @@ pub fn find_cli(tool: &str, cli_dir: Option<&str>) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// True when the CLI for `tool` ("aws" | "az" | "gcloud") can be found.
-pub fn cli_available(tool: &str, cli_dir: Option<&str>) -> bool {
-    find_cli(tool, cli_dir).is_some()
-}
-
 fn read_capped<R: Read + Send + 'static>(r: R) -> std::thread::JoinHandle<(String, bool)> {
     std::thread::spawn(move || {
         let mut buf = Vec::new();
@@ -254,11 +229,6 @@ pub fn resolve_password_with(
     }
     let call = build_call(engine, cfg)?;
     parse_token(&runner(&call)?).map(Some)
-}
-
-/// Token to use instead of the stored password (`None` for password auth).
-pub fn resolve_password(engine: &str, cfg: &ConnectionConfig) -> Result<Option<String>, String> {
-    resolve_password_with(engine, cfg, &|c| run_cli(c, None))
 }
 
 fn raise_ssl(cfg: &mut ConnectionConfig) {
@@ -422,13 +392,5 @@ mod tests {
             let e = run_cli(&call, Some(dir.to_str().unwrap())).unwrap_err();
             assert!(e.contains("aws CLI not found") && e.contains("Preferences"));
         }
-    }
-
-    #[test]
-    fn expiry_bookkeeping() {
-        assert!(!TokenExpiry::new("aws-iam").expired());
-        let past = TokenExpiry { issued: Instant::now(), ttl: Duration::ZERO };
-        assert!(past.expired());
-        assert!(AWS_TTL < OAUTH_TTL);
     }
 }
