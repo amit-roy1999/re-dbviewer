@@ -5,6 +5,9 @@ import Home from "@/pages/Home";
 import { engineFamily } from "@/lib/engineCaps";
 import { AppMenuBar } from "@/components/AppMenuBar";
 import { PreferencesDialog } from "@/components/PreferencesDialog";
+import { SchedulerDialog } from "@/components/SchedulerDialog";
+import { onSchedulerRun } from "@/lib/schedulerApi";
+import { notify } from "@/lib/notify";
 import { ShortcutsDialog } from "@/components/ShortcutsDialog";
 import { CommandPalette } from "@/components/CommandPalette";
 import type { SavedConnection } from "@/types";
@@ -54,6 +57,26 @@ export default function App() {
   const workspaceActions = activeId ? (actionsById[activeId] ?? null) : null;
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [schedulerOpen, setSchedulerOpen] = useState(false);
+  const [savedConns, setSavedConns] = useState<SavedConnection[]>([]);
+
+  useEffect(() => {
+    if (!schedulerOpen) return;
+    invoke<SavedConnection[]>("list_connections")
+      .then(setSavedConns)
+      .catch(() => setSavedConns([]));
+  }, [schedulerOpen]);
+
+  useEffect(() => {
+    const un = onSchedulerRun((r) => {
+      if (r.status === "ok") notify.success(`Scheduled job finished: ${r.message}`);
+      else if (r.status === "error") notify.error(`Scheduled job failed: ${r.message}`);
+      else notify.info(`Scheduled job ${r.status}: ${r.message}`);
+    });
+    return () => {
+      void un.then((f) => f()).catch(() => {});
+    };
+  }, []);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [tool, setTool] = useState<ToolId | null>(null);
   const [tablesById, setTablesById] = useState<
@@ -202,6 +225,7 @@ export default function App() {
     tables: open ? (tablesById[open.id] ?? []) : [],
     openPrefs: () => setPrefsOpen(true),
     openShortcuts: () => setShortcutsOpen(true),
+    openScheduler: () => setSchedulerOpen(true),
     setTool: (id) => setTool(id),
     toggleTheme: () => {
       toggleTheme();
@@ -230,6 +254,7 @@ export default function App() {
           onNewWindow={() => void openNewWindow()}
           onPreferences={() => setPrefsOpen(true)}
           onShortcuts={() => setShortcutsOpen(true)}
+          onScheduler={() => setSchedulerOpen(true)}
           onCommandPalette={() => setCommandPaletteOpen(true)}
           onTool={setTool}
           engine={open?.engine}
@@ -358,6 +383,12 @@ export default function App() {
         onClose={() => setTool(null)}
       />
       <PreferencesDialog open={prefsOpen} onClose={() => setPrefsOpen(false)} />
+      <SchedulerDialog
+        open={schedulerOpen}
+        onClose={() => setSchedulerOpen(false)}
+        connections={savedConns}
+        defaultConnectionId={open?.id}
+      />
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <CommandPalette
         open={commandPaletteOpen}

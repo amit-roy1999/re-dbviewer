@@ -291,6 +291,10 @@ export function tauriInitScriptSource(): string {
         "events:orders": { kind: "stream", ttlMs: -1, items: [{ id: "1-0", value: "", fields: [["sku", "x1"]] }] },
       },
       redisSlowlog: [{ id: 1, ts: 1700000000, durationUs: 1500, args: ["KEYS", "*"], client: "127.0.0.1:50000", name: "" }],
+      jobs: [],
+      runs: [],
+      runSeq: 0,
+      git: { isRepo: true, branch: "main", upstream: "origin/main", ahead: 1, behind: 0, files: [{ path: "reports/a.sql", index: ".", worktree: "M" }, { path: "b.sql", index: "?", worktree: "?" }] },
       openIds: [],
       vaultExists: false,
       vaultUnlocked: false,
@@ -358,6 +362,15 @@ export function tauriInitScriptSource(): string {
       if (cb()) cb().callback({ index: events.length, end: true });
     }
 
+    const listeners = {};
+    window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: (event, id) => { listeners[event] = (listeners[event] || []).filter((h) => h !== id); } };
+    function emitEvent(event, payload) {
+      (listeners[event] || []).forEach((h) => {
+        const cb = callbacks.get(h);
+        if (cb) cb.callback({ event, id: h, payload });
+      });
+    }
+
     function stripSecrets(cfg) {
       const out = { ...cfg };
       delete out.sshPassword;
@@ -382,6 +395,10 @@ export function tauriInitScriptSource(): string {
         // confirm() is plugin:dialog|message and treats "Ok" as accepted.
         if (cmd.includes("message")) return e2e.dialogConfirm === false ? "Cancel" : "Ok";
         return null;
+      }
+      if (cmd === "plugin:event|listen") {
+        (listeners[args.event] = listeners[args.event] || []).push(args.handler);
+        return args.handler;
       }
       if (typeof cmd === "string" && cmd.startsWith("plugin:")) {
         return null;
@@ -965,6 +982,69 @@ export function tauriInitScriptSource(): string {
         }
         case "redis_command":
           return args.line && args.line.trim().toUpperCase() === "PING" ? "PONG" : "OK";
+        case "scheduler_list_jobs":
+          return structuredClone(store.jobs);
+        case "scheduler_save_job": {
+          const j = structuredClone(args.job);
+          if (!j.name || !j.name.trim()) throw new Error("name is required");
+          if (!j.id) { j.id = "job-" + (++idSeq); store.jobs.push(j); }
+          else store.jobs = store.jobs.map((x) => (x.id === j.id ? j : x));
+          j.nextRunAt = j.enabled ? Date.now() + 15 * 60000 : null;
+          return structuredClone(j);
+        }
+        case "scheduler_delete_job":
+          store.jobs = store.jobs.filter((x) => x.id !== args.id);
+          store.runs = store.runs.filter((r) => r.jobId !== args.id);
+          return null;
+        case "scheduler_set_enabled": {
+          const j = store.jobs.find((x) => x.id === args.id);
+          j.enabled = args.enabled;
+          j.nextRunAt = j.enabled ? Date.now() + 15 * 60000 : null;
+          return structuredClone(j);
+        }
+        case "scheduler_confirm_writes": {
+          const j = store.jobs.find((x) => x.id === args.id);
+          j.kind.confirmedHash = "hash-" + j.kind.sql.length;
+          return structuredClone(j);
+        }
+        case "scheduler_cancel":
+          return "Cancel requested";
+        case "scheduler_list_runs":
+          return structuredClone(store.runs.filter((r) => !args.jobId || r.jobId === args.jobId).reverse());
+        case "scheduler_run_now": {
+          const j = store.jobs.find((x) => x.id === args.id);
+          const now = Date.now();
+          const run = { id: ++store.runSeq, jobId: j.id, startedAt: now, finishedAt: now + 1200, status: "ok", message: "Exported 3 rows", outputPath: (j.outputDir || "/tmp") + "/" + j.name + ".csv", rows: 3, bytes: 42, trigger: "manual" };
+          store.runs.push(run);
+          j.lastStatus = "ok";
+          setTimeout(() => emitEvent("scheduler://run", run), 50);
+          return null;
+        }
+        case "git_status":
+          if (flags.gitNotRepo && !store.git.inited) return { isRepo: false, branch: null, upstream: null, ahead: 0, behind: 0, files: [] };
+          return structuredClone(store.git);
+        case "git_list_sql":
+          return store.git.files.map((f) => f.path);
+        case "git_diff":
+          return "--- a/" + args.path + "\\n+++ b/" + args.path + "\\n@@ -1 +1 @@\\n-select 1;\\n+select 2;";
+        case "git_stage":
+          store.git.files.forEach((f) => { if (args.paths.includes(f.path)) { f.index = "A"; f.worktree = "."; } });
+          return null;
+        case "git_unstage":
+          store.git.files.forEach((f) => { if (args.paths.includes(f.path)) { f.index = "."; f.worktree = "M"; } });
+          return null;
+        case "git_commit":
+          if (!store.git.files.some((f) => f.index !== "." && f.index !== "?")) throw new Error("nothing staged");
+          store.git.files = store.git.files.filter((f) => f.index === "." || f.index === "?");
+          return "abc1234";
+        case "git_init":
+          store.git = { inited: true, isRepo: true, branch: "main", upstream: null, ahead: 0, behind: 0, files: [] };
+          return null;
+        case "git_pull":
+          return "Already up to date.";
+        case "git_push":
+          store.git.ahead = 0;
+          return "pushed";
         default:
           console.warn("[e2e tauri mock] unhandled invoke:", cmd, args);
           return null;

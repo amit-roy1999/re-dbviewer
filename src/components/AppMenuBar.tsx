@@ -32,6 +32,7 @@ type Props = {
   onNewWindow: () => void;
   onPreferences: () => void;
   onShortcuts?: () => void;
+  onScheduler?: () => void;
   onCommandPalette?: () => void;
   /** Open an admin / modeling tool dialog for the front connection. */
   onTool?: (tool: ToolId) => void;
@@ -48,6 +49,7 @@ export function AppMenuBar({
   onNewWindow,
   onPreferences,
   onShortcuts,
+  onScheduler,
   onCommandPalette,
   onTool,
   engine,
@@ -396,6 +398,15 @@ export function AppMenuBar({
           Tools
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="min-w-48">
+          <DropdownMenuItem onSelect={() => onScheduler?.()}>
+            Scheduler…
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={!ws}
+            onSelect={() => actions?.openGitScripts?.()}
+          >
+            Git: Scripts…
+          </DropdownMenuItem>
           <DropdownMenuItem
             disabled={!ws}
             onSelect={() => actions?.openServerAdmin()}

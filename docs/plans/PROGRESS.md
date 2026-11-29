@@ -12,7 +12,7 @@ Legend: Planned · In progress · Done · Blocked · Deferred. Verification = ts
 | 04 Redis depth | **Done** | 2026-11-28 | 2026-11-29 | see git log | tsc clean · vitest 712 · build · cargo 146 + live Redis `redis_it` (3, own keys cleaned) · e2e 142/142 (6 new) · follow-up: restricted-connection e2e (no Redis fixture), rename needs allowUpdate vs DDL review |
 | 09 SQL Server & Postgres depth | **Done** (MSSQL unverified live) | 2026-11-28 | 2026-11-28 | 648ee54, ad5e25f, 573b854 | tsc clean · vitest 674 · build · cargo 136 · e2e 132/132 (7 new) · live PG/MySQL: all admin read queries, VACUUM/REINDEX/policy DDL, ANALYZE/OPTIMIZE/CHECK. SQL Server showplan + admin DMVs NOT run on a real server (no container) — follow-up: test with mcr.microsoft.com/mssql/server:2022 |
 | 08 Connectivity & security | **Done** | 2026-11-28 | 2026-11-28 | 2696055, a1414fc, 135bc1f | tsc clean · vitest 603 · build · cargo 133 + live PG/MySQL/Mongo/Redis · e2e 125/125 (7 new) · live `pg_password_it` (spaces/quotes/backslash/`x sslmode=disable` passwords) |
-| 07 Scheduler & Git | Planned | | | | |
+| 07 Scheduler & Git | **Done** | 2026-11-29 | 2026-11-29 | see git log | tsc clean · vitest 719 · build · cargo 170 + live PG export job · e2e full run (5 new) · follow-ups: SQL field is a textarea not CodeMirror; no MySQL live scheduler test; ticker thread untested; app must be open for tasks to run |
 | 10 AI assistant | Planned | | | | |
 | 12 Mongo extras | Planned | | | | |
 | 11 New engines | Planned | | | | |

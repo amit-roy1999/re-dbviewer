@@ -156,12 +156,7 @@ import { loadStoredSqlTabs } from "@/lib/queryTabsStore";
 import { columnsFromDetails } from "@/lib/sqlSchemaCompletions";
 import { renameWithDependentsSql } from "@/lib/renameDependents";
 import { openPrintReport } from "@/lib/printReport";
-import {
-  dueSchedules,
-  loadSchedules,
-  markRan,
-  saveSchedules,
-} from "@/lib/backupSchedule";
+import { GitScriptsPanel } from "@/components/GitScriptsPanel";
 import { suggestSql } from "@/lib/aiSqlAssist";
 import { csvFromResult } from "@/lib/csvFromResult";
 import { ImportDataDialog } from "@/components/ImportDataDialog";
@@ -180,6 +175,7 @@ import {
 } from "@/lib/tableMenuSql";
 import {
   loadPreferences,
+  savePreferences,
   usePreferences,
   type AppPreferences,
 } from "@/lib/preferences";
@@ -610,6 +606,7 @@ const [dataExhausted, setDataExhausted] = useState(false);
     null,
   );
   const prefs = usePreferences();
+  const [gitOpen, setGitOpen] = useState(false);
   const [pageSize, setPageSize] = useState(() => loadPreferences().defaultLimit);
   const [dataView, setDataView] = useState<"grid" | "json">("grid");
   const [findText, setFindText] = useState("");
@@ -1028,6 +1025,29 @@ const [dataExhausted, setDataExhausted] = useState(false);
     }
   }
 
+  async function pickScriptsFolder() {
+    const dir = await open({ directory: true, multiple: false });
+    if (typeof dir === "string")
+      savePreferences({ ...loadPreferences(), scriptsFolder: dir });
+  }
+
+  async function openScriptFile(path: string) {
+    try {
+      const text = await invoke<string>("read_text_file", { path });
+      const id = newQueryTab(text);
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.id === id && t.kind === "sql"
+            ? { ...t, filePath: path, label: baseName(path) }
+            : t,
+        ),
+      );
+      setGitOpen(false);
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
   function newQueryTab(initialSql = "") {
     const n = ++queryCounter.current;
     const id = `query-${n}`;
@@ -1069,32 +1089,6 @@ const [dataExhausted, setDataExhausted] = useState(false);
       window.clearInterval(id);
     };
   }, [connection.id]);
-
-  // Backup schedule reminder (prefs → local schedule)
-  useEffect(() => {
-    const hours = prefs.backupIntervalHours ?? 0;
-    const list = loadSchedules();
-    const others = list.filter((s) => s.connectionId !== connection.id);
-    if (hours > 0) {
-      const prev = list.find((s) => s.connectionId === connection.id);
-      saveSchedules([
-        ...others,
-        {
-          connectionId: connection.id,
-          intervalHours: hours,
-          lastRunAt: prev?.lastRunAt ?? null,
-          enabled: true,
-        },
-      ]);
-      if (dueSchedules().some((d) => d.connectionId === connection.id)) {
-        setStatus(
-          "Backup reminder: File → Dump Selected Tables… or Dump Schema SQL…",
-        );
-      }
-    } else {
-      saveSchedules(others);
-    }
-  }, [connection.id, prefs.backupIntervalHours]);
 
   // ---- filtered tree / derived ----------------------------------------
 
@@ -3584,7 +3578,6 @@ const [dataExhausted, setDataExhausted] = useState(false);
       }
       if (mysql) parts.push("SET FOREIGN_KEY_CHECKS=1;\n");
       await invoke("write_text_file", { path, contents: parts.join("\n") });
-      markRan(connection.id);
       done(
         `Dumped ${tables.length - failed}/${tables.length} table(s) → ${path}`,
       );
@@ -3673,15 +3666,7 @@ const [dataExhausted, setDataExhausted] = useState(false);
           },
         });
       },
-      copyGitAddForSql: () => {
-        const tab = tabs.find((t) => t.id === active);
-        if (tab?.kind !== "sql" || !tab.filePath) {
-          setStatus("Open or save a SQL file first (File → Save)");
-          return;
-        }
-        void copyText(`git add ${JSON.stringify(tab.filePath)}`);
-        setStatus("Copied git add command for current SQL file");
-      },
+      openGitScripts: () => setGitOpen(true),
     };
   });
 
@@ -3716,7 +3701,7 @@ const [dataExhausted, setDataExhausted] = useState(false);
       openSqlInTab: (sql) => actionsRef.current?.openSqlInTab?.(sql),
       openVisualizeTab: () => actionsRef.current?.openVisualizeTab?.(),
       aiSqlAssist: () => actionsRef.current?.aiSqlAssist?.(),
-      copyGitAddForSql: () => actionsRef.current?.copyGitAddForSql?.(),
+      openGitScripts: () => actionsRef.current?.openGitScripts?.(),
     };
     onActionsReadyRef.current?.(stable);
 
@@ -6144,7 +6129,6 @@ const [dataExhausted, setDataExhausted] = useState(false);
         confirm={askNative}
         onImported={({ table, rows, created }) => {
           setStatus(`Imported ${rows} rows into ${table}`);
-          markRan(connection.id);
           if (created) void loadSchema();
           const tab = tabs.find((t) => t.id === `data:${table}`);
           if (tab?.kind === "data" && active === tab.id) {
@@ -6164,7 +6148,6 @@ const [dataExhausted, setDataExhausted] = useState(false);
         onDone={(m) => {
           setError("");
           done(m);
-          markRan(connection.id);
           void loadSchema();
         }}
       />
@@ -6188,6 +6171,19 @@ const [dataExhausted, setDataExhausted] = useState(false);
               {confirm?.confirmLabel}
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={gitOpen} onOpenChange={setGitOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Git: Scripts</DialogTitle>
+          </DialogHeader>
+          <GitScriptsPanel
+            folder={prefs.scriptsFolder || null}
+            onPickFolder={() => void pickScriptsFolder()}
+            onOpenFile={(p) => void openScriptFile(p)}
+          />
         </DialogContent>
       </Dialog>
 

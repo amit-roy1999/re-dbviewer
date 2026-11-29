@@ -12,6 +12,7 @@ function ctx(partial: Partial<CommandContext> = {}): CommandContext {
     actions: null,
     openPrefs: vi.fn(),
     openShortcuts: vi.fn(),
+    openScheduler: vi.fn(),
     setTool: vi.fn(),
     toggleTheme: vi.fn(),
     bumpZoom: vi.fn(),
@@ -34,7 +35,7 @@ describe("appCommands", () => {
     expect(all.some((c) => c.id === "tools.pivot")).toBe(true);
     expect(all.some((c) => c.id === "tools.notebook")).toBe(true);
     expect(all.some((c) => c.id === "tools.ai-sql")).toBe(true);
-    expect(all.some((c) => c.id === "file.git-add-sql")).toBe(true);
+    expect(all.some((c) => c.id === "view.git-scripts")).toBe(true);
   });
 
   it("gates connected and adminEngine commands", () => {

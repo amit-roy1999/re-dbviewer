@@ -17,7 +17,8 @@ pub use config::ConnectionConfig;
 pub use secrets as keyring_store;
 pub use engines::mongo;
 pub use engines::redis;
-pub use permissions::{assert_op_allowed, OpKind, Permissions};
+pub use permissions::{assert_op_allowed, classify_sql, OpKind, Permissions, SqlKind};
+pub use transfer::{rows_to_csv, rows_to_inserts, EXPORT_ROW_CAP};
 pub use session::{test_engine, SessionState, SqlCheck};
 pub use types::{
     QueryResult, SchemaNode, TableDetails, TableFilter, TableSort,

@@ -27,6 +27,7 @@ export type CommandContext = {
   tables?: CommandTableEntry[];
   openPrefs: () => void;
   openShortcuts: () => void;
+  openScheduler: () => void;
   setTool: (id: ToolId) => void;
   toggleTheme: () => void;
   bumpZoom: (delta: number) => void;
@@ -418,12 +419,20 @@ export function buildAppCommands(): AppCommand[] {
       run: (c) => c.actions?.importExport?.(),
     }),
     cmd({
-      id: "file.git-add-sql",
-      title: "Git: copy add for SQL file",
-      group: "File",
-      when: "sql",
-      keywords: ["git", "stage", "commit"],
-      run: (c) => c.actions?.copyGitAddForSql?.(),
+      id: "view.git-scripts",
+      title: "Git: Scripts panel",
+      group: "View",
+      when: "connected",
+      keywords: ["git", "stage", "commit", "sql", "scripts"],
+      run: (c) => c.actions?.openGitScripts?.(),
+    }),
+    cmd({
+      id: "tools.scheduler",
+      title: "Scheduler…",
+      group: "Tools",
+      when: "always",
+      keywords: ["schedule", "cron", "backup", "export", "job"],
+      run: (c) => c.openScheduler(),
     }),
   ];
 

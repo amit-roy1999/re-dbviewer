@@ -190,21 +190,13 @@ export function PreferencesDialog({ open, onClose, onSaved }: Props) {
             Local AI SQL assist (templates only, no network)
           </label>
           <label className="flex items-center justify-between gap-3">
-            <span>Backup reminder (hours, 0=off)</span>
+            <span>Git scripts folder</span>
             <Input
-              type="number"
-              className="h-7 w-20"
-              min={0}
-              max={720}
-              value={prefs.backupIntervalHours ?? 0}
+              className="h-7 w-56"
+              placeholder="(none)"
+              value={prefs.scriptsFolder ?? ""}
               onChange={(e) =>
-                setPrefs((p) => ({
-                  ...p,
-                  backupIntervalHours: Math.max(
-                    0,
-                    Number(e.target.value) || 0,
-                  ),
-                }))
+                setPrefs((p) => ({ ...p, scriptsFolder: e.target.value }))
               }
             />
           </label>

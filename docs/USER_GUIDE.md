@@ -475,7 +475,7 @@ Open from the **Tools** menu; they act on the connection tab in front.
 - **Visual Query Builder**: pick a root table, include related tables via FKs (same graph as Structure → Relations), choose columns/filters/join type, **Open in query tab**.
 - **Pivot / Crosstab**: run SQL, pick row/column/value fields and aggregation.
 - **Query Notebook**: multi-cell SQL buffer with per-cell / run-all.
-- **Table editor → Review DDL diff**: line diff vs DDL at open. **Rename…** opens dependent-aware SQL preview. Result toolbar → **Print / PDF…**. Preferences: local AI assist + backup reminder hours.
+- **Table editor → Review DDL diff**: line diff vs DDL at open. **Rename…** opens dependent-aware SQL preview. Result toolbar → **Print / PDF…**. Preferences: local AI assist.
 - **Visualize Data** (Tools menu or command palette):
   1. **Data** — pick schema/root table; optionally include related tables (same FK graph as Structure → Relations); set row limit; **Run**.
   2. **Chart** — choose mark (bar / line / area / scatter / pie / heatmap / table) and map columns (searchable encodings; `table.column` aliases for joins). Mapping anatomy shows how fields bind.
@@ -489,6 +489,28 @@ Open from the **Tools** menu; they act on the connection tab in front.
 - **Explain**: the **Visual** tab is a Workbench-style color-coded plan diagram (not a bar chart).
 
 ---
+
+## Scheduler
+
+**Tools → Scheduler…** (or the command palette) manages scheduled tasks. Tasks run **only while re-dbviewer is open**; each run uses its own short-lived connection and at most 2 runs execute at once.
+
+- **Kinds**: *Dump* (SQL engines, optional table data), *Query* (SQL run on the connection), *Export* (a SELECT written as CSV, JSON Lines or SQL INSERT, up to 500000 rows).
+- **When**: every N minutes (1-10080), daily at a time, or weekly on chosen days at a time.
+- **If missed** while the app was closed: *Skip* or *Run once at start-up*.
+- **Output folder** (dump/export) must be an absolute path. **Keep last** prunes older files this task created (0 keeps all); other files in the folder are never touched.
+- **Write queries**: a Query task only runs non-SELECT SQL if *Allows writes* is on **and** you press *I confirm this runs unattended* for the saved SQL. Editing the SQL (or toggling writes) resets the confirmation. Connection permissions still apply.
+- **Run now**, **Cancel**, pause with the switch, **Delete** (history is removed, output files are kept). The history shows the last 50 runs; a toast reports each finished run.
+- Runs on a connection whose password is in the locked vault are recorded as *skipped*.
+- The old dump-backup reminder preference was removed; use a scheduled Dump instead.
+
+## Git: Scripts
+
+**Tools → Git: Scripts…** opens a panel for a folder of `.sql` scripts. Set the folder with *Choose folder* (or Preferences, *Git scripts folder*).
+
+- Lists changed `.sql` files only, with status flags; click one for a diff, double-click to open it in a query tab.
+- **Stage / unstage**, **Commit staged** with a message, **Pull** (fast-forward only) and **Push** (asks for confirmation; both need an upstream). Ahead/behind counts show next to the branch.
+- A folder that is not a repository offers **Initialise repository**.
+- Limits: no branches, merge, rebase or remote setup; use the git CLI for those.
 
 ## Theme and branding
 

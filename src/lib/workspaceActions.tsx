@@ -38,8 +38,8 @@ export type WorkspaceActions = {
   openVisualizeTab?: () => void;
   /** Local AI SQL template assist → new query tab. */
   aiSqlAssist?: () => void;
-  /** Copy `git add` for the active SQL file path (if any). */
-  copyGitAddForSql?: () => void;
+  /** Open the Git scripts panel. */
+  openGitScripts?: () => void;
   /** MongoDB: open the aggregation pipeline builder tab. */
   openAggregation?: () => void;
   /** MongoDB: open the collection import / export dialog. */

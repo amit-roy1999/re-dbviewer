@@ -13,8 +13,8 @@ export type AppPreferences = {
   uiZoom: number;
   /** Local template SQL assist (no network). */
   aiAssistLocal: boolean;
-  /** Hours between dump reminders for the open connection (0 = off). */
-  backupIntervalHours: number;
+  /** Folder of .sql scripts shown in the Git panel ("" = none). */
+  scriptsFolder: string;
   /** MongoDB `maxTimeMS` for queries, in seconds (0 = no limit). */
   queryTimeoutSec: number;
   /** Detect :name and ${name} query parameters in SQL. */
@@ -37,7 +37,7 @@ export const DEFAULT_PREFS: AppPreferences = {
   highContrast: false,
   uiZoom: 100,
   aiAssistLocal: false,
-  backupIntervalHours: 0,
+  scriptsFolder: "",
   queryTimeoutSec: 60,
   queryParams: true,
   streamResults: false,

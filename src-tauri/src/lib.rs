@@ -5,6 +5,8 @@ mod connections_io;
 mod mongo_cmds;
 mod redis_cmds;
 mod redis_jobs;
+mod scheduler;
+mod git;
 
 use db::{
     fake_data::{FakeDataPlan, FakeDataResult},
@@ -73,7 +75,7 @@ fn clear_all_secrets(config: &mut ConnectionConfig) {
 }
 
 /// Fill secrets of every slot from keyring or unlocked vault.
-fn hydrate(mut c: SavedConnection) -> SavedConnection {
+pub(crate) fn hydrate(mut c: SavedConnection) -> SavedConnection {
     for s in &SLOTS {
         if has_secret((s.get)(&mut c.config)) {
             // Legacy plaintext still in SQLite — expose for this session; migrate on save.
@@ -675,7 +677,7 @@ pub fn run() {
                 eprintln!("diagnostics init failed: {e}");
             }
             vault::init(data_dir.join("password-vault.json"));
-            let store = match AppStore::open(data_dir) {
+            let store = match AppStore::open(data_dir.clone()) {
                 Ok(s) => s,
                 Err(e) => {
                     log::error!("app store open failed");
@@ -686,6 +688,9 @@ pub fn run() {
                 store: Mutex::new(store),
                 session: SessionState::new(),
             });
+            let sched = scheduler::Scheduler::new(&data_dir.join("scheduler.sqlite"))?;
+            app.manage(sched.clone());
+            sched.start(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -789,7 +794,24 @@ pub fn run() {
             redis_cmds::redis_memory_scan,
             redis_cmds::redis_bulk,
             redis_cmds::redis_monitor,
-            redis_cmds::redis_job_cancel
+            redis_cmds::redis_job_cancel,
+            scheduler::scheduler_list_jobs,
+            scheduler::scheduler_save_job,
+            scheduler::scheduler_delete_job,
+            scheduler::scheduler_set_enabled,
+            scheduler::scheduler_run_now,
+            scheduler::scheduler_cancel,
+            scheduler::scheduler_list_runs,
+            scheduler::scheduler_confirm_writes,
+            git::git_status,
+            git::git_list_sql,
+            git::git_diff,
+            git::git_stage,
+            git::git_unstage,
+            git::git_commit,
+            git::git_init,
+            git::git_pull,
+            git::git_push
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
