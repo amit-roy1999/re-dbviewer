@@ -53,3 +53,4 @@ Second release: new engines, a much deeper grid and editor, import and schedulin
 
 ## Linux installer
 - One-line installer (`install.sh`) that detects the distro and installs a native package (pacman, apt, dnf, zypper) or a portable AppImage, verifies checksums, and uninstalls cleanly. The release now also ships an `.rpm`. See the [README](../README.md#download).
+- `build-from-source.sh` for Arch / Omarchy: compiles locally and installs a pacman package, no release needed.
