@@ -218,3 +218,32 @@ test("run preview executes on click only and caps rows at 100", async ({ page })
   await expect(page.getByTestId("vqb-preview-result")).toBeVisible();
   await expect.poll(async () => (await lastInvokes(page)).filter((c) => c.cmd === "run_sql" && /LIMIT 100/.test(String(c.args.sql))).length).toBe(1);
 });
+
+test("graph: click a relation box to include it, toggle join, remove", async ({ page }) => {
+  await openVqb(page);
+  await page.getByTestId("vqb-root-table").selectOption("demo.users");
+  const graph = page.getByTestId("vqb-graph");
+  await expect(graph).toBeVisible();
+  await expect(page.getByTestId("vqb-node-root")).toBeVisible();
+  const ghost = graph.locator('[data-kind="ghost"]', { hasText: /orders/ }).first();
+  await ghost.click();
+  await expect(sql(page)).toContainText(/LEFT JOIN\s+`demo`\.`orders`/);
+  const step = graph.locator('[data-kind="step"]').first();
+  await expect(step).toBeVisible();
+  await expect(graph.locator('[data-testid^="vqb-edge-j"]').first()).toHaveAttribute("data-dashed", "0");
+  await graph.locator('[data-testid^="vqb-edge-j"] g').first().click();
+  await expect(sql(page)).toContainText(/INNER JOIN/);
+  await graph.locator('[data-testid^="vqb-node-remove-"]').first().click();
+  await expect(sql(page)).not.toContainText(/JOIN/);
+});
+
+test("graph: custom polymorphic relation appears dashed", async ({ page }) => {
+  await openVqb(page);
+  await page.getByTestId("vqb-root-table").selectOption("demo.comments");
+  await defineCommentable(page);
+  await page.keyboard.press("Escape");
+  const graph = page.getByTestId("vqb-graph");
+  await graph.locator('[data-kind="ghost"]', { hasText: /commentable/ }).first().click();
+  await expect(graph.locator('[data-testid^="vqb-edge-j"]').first()).toHaveAttribute("data-dashed", "1");
+  await expect(sql(page)).toContainText("commentable_type");
+});

@@ -23,6 +23,7 @@ import { generateSql, type GenContext } from "@/lib/vqb/sqlgen";
 import { ColumnsPanel } from "./vqb/ColumnsPanel";
 import { ConditionsPanel } from "./vqb/ConditionsPanel";
 import { JoinTree } from "./vqb/JoinTree";
+import { JoinGraph } from "./vqb/JoinGraph";
 import { QueryOptionsBar } from "./vqb/QueryOptionsBar";
 import { RelationDialog } from "./vqb/RelationDialog";
 import { RelationsManager } from "./vqb/RelationsManager";
@@ -281,7 +282,7 @@ export function VisualQueryBuilder({ connection }: { connection: SavedConnection
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-auto">
           {query ? (
             <>
-              <div className="grid min-h-0 gap-3 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+              <div className="grid shrink-0 gap-3 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
                 <div className="grid content-start gap-2">
                   <div className="flex items-center gap-2">
                     <Label htmlFor="vqb-root">From</Label>
@@ -295,6 +296,7 @@ export function VisualQueryBuilder({ connection }: { connection: SavedConnection
                       {tables.map((t) => <option key={t.ref} value={refKey(tableRefOf(t))}>{t.ref}</option>)}
                     </NativeSelect>
                   </div>
+                  <JoinGraph query={query} scope={scope} broken={broken} optionsFor={options} onChange={setQuery} relations={relations} />
                   <JoinTree query={query} scope={scope} broken={broken} optionsFor={options} onChange={setQuery}
                     onAddRelation={(from) => setDialog({ initial: { from } })} />
                 </div>

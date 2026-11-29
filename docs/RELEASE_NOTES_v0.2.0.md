@@ -30,6 +30,7 @@ Second release: new engines, a much deeper grid and editor, import and schedulin
 - **SQL Server and PostgreSQL**: showplan and admin views for SQL Server (not verified on a live server), maintenance with progress, locks, InnoDB status, row-level security, top queries, extensions, tablespaces, grant wizard (PG, MySQL/MariaDB).
 
 ## Visual Query Builder v2
+- Visual table graph (boxes + relation edges, click-to-include) over the join model.
 - Custom (virtual) relations of eight kinds incl. polymorphic, has / doesn't have / count conditions with four strategies, aggregates, grouping, SQL preview and read-only run preview, and saved queries per connection with JSON export/import. See [Visual Query Builder](USER_GUIDE.md#visual-query-builder).
 
 ## Behaviour changes
