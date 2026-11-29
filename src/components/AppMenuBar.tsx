@@ -1,5 +1,23 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
+  BarChart3,
+  Bot,
+  CalendarClock,
+  Dices,
+  GitBranch,
+  GitCompare,
+  Hammer,
+  Network,
+  NotebookPen,
+  RefreshCw,
+  Server,
+  Sigma,
+  Table2,
+  Truck,
+  Workflow,
+  type LucideIcon,
+} from "lucide-react";
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -39,6 +57,24 @@ type Props = {
   onTool?: (tool: ToolId) => void;
   /** Front connection engine; hides SQL-only items for MongoDB / Redis. */
   engine?: string;
+};
+
+const ico = "text-muted-foreground";
+const I = ({ icon: Icon }: { icon: LucideIcon }) => (
+  <Icon aria-hidden className={ico} />
+);
+
+const TOOL_ICONS: Record<string, LucideIcon> = {
+  eer: Network,
+  compare: GitCompare,
+  dataCompare: Table2,
+  schemaSync: RefreshCw,
+  migrate: Truck,
+  fakeData: Dices,
+  visualize: BarChart3,
+  vqb: Hammer,
+  pivot: Sigma,
+  notebook: NotebookPen,
 };
 
 const menuBtn =
@@ -401,21 +437,25 @@ export function AppMenuBar({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="min-w-48">
           <DropdownMenuItem onSelect={() => onScheduler?.()}>
+            <I icon={CalendarClock} />
             Scheduler…
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => onMcp?.()}>
+            <I icon={Bot} />
             MCP server…
           </DropdownMenuItem>
           <DropdownMenuItem
             disabled={!ws}
             onSelect={() => actions?.openGitScripts?.()}
           >
+            <I icon={GitBranch} />
             Git: Scripts…
           </DropdownMenuItem>
           <DropdownMenuItem
             disabled={!ws}
             onSelect={() => actions?.openServerAdmin()}
           >
+            <I icon={Server} />
             {sql ? "Server Admin (Workbench Administration)…" : "Server Admin…"}
           </DropdownMenuItem>
           {sql
@@ -440,6 +480,7 @@ export function AppMenuBar({
                   disabled={!connected}
                   onSelect={() => onTool?.(id)}
                 >
+                  <I icon={TOOL_ICONS[id]} />
                   {label}
                 </DropdownMenuItem>
               ))
@@ -449,6 +490,7 @@ export function AppMenuBar({
               disabled={!ws}
               onSelect={() => actions?.openAggregation?.()}
             >
+              <I icon={Workflow} />
               Aggregation Pipeline Builder…
             </DropdownMenuItem>
           ) : null}
