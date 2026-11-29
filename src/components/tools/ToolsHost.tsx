@@ -117,7 +117,7 @@ export function ToolsHost({
             />
           ) : null}
           {connection && tool === "vqb" ? (
-            <VisualQueryBuilder connection={connection} />
+            <VisualQueryBuilder connection={connection} onClose={onClose} />
           ) : null}
           {connection && tool === "pivot" ? (
             <PivotTool connection={connection} />

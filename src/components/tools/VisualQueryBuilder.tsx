@@ -65,7 +65,7 @@ async function ask(msg: string): Promise<boolean> {
 }
 
 /** Tools → Visual Query Builder (v2): join tree, relations, conditions, saved queries, live SQL. */
-export function VisualQueryBuilder({ connection }: { connection: SavedConnection }) {
+export function VisualQueryBuilder({ connection, onClose }: { connection: SavedConnection; onClose?: () => void }) {
   const actions = useWorkspaceActions();
   const engine = connection.engine as SqlEngine;
   const schema = useVqbSchema(connection);
@@ -340,7 +340,8 @@ export function VisualQueryBuilder({ connection }: { connection: SavedConnection
               <div className="flex shrink-0 flex-col pt-1" style={{ height: sqlH }}>
                 <SqlPreviewPanel connectionId={connection.id} sql={gen.sql} previewSql={previewGen.sql}
                   errors={gen.errors} warnings={gen.warnings} snapshot={snapshot}
-                  onOpenInTab={(sql) => actions?.openSqlInTab?.(sql)} />
+                  onOpenInTab={(sql) => actions?.openSqlInTab?.(sql)}
+                  onVisualize={actions?.openVisualizeWithSql ? (sql) => { actions.openVisualizeWithSql?.(sql); onClose?.(); } : undefined} />
               </div>
             </>
           ) : (

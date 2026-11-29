@@ -36,6 +36,10 @@ export type WorkspaceActions = {
   openSqlInTab?: (sql: string) => void;
   /** Open Visualize Data as a workspace tab (closes the tools dialog if open). */
   openVisualizeTab?: () => void;
+  /** Open Visualize Data as a tab, charting this SELECT. */
+  openVisualizeWithSql?: (sql: string) => void;
+  /** Visualize the active query tab's current statement / result. */
+  visualizeResult?: () => void;
   /** Local AI SQL template assist → new query tab. */
   aiSqlAssist?: () => void;
   /** Open the Git scripts panel. */

@@ -47,3 +47,6 @@ Second release: new engines, a much deeper grid and editor, import and schedulin
 - MCP stdio relay is unverified on Windows; DuckDB files held open for writing can conflict with MCP.
 - Scheduler tasks and fake data are not enabled for DuckDB / ClickHouse. Installer size growth from DuckDB is not yet measured.
 - Cloud sign-in and SSH jump hosts could not be verified locally.
+
+## Visualize Data v2
+- Group and aggregate in SQL (count / sum / avg / min / max / distinct, day-to-year buckets, histograms, sort, Top N + "Other"), chart options (titles, stacked / grouped / 100%, log scale, second series), SQL and saved-visual-query sources, "Visualize Result", PNG / SVG / copy / CSV export, refresh and auto-refresh, recipe v2. See [Tools](USER_GUIDE.md#tools).

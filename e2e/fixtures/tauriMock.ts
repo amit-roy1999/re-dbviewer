@@ -680,6 +680,14 @@ export function tauriInitScriptSource(): string {
           if (/\\bFORM\\b/.test(sql)) {
             throw new Error("You have an error in your SQL syntax; check the manual near 'FORM users' at line 1");
           }
+          // Visualize Data: histogram stats + aggregate queries (aliases are quoted after AS).
+          if (/^SELECT MIN\\(/.test(sql) && /AS _v/.test(sql)) return { columns: ["min", "max"], rows: [[0, 100]], rowsAffected: null };
+          if (/\\) AS _v\\s+GROUP BY/.test(sql)) {
+            const al = [...sql.split("\\nFROM")[0].matchAll(/ AS (\\S+?)(?:,|$)/g)].map((m) => m[1].slice(1, -1));
+            const n = al.length;
+            const rows = [["North", 120, 3], ["South", 80, 2], ["East", 40, 1]].map((r) => n === 2 ? [r[0], r[1]] : n === 3 ? [r[0], r[1], r[2]] : r.slice(0, n));
+            return { columns: al, rows, rowsAffected: null };
+          }
           // DuckDB / ClickHouse text plans (one row per plan line).
           if (/^\\s*EXPLAIN\\s+indexes\\s*=\\s*1/i.test(sql)) {
             return { columns: ["explain"], rows: [["Expression ((Project names))"], ["  ReadFromMergeTree (app_demo.users)"]], rowsAffected: null };

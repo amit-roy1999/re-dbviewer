@@ -118,6 +118,14 @@ export function buildAppCommands(): AppCommand[] {
       run: (c) => c.actions?.exportQueryCsv(),
     }),
     cmd({
+      id: "file.visualize-result",
+      title: "Visualize Result…",
+      group: "File",
+      when: "connected",
+      keywords: ["chart", "graph", "visualize"],
+      run: (c) => c.actions?.visualizeResult?.(),
+    }),
+    cmd({
       id: "file.dump-schema",
       title: "Dump Schema SQL…",
       group: "File",

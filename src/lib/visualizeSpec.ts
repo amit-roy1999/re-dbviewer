@@ -1,4 +1,5 @@
 /** Build Vega-Lite specs from result rows + user encodings. */
+import { aggAlias, aggEncoding, isAggregating, supportsAgg, type AggConfig, type Series2 } from "@/lib/visualizeAgg";
 
 export type ChartMark =
   | "bar"
@@ -16,10 +17,25 @@ export type ChartEncoding = {
   size: string | null;
 };
 
+export type ChartOptions = {
+  stack: "stacked" | "grouped" | "normalized";
+  logY: boolean;
+  title: string;
+  xTitle: string;
+  yTitle: string;
+  legend: boolean;
+  /** second measure drawn as a line on its own right-hand axis (bar / line / area) */
+  series2: Series2 | null;
+};
+
 export type ChartConfig = {
   mark: ChartMark;
   encoding: ChartEncoding;
+  agg?: AggConfig;
+  options?: ChartOptions;
 };
+
+export const defaultOptions = (): ChartOptions => ({ stack: "stacked", logY: false, title: "", xTitle: "", yTitle: "", legend: true, series2: null });
 
 export const CHART_MARKS: { id: ChartMark; label: string }[] = [
   { id: "bar", label: "Bar" },
@@ -103,18 +119,26 @@ function encField(
 export function buildVegaLiteSpec(
   config: ChartConfig,
   values: Record<string, unknown>[],
+  ctx: { binWidth?: number } = {},
 ): Record<string, unknown> | null {
   if (config.mark === "table") return null;
-  const { x, y, color, size } = config.encoding;
   const mark = config.mark;
+  const agg = isAggregating(config.agg) && supportsAgg(mark) ? config.agg : null;
+  const opt = config.options ?? defaultOptions();
+  const { x, y, color, size } = agg ? aggEncoding(mark, config.encoding, agg) : config.encoding;
 
   const encoding: Record<string, unknown> = {};
+  const extra: Record<string, unknown> = {};
+  const title = (e: Record<string, unknown>, t: string) => (t ? { ...e, title: t } : e);
+  const yq = (f: string) => ({ ...encField(f, values), ...(agg ? { type: "quantitative" } : {}) });
 
   if (mark === "arc") {
     const colorField = color || x;
     const valueField = y;
     if (colorField) encoding.color = encField(colorField, values);
-    if (valueField && inferFieldType(values, valueField) === "quantitative") {
+    if (agg && valueField) {
+      encoding.theta = { ...encField(valueField, values), type: "quantitative", aggregate: "sum" };
+    } else if (valueField && inferFieldType(values, valueField) === "quantitative") {
       encoding.theta = encField(valueField, values, { aggregate: "sum" });
     } else {
       encoding.theta = { aggregate: "count" };
@@ -131,27 +155,68 @@ export function buildVegaLiteSpec(
       encoding.color = { aggregate: "count" };
     }
   } else {
-    if (x) encoding.x = encField(x, values);
+    if (x) {
+      const xe: Record<string, unknown> = encField(x, values);
+      if (agg && xe.type !== "temporal") {
+        if (agg.xBucket === "bin" && ctx.binWidth) {
+          xe.type = "quantitative";
+          xe.bin = { binned: true, step: ctx.binWidth };
+          extra.transform = [{ calculate: `datum[${JSON.stringify(x)}] + ${ctx.binWidth}`, as: "__x2" }];
+          encoding.x2 = { field: "__x2" };
+        } else if (agg.sort === "y-desc") xe.sort = "-y";
+        else if (agg.sort === "y-asc") xe.sort = "y";
+        else if (agg.sort === "x") xe.sort = "ascending";
+        else xe.sort = null;
+        if (xe.sort === "-y" || xe.sort === "y") xe.sort = { field: y ? escapeVegaField(y) : y, order: xe.sort === "y" ? "ascending" : "descending" };
+      }
+      encoding.x = title(xe, opt.xTitle);
+    }
     if (y) {
-      const yt = inferFieldType(values, y);
-      encoding.y =
-        yt === "quantitative"
+      const ye: Record<string, unknown> = agg
+        ? yq(y)
+        : inferFieldType(values, y) === "quantitative"
           ? encField(y, values)
           : { ...encField(y, values), aggregate: "count" };
+      if (opt.logY && ye.type === "quantitative") ye.scale = { type: "log" };
+      if ((mark === "bar" || mark === "area") && color) {
+        ye.stack = opt.stack === "normalized" ? "normalize" : opt.stack === "grouped" && mark === "bar" ? null : "zero";
+        if (opt.stack === "grouped" && mark === "bar") encoding.xOffset = { field: escapeVegaField(color) };
+      }
+      encoding.y = title(ye, opt.yTitle);
     }
-    if (color) encoding.color = encField(color, values);
+    if (color) {
+      const ce: Record<string, unknown> = encField(color, values);
+      if (!opt.legend) ce.legend = null;
+      encoding.color = ce;
+    }
     if (size && mark === "point") encoding.size = encField(size, values);
   }
 
-  return {
+  const markDef = mark === "point" ? { type: "point", filled: true } : mark;
+  const s2 = opt.series2?.y && (mark === "bar" || mark === "line" || mark === "area") ? opt.series2 : null;
+  const base = {
     $schema: "https://vega.github.io/schema/vega-lite/v5.json",
     description: "re-dbviewer Visualize Data",
+    ...(opt.title ? { title: opt.title } : {}),
     // width/height set by the host when embedding so the chart fills the pane
     data: { values },
-    mark: mark === "point" ? { type: "point", filled: true } : mark,
-    encoding,
     config: vegaThemeConfig(),
   };
+  if (s2) {
+    const f2 = agg ? aggAlias(s2.fn, s2.y) : s2.y;
+    const { color: _c, xOffset: _o, ...lineEnc } = encoding;
+    void _c; void _o;
+    return {
+      ...base,
+      ...extra,
+      layer: [
+        { mark: markDef, encoding },
+        { mark: { type: "line", point: true, color: cssColor("--chart-5", "#fbbf24") }, encoding: { ...lineEnc, y: { field: escapeVegaField(f2), type: "quantitative", title: agg ? f2 : s2.y, axis: { orient: "right" } } } },
+      ],
+      resolve: { scale: { y: "independent" } },
+    };
+  }
+  return { ...base, ...extra, mark: markDef, encoding };
 }
 
 function cssColor(name: string, fallback: string): string {

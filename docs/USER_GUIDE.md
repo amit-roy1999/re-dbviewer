@@ -483,10 +483,13 @@ Open from the **Tools** menu; they act on the connection tab in front.
 - **Query Notebook**: multi-cell SQL buffer with per-cell / run-all.
 - **Table editor → Review DDL diff**: line diff vs DDL at open. **Rename…** opens dependent-aware SQL preview. Result toolbar → **Print / PDF…**. Preferences: local AI assist.
 - **Visualize Data** (Tools menu or command palette):
-  1. **Data** — pick schema/root table; optionally include related tables (same FK graph as Structure → Relations); set row limit; **Run**.
-  2. **Chart** — choose mark (bar / line / area / scatter / pie / heatmap / table) and map columns (searchable encodings; `table.column` aliases for joins). Mapping anatomy shows how fields bind.
-  3. **Preview** — Vega-Lite chart (theme-aware). **Open as tab** moves the tool into a workspace tab (no dialog chrome).
-  - **Save…** → `.rdbviz.json` recipe (query model + chart; connection name/engine hint only — no passwords). **Open…** reloads a recipe. **Export Vega-Lite…** → portable `.vl.json` with embedded data.
+  1. **Data** — choose the source: **Table builder** (pick schema/root table, optionally include related tables, set a row limit) or **SQL query** (type one SELECT / WITH, or pick one of your saved visual queries). **Run query** loads the rows. Only reads can be charted. Shortcut: **File → Visualize Result…** (or **Visualize** in the Visual Query Builder's SQL panel) opens a chart tab straight from the current query.
+  2. **Chart** — choose mark (bar / line / area / scatter / pie / heatmap / table) and map columns (searchable encodings; `table.column` aliases for joins).
+     - **Group & aggregate** (bar / line / area / pie): Y function (count, sum, average, min, max, distinct count), group X by day / week / month / quarter / year or into number bins (histogram), sort by X or by value, **Top N** with an optional "Other" group (count and sum only; Top N is off while Color is set). This runs as `GROUP BY` in the database over the **whole** query result, so totals stay correct beyond the row limit (limit: 5000 groups).
+     - **Chart options**: title, axis titles, stacked / side-by-side / 100% bars, log Y scale, legend, and a **second series** drawn as a line on a right-hand axis.
+  3. **Preview** — Vega-Lite chart (theme-aware). **Refresh data** re-runs the query; **Auto** refreshes every 10 / 30 / 60 s while the preview is open (paused when the window is hidden). Export as **PNG**, **SVG**, **Copy image** or the plotted data as **CSV**. **Open as tab** moves the tool into a workspace tab.
+  - **Save…** → `.rdbviz.json` recipe (source, SQL or query model, aggregation, options, connection id/name/engine hint — no passwords; older v1 recipes still open). **Open…** reloads a recipe and warns when it was saved for another connection. **Export Vega-Lite…** → portable `.vl.json` with embedded data.
+  - Limits: SQL source is wrapped as a subquery (so on SQL Server an inner `ORDER BY` needs `TOP`); date bucketing is verified live on MySQL, PostgreSQL and ClickHouse; copying an image can be blocked by the system webview.
 - **Fake Data Factory**: seed tables with synthetic rows (Rust batch inserts).
   1. Check tables on the left (search to filter). **+ related** adds FK parents/children.
   2. Set row counts (presets or per table). Choose **Append** (keeps data; IDs continue after max) or **Clear, then fill** (needs DELETE/DDL; confirms first).

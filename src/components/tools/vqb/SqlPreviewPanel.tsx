@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Copy, ExternalLink, Play, Square } from "lucide-react";
+import { BarChart3, Copy, ExternalLink, Play, Square } from "lucide-react";
 import { AdminTable } from "@/components/tools/AdminTable";
 import { BusyBar, useElapsedSeconds } from "@/components/BusyBar";
 import { Button } from "@/components/ui/button";
@@ -21,9 +21,10 @@ type Props = {
   /** shown read-only instead of `sql` when the model can no longer resolve */
   snapshot?: string;
   onOpenInTab(sql: string): void;
+  onVisualize?(sql: string): void;
 };
 
-export function SqlPreviewPanel({ connectionId, sql, previewSql, errors, warnings, snapshot, onOpenInTab }: Props) {
+export function SqlPreviewPanel({ connectionId, sql, previewSql, errors, warnings, snapshot, onOpenInTab, onVisualize }: Props) {
   const [tab, setTab] = useState("sql");
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<QueryResult | null>(null);
@@ -65,6 +66,10 @@ export function SqlPreviewPanel({ connectionId, sql, previewSql, errors, warning
           {running ? <span className="text-xs text-muted-foreground">{elapsed}s</span> : null}
           <Button size="xs" variant="outline" data-testid="vqb-copy-sql" disabled={!shown}
             onClick={() => copyText(shown).then(() => notify.success("SQL copied"))}><Copy className="size-3" /> Copy</Button>
+          {onVisualize ? (
+            <Button size="xs" variant="outline" data-testid="vqb-visualize" disabled={!ok} onClick={() => onVisualize(sql)}>
+              <BarChart3 className="size-3" /> Visualize</Button>
+          ) : null}
           <Button size="xs" variant="outline" data-testid="vqb-open-tab" disabled={!ok} onClick={() => onOpenInTab(sql)}>
             <ExternalLink className="size-3" /> Open in query tab</Button>
           {running ? (

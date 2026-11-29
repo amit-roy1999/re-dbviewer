@@ -172,6 +172,15 @@ export function AppMenuBar({
           >
             Export Result CSV…
           </DropdownMenuItem>
+          {family !== "document" ? (
+            <DropdownMenuItem
+              data-testid="menu-visualize-result"
+              disabled={!ws}
+              onSelect={() => actions?.visualizeResult?.()}
+            >
+              Visualize Result…
+            </DropdownMenuItem>
+          ) : null}
           {family === "document" ? (
             <DropdownMenuItem
               disabled={!ws}

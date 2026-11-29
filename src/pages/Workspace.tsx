@@ -363,6 +363,8 @@ type RoutineTab = {
 type VisualizeTab = {
   kind: "visualize";
   id: string;
+  /** SELECT to chart on open ("Visualize result") */
+  sql?: string;
 };
 
 type Tab =
@@ -1282,6 +1284,30 @@ const [dataExhausted, setDataExhausted] = useState(false);
         : [...prev, { kind: "visualize", id }],
     );
     setActive(id);
+  }
+
+  function openVisualizeWithSql(sql: string) {
+    setWorkspaceMode("objects");
+    const id = `visualize-sql-${Date.now()}`;
+    setTabs((prev) => [...prev, { kind: "visualize", id, sql }]);
+    setActive(id);
+  }
+
+  /** The active query tab's current statement (or last script statement), as in Export. */
+  function visualizeActiveResult() {
+    if (activeTab?.kind === "data") {
+      openVisualizeWithSql(tableExportSql(activeTab.table, activeTab.filters, activeTab.sort, null, null));
+      return;
+    }
+    const id = targetSqlId();
+    const qs = queries[id];
+    let sql = qs?.script ? (qs.script[qs.scriptIdx]?.sql ?? "") : "";
+    if (!sql.trim() && activeTab?.kind === "sql") sql = editorStatement();
+    if (!sql.trim()) {
+      setError("No query to visualize — run a query first");
+      return;
+    }
+    openVisualizeWithSql(sql.trim().replace(/;\s*$/, ""));
   }
 
   function openStructure(table: string) {
@@ -3666,6 +3692,8 @@ const [dataExhausted, setDataExhausted] = useState(false);
       },
       openSqlInTab: (sql: string) => void newQueryTab(sql),
       openVisualizeTab: () => openVisualizeTab(),
+      openVisualizeWithSql: (sql: string) => openVisualizeWithSql(sql),
+      visualizeResult: () => visualizeActiveResult(),
       aiSqlAssist: () => {
         if (!prefs.aiAssistLocal) {
           setStatus("Enable Local AI SQL assist in Preferences first");
@@ -3716,6 +3744,8 @@ const [dataExhausted, setDataExhausted] = useState(false);
       openTable: (ref) => actionsRef.current?.openTable?.(ref),
       openSqlInTab: (sql) => actionsRef.current?.openSqlInTab?.(sql),
       openVisualizeTab: () => actionsRef.current?.openVisualizeTab?.(),
+      openVisualizeWithSql: (sql) => actionsRef.current?.openVisualizeWithSql?.(sql),
+      visualizeResult: () => actionsRef.current?.visualizeResult?.(),
       aiSqlAssist: () => actionsRef.current?.aiSqlAssist?.(),
       openGitScripts: () => actionsRef.current?.openGitScripts?.(),
     };
@@ -5765,7 +5795,7 @@ const [dataExhausted, setDataExhausted] = useState(false);
               className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"
             >
               <Suspense fallback={null}>
-                <VisualizeData connection={connection} embedded />
+                <VisualizeData key={activeTab.id} connection={connection} embedded initialSql={activeTab.sql} />
               </Suspense>
             </div>
           ) : null}
