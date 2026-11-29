@@ -13,6 +13,8 @@ async function openUsers(page: Page) {
   await page.getByTestId("mongo-coll-shop.users").click();
   const tab = page.getByTestId("mongo-collection-tab");
   await expect(tab).toBeVisible();
+  await expect(tab.getByTestId("mongo-json-view")).toContainText("Ada"); // JSON is the default view
+  await tab.getByTestId("mongo-view-table").click();
   await expect(tab.getByTestId("result-grid")).toContainText("Ada");
   return tab;
 }
@@ -27,6 +29,14 @@ test("opens the Mongo workspace with databases and collections", async ({ page }
   await page.getByTestId("menubar-tools").click();
   await expect(page.getByRole("menuitem", { name: /Aggregation Pipeline Builder/ })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: /EER Diagram/ })).toHaveCount(0);
+});
+
+test("a freshly opened collection shows the JSON view first", async ({ page }) => {
+  await openMongo(page);
+  await page.getByTestId("mongo-coll-shop.users").click();
+  const tab = page.getByTestId("mongo-collection-tab");
+  await expect(tab.getByTestId("mongo-json-view")).toContainText("Ada");
+  await expect(tab.getByTestId("result-grid")).toHaveCount(0);
 });
 
 test("browses a collection, filters it, and toggles the JSON view", async ({ page }) => {
@@ -422,8 +432,8 @@ test("searches data from the menu and the shortcut", async ({ page }) => {
   await dialog.getByRole("button", { name: /users/ }).click();
   const tab = shown(page, "mongo-collection-tab");
   await expect(tab.getByTestId("mongo-filter")).toHaveValue(/\$in/);
-  await expect(tab.getByTestId("result-grid")).toContainText("Ada");
-  await expect(tab.getByTestId("result-grid")).not.toContainText("Alan");
+  await expect(tab.getByTestId("mongo-json-view")).toContainText("Ada");
+  await expect(tab.getByTestId("mongo-json-view")).not.toContainText("Alan");
 
   await page.keyboard.press("Control+Shift+H");
   await expect(page.getByTestId("mongo-search")).toBeVisible();

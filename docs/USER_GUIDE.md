@@ -704,7 +704,7 @@ All boxes accept **mongosh syntax**:
 - `ObjectId("…")`, `ISODate("…")` / `new Date(…)`, `NumberLong`, `NumberInt`, `NumberDecimal`, `UUID("…")`, `Timestamp(t, i)`.
 - `/regex/i`, `MinKey`, `MaxKey`.
 
-Views:
+Views (a collection tab opens in **JSON**; switch with the Table/JSON toggle):
 - **Table:** top-level fields become columns, with `_id` first.
   - `ObjectId`, dates, and decimals display readably. Nested objects and arrays display as compact JSON; click a cell to see the full value.
   - Double-click a cell to edit it. The original type is kept when the new text fits it (a number stays a number, an ObjectId stays an ObjectId). Otherwise type a mongosh literal such as `{ a: 1 }` or `ISODate("2026-01-01")`.

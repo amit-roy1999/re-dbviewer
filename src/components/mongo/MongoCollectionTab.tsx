@@ -61,7 +61,7 @@ export function MongoCollectionTab({
   const [ms, setMs] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [mode, setMode] = useState<ResultMode>("table");
+  const [mode, setMode] = useState<ResultMode>("json");
   const [edit, setEdit] = useState<DocEditRequest | null>(null);
   const [explain, setExplain] = useState<Record<string, unknown> | null>(null);
   const [explainReq, setExplainReq] = useState<{ filter?: unknown; sort?: unknown }>({});

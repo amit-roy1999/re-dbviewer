@@ -42,6 +42,9 @@ describe("MongoCollectionTab", () => {
     const api = fakeApi();
     const user = userEvent.setup();
     render(<MongoCollectionTab api={asApi(api)} db="shop" coll="users" readOnly={false} permissions={FULL_PERMISSIONS} safeMode={false} />);
+    await waitFor(() => expect(screen.getByTestId("mongo-json-view")).toHaveTextContent("Ada")); // JSON is the default
+    expect(screen.queryByTestId("result-grid")).toBeNull();
+    await user.click(screen.getByTestId("mongo-view-table"));
     await waitFor(() => expect(screen.getByTestId("result-grid")).toHaveTextContent("Ada"));
     expect(screen.getByTestId("mongo-pager")).toHaveTextContent("1–2 of 2");
 
@@ -77,6 +80,7 @@ describe("MongoCollectionTab", () => {
     render(<MongoCollectionTab api={asApi(api)} db="shop" coll="v" readOnly permissions={FULL_PERMISSIONS} safeMode={false} />);
     await waitFor(() => expect(api.find).toHaveBeenCalled());
     expect(screen.queryByTestId("mongo-insert")).toBeNull();
+    await user.click(screen.getByTestId("mongo-view-table"));
     await user.click(screen.getByTestId("mongo-view-json"));
     expect(screen.getByTestId("mongo-json-view")).toHaveTextContent('ObjectId("65a1b2c3d4e5f60718293a4b")');
   });
