@@ -37,7 +37,7 @@ export function SnippetsPanel({
   return (
     <aside className="flex w-56 shrink-0 flex-col border-l border-border bg-card">
       <div className="flex h-8 items-center justify-between border-b border-border px-2">
-        <div className="flex gap-2 text-[11px] font-medium">
+        <div className="flex gap-2 text-xs font-medium">
           {(["snippets", "bookmarks"] as const).map((m) => (
             <button
               key={m}
@@ -68,7 +68,7 @@ export function SnippetsPanel({
                 title={s.body}
               >
                 <div className="truncate font-medium">{s.title}</div>
-                <div className="truncate font-mono text-[10px] text-muted-foreground">
+                <div className="truncate font-mono text-xs text-muted-foreground">
                   {s.body.replace(/\s+/g, " ")}
                 </div>
               </button>

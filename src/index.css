@@ -87,6 +87,8 @@
   --border: #d0d7e0;
   --input: #d0d7e0;
   --ring: #0f766e;
+  --search-match: #d97706;
+  --search-match-active: #0f766e;
   --chart-1: #0f766e;
   --chart-2: #5b6b7c;
   --chart-3: #334155;
@@ -122,6 +124,8 @@
   --border: #2a3441;
   --input: #2a3441;
   --ring: #2dd4bf;
+  --search-match: #f59e0b;
+  --search-match-active: #2dd4bf;
   --chart-1: #2dd4bf;
   --chart-2: #94a3b8;
   --chart-3: #64748b;
@@ -266,4 +270,21 @@ html.high-contrast .cm-editor,
 html.high-contrast .cm-gutters {
   background: var(--card) !important;
   color: var(--foreground) !important;
+}
+
+/* Indeterminate progress (see components/ui/progress.tsx, components/BusyBar.tsx). */
+@keyframes indeterminate-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(400%); }
+}
+.animate-indeterminate {
+  animation: indeterminate-slide 1.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-indeterminate {
+    animation: none;
+    transform: none;
+    width: 100%;
+    opacity: 0.5;
+  }
 }

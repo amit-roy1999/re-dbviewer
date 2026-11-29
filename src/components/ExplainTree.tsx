@@ -1,4 +1,5 @@
 import type { QueryResult } from "@/types";
+import { mssqlPlanRows } from "@/lib/mssqlShowplan";
 
 export type PlanNode = {
   label: string;
@@ -127,8 +128,34 @@ function tryIndented(result: QueryResult): PlanNode[] | null {
   return roots.length ? roots : null;
 }
 
+/** SQL Server showplan rows: label `physical_op · object`, detail `cost · rows · ms`. */
+function tryMssql(result: QueryResult): PlanNode[] | null {
+  const plan = mssqlPlanRows(result);
+  if (!plan) return null;
+  const byId = new Map<number, PlanNode>();
+  const roots: PlanNode[] = [];
+  for (const r of plan) {
+    const bits: string[] = [];
+    if (r.estCost != null) bits.push(`cost ${r.estCost}`);
+    if (r.actualRows != null) {
+      bits.push(`rows ${r.actualRows}${r.estRows != null ? ` (est ${r.estRows})` : ""}`);
+    } else if (r.estRows != null) bits.push(`rows ${r.estRows}`);
+    if (r.actualMs != null) bits.push(`${r.actualMs} ms`);
+    const node: PlanNode = {
+      label: r.object ? `${r.physicalOp} · ${r.object}` : r.physicalOp,
+      detail: bits.join(" · ") || undefined,
+      children: [],
+    };
+    byId.set(r.nodeId, node);
+    const parent = r.parentId == null ? undefined : byId.get(r.parentId);
+    (parent ? parent.children : roots).push(node);
+  }
+  return roots.length ? roots : null;
+}
+
 export function parseExplainTree(result: QueryResult): PlanNode[] {
   return (
+    tryMssql(result) ??
     tryPgJson(result) ??
     trySqlite(result) ??
     tryMysql(result) ??
@@ -148,11 +175,11 @@ function NodeView({ node, accent }: { node: PlanNode; accent: string }) {
           className="size-1.5 shrink-0 translate-y-[-1px] rounded-full"
           style={{ backgroundColor: accent }}
         />
-        <span className="font-mono text-[11px]" title={node.label}>
+        <span className="font-mono text-xs" title={node.label}>
           {node.label}
         </span>
         {node.detail ? (
-          <span className="font-mono text-[10px] text-muted-foreground">
+          <span className="font-mono text-xs text-muted-foreground">
             {node.detail}
           </span>
         ) : null}
@@ -183,7 +210,7 @@ export function ExplainTree({
   }
   return (
     <div className="px-3 py-3">
-      <p className="mb-2 text-[11px] text-muted-foreground">Plan tree</p>
+      <p className="mb-2 text-xs text-muted-foreground">Plan tree</p>
       <ul>
         {roots.map((n, i) => (
           <NodeView key={i} node={n} accent={accent} />

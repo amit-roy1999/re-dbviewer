@@ -64,7 +64,7 @@ export function SearchableColumnSelect({
       <button
         type="button"
         className={cn(
-          "flex h-8 w-full items-center gap-1 rounded-md border border-input bg-transparent px-2 text-left font-mono text-[11px] hover:bg-muted/40",
+          "flex h-8 w-full items-center gap-1 rounded-md border border-input bg-transparent px-2 text-left font-mono text-xs hover:bg-muted/40",
           !value && "text-muted-foreground",
         )}
         aria-expanded={open}
@@ -80,7 +80,7 @@ export function SearchableColumnSelect({
             <Search className="pointer-events-none absolute top-1/2 left-2 size-3 -translate-y-1/2 text-muted-foreground" />
             <Input
               ref={inputRef}
-              className="h-7 pl-7 font-mono text-[11px]"
+              className="h-7 pl-7 font-mono text-xs"
               placeholder={placeholder}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -97,7 +97,7 @@ export function SearchableColumnSelect({
               <button
                 type="button"
                 className={cn(
-                  "flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left font-mono text-[11px] text-muted-foreground hover:bg-muted",
+                  "flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left font-mono text-xs text-muted-foreground hover:bg-muted",
                   !value && "bg-muted",
                 )}
                 onClick={() => {
@@ -114,7 +114,7 @@ export function SearchableColumnSelect({
               </button>
             </li>
             {filtered.length === 0 ? (
-              <li className="px-1.5 py-2 text-[11px] text-muted-foreground">
+              <li className="px-1.5 py-2 text-xs text-muted-foreground">
                 No columns match
               </li>
             ) : (
@@ -127,7 +127,7 @@ export function SearchableColumnSelect({
                       type="button"
                       title={opt}
                       className={cn(
-                        "flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left font-mono text-[11px] hover:bg-muted",
+                        "flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left font-mono text-xs hover:bg-muted",
                         on && "bg-muted",
                       )}
                       onClick={() => {

@@ -1,3 +1,5 @@
+import { notify } from "@/lib/notify";
+import { NativeSelect } from "@/components/ui/native-select";
 import { useEffect, useMemo, useState } from "react";
 import type { QueryResult, SavedConnection } from "@/types";
 import {
@@ -113,11 +115,13 @@ export function DataCompare({ connection }: { connection: SavedConnection }) {
         setStatus(
           `Compared up to ${ROW_CAP} rows/side — ${d.length} difference(s)`,
         );
+        notify.success(`Compared: ${d.length} difference(s)`);
       } finally {
         await restore();
       }
     } catch (e) {
       setError(String(e));
+      notify.error(String(e));
     } finally {
       setBusy(false);
     }
@@ -159,7 +163,7 @@ export function DataCompare({ connection }: { connection: SavedConnection }) {
       <div className="grid shrink-0 gap-2 sm:grid-cols-2">
         <div className="grid gap-1">
           <Label>Side A (this connection)</Label>
-          <select
+          <NativeSelect
             data-testid="data-compare-table-a"
             className="h-8 rounded-lg border border-input bg-transparent px-2 text-sm"
             value={tableA}
@@ -170,11 +174,11 @@ export function DataCompare({ connection }: { connection: SavedConnection }) {
                 {t}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </div>
         <div className="grid gap-1">
           <Label>Side B connection</Label>
-          <select
+          <NativeSelect
             className="h-8 rounded-lg border border-input bg-transparent px-2 text-sm"
             value={connB}
             onChange={(e) => setConnB(e.target.value)}
@@ -184,8 +188,8 @@ export function DataCompare({ connection }: { connection: SavedConnection }) {
                 {c.name} ({c.engine})
               </option>
             ))}
-          </select>
-          <select
+          </NativeSelect>
+          <NativeSelect
             data-testid="data-compare-table-b"
             className="h-8 rounded-lg border border-input bg-transparent px-2 text-sm"
             value={tableB}
@@ -196,7 +200,7 @@ export function DataCompare({ connection }: { connection: SavedConnection }) {
                 {t}
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </div>
       </div>
       <div className="shrink-0">

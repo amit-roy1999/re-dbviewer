@@ -1,9 +1,10 @@
 import type { QueryResult } from "@/types";
+import { mssqlPlanRows } from "@/lib/mssqlShowplan";
 
 /** True when the statement is a read that is safe for EXPLAIN ANALYZE. */
 export function isReadSql(sql: string): boolean {
   const trimmed = sql.trim().replace(/;+\s*$/, "");
-  const lower = trimmed.replace(/^\/\*[\s\S]*?\*\//, "").trimStart().toLowerCase();
+  const lower = trimmed.replace(/^(?:\s*(?:\/\*[\s\S]*?\*\/|--[^\n]*(?:\n|$)))+/, "").trimStart().toLowerCase();
   return (
     lower.startsWith("select") ||
     lower.startsWith("with") ||
@@ -22,9 +23,12 @@ export function buildExplainSql(
   engine: string,
   sql: string,
   analyze: boolean,
+  /** Postgres-protocol flavours without FORMAT JSON (Cockroach, Redshift). */
+  textPlan = false,
 ): string {
   const body = stripTrailingSemi(sql);
   if (!body) throw new Error("Write a query before Explain");
+  if (engine === "postgres" && textPlan) return analyze ? `EXPLAIN ANALYZE ${body}` : `EXPLAIN ${body}`;
 
   switch (engine) {
     case "sqlite":
@@ -37,8 +41,14 @@ export function buildExplainSql(
       return analyze
         ? `EXPLAIN (ANALYZE, FORMAT JSON) ${body}`
         : `EXPLAIN (FORMAT JSON) ${body}`;
+    case "duckdb":
+      return analyze ? `EXPLAIN ANALYZE ${body}` : `EXPLAIN ${body}`;
+    case "clickhouse":
+      // ClickHouse has no EXPLAIN ANALYZE; indexes = 1 shows index/part pruning
+      return `EXPLAIN indexes = 1 ${body}`;
     case "mssql":
-      throw new Error("Explain is not supported for SQL Server yet");
+      // Plans come from the `mssql_showplan` command (mssqlApi.ts), not from SQL text.
+      throw new Error("SQL Server plans use mssqlShowplan, not EXPLAIN SQL");
     default:
       throw new Error(`Explain is not supported for engine: ${engine}`);
   }
@@ -178,6 +188,14 @@ function tryParseSqlitePlan(result: QueryResult): ExplainStep[] | null {
 
 /** Extract chart steps from an EXPLAIN QueryResult (engine-agnostic heuristics + PG JSON). */
 export function parseExplainSteps(result: QueryResult): ExplainStep[] {
+  const mssql = mssqlPlanRows(result);
+  if (mssql) {
+    return mssql.slice(0, 40).map((r) => ({
+      label: r.object ? `${r.physicalOp} · ${r.object}` : r.physicalOp,
+      value: r.actualMs ?? r.estCost ?? 0,
+      metric: r.actualMs != null ? "ms" : "cost",
+    }));
+  }
   const fromPg = tryParsePostgresJson(result);
   if (fromPg) return fromPg.slice(0, 40);
 

@@ -340,7 +340,7 @@ function NodeShape({
     <g
       role="button"
       tabIndex={0}
-      className="cursor-pointer outline-none"
+      className="cursor-pointer outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid focus-visible:outline-ring"
       onClick={() => onSelect(node.id)}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") onSelect(node.id);
@@ -431,7 +431,7 @@ export function VisualExplain({ result }: { result: QueryResult }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border px-3 py-1.5">
-        <span className="text-[11px] text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           Visual Explain — cost top-left, rows top-right
           {fit < 0.99 ? ` · fitted ${Math.round(fit * 100)}%` : ""}
         </span>
@@ -439,7 +439,7 @@ export function VisualExplain({ result }: { result: QueryResult }) {
           {ACCESS_LEGEND.map((l) => (
             <span
               key={l.band}
-              className="inline-flex items-center gap-1 text-[10px] text-muted-foreground"
+              className="inline-flex items-center gap-1 text-xs text-muted-foreground"
             >
               <span
                 className="inline-block size-2.5 rounded-sm"
@@ -490,7 +490,7 @@ export function VisualExplain({ result }: { result: QueryResult }) {
       {selectedNode ? (
         <div
           className={cn(
-            "shrink-0 border-t border-border px-3 py-2 font-mono text-[11px]",
+            "shrink-0 border-t border-border px-3 py-2 font-mono text-xs",
           )}
         >
           <div className="font-semibold whitespace-pre-wrap text-foreground">

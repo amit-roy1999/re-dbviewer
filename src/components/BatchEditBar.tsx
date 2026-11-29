@@ -17,7 +17,7 @@ export function BatchEditBar({
   onDiscard: () => void;
 }) {
   return (
-    <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1 text-[11px]">
+    <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1 text-xs">
       <label
         className="flex items-center gap-1.5 text-muted-foreground"
         title="Queue cell edits and apply them together in one transaction"

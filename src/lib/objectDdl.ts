@@ -31,6 +31,10 @@ export function viewDefinitionSql(engine: string, ref: string): string {
       return `SELECT sql FROM sqlite_master WHERE type = 'view' AND name = ${lit(name)}`;
     case "postgres":
       return `SELECT pg_get_viewdef(${lit(q(engine, ref))}::regclass, true)`;
+    case "duckdb":
+      return `SELECT sql FROM duckdb_views() WHERE view_name = ${lit(name)}`;
+    case "clickhouse":
+      return `SHOW CREATE VIEW ${q(engine, ref)}`;
     case "mssql":
       return `SELECT OBJECT_DEFINITION(OBJECT_ID(${lit(ref)}))`;
     default:
@@ -124,14 +128,14 @@ export function buildRoutineStatements(
 
 export function createSchemaSql(engine: string, name: string): string | null {
   if (engine === "sqlite") return null;
-  return isMysqlLike(engine)
+  return isMysqlLike(engine) || engine === "clickhouse"
     ? `CREATE DATABASE ${q(engine, name)}`
     : `CREATE SCHEMA ${q(engine, name)}`;
 }
 
 export function dropSchemaSql(engine: string, name: string): string | null {
   if (engine === "sqlite") return null;
-  return isMysqlLike(engine)
+  return isMysqlLike(engine) || engine === "clickhouse"
     ? `DROP DATABASE ${q(engine, name)}`
     : `DROP SCHEMA ${q(engine, name)}`;
 }

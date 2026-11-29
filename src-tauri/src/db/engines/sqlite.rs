@@ -19,6 +19,18 @@ pub fn open(config: &ConnectionConfig) -> Result<Connection, String> {
     Connection::open(config.path_or_err()?).map_err(|e| e.to_string())
 }
 
+/// MCP: file opened `SQLITE_OPEN_READ_ONLY` plus `PRAGMA query_only=ON` (§3.9).
+pub fn open_readonly(config: &ConnectionConfig) -> Result<Connection, String> {
+    use rusqlite::OpenFlags;
+    let c = Connection::open_with_flags(
+        config.path_or_err()?,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| e.to_string())?;
+    c.execute_batch("PRAGMA query_only=ON").map_err(|e| e.to_string())?;
+    Ok(c)
+}
+
 pub fn list_schema(db: &Connection) -> Result<Vec<SchemaNode>, String> {
     let mut stmt = db
         .prepare(
@@ -168,9 +180,30 @@ pub fn create_sql(db: &Connection, table: &str) -> Result<String, String> {
     .ok_or_else(|| format!("no CREATE SQL for table {name}"))
 }
 
+/// Formats `SqlInputError` as `msg (at offset N)` (0-based byte offset) without echoing the SQL.
+fn with_offset(msg: &str, offset: i32) -> String {
+    if offset >= 0 {
+        format!("{msg} (at offset {offset})")
+    } else {
+        msg.to_string()
+    }
+}
+
+pub fn sqlite_err(e: rusqlite::Error) -> String {
+    match e {
+        rusqlite::Error::SqlInputError { msg, offset, .. } => with_offset(&msg, offset),
+        e => e.to_string(),
+    }
+}
+
+/// Compile only (never executes). `Some(message)` = SQLite rejected the statement.
+pub fn check_sql(db: &Connection, sql: &str) -> Option<String> {
+    db.prepare(sql).err().map(sqlite_err)
+}
+
 pub fn run_sql(db: &Connection, sql: &str) -> Result<QueryResult, String> {
     if is_result_query(sql) {
-        let mut stmt = db.prepare(sql).map_err(|e| e.to_string())?;
+        let mut stmt = db.prepare(sql).map_err(sqlite_err)?;
         let columns: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
         let mut rows_iter = stmt.query([]).map_err(|e| e.to_string())?;
         let rows = collect_rows(&mut rows_iter, columns.len())?;
@@ -180,7 +213,7 @@ pub fn run_sql(db: &Connection, sql: &str) -> Result<QueryResult, String> {
             rows_affected: None,
         })
     } else {
-        let affected = db.execute(sql, []).map_err(|e| e.to_string())? as u64;
+        let affected = db.execute(sql, []).map_err(sqlite_err)? as u64;
         Ok(QueryResult {
             columns: vec!["rows_affected".into()],
             rows: vec![vec![serde_json::json!(affected)]],
@@ -189,13 +222,13 @@ pub fn run_sql(db: &Connection, sql: &str) -> Result<QueryResult, String> {
     }
 }
 
-fn value_to_json(v: ValueRef<'_>) -> serde_json::Value {
+pub(crate) fn value_to_json(v: ValueRef<'_>) -> serde_json::Value {
     match v {
         ValueRef::Null => serde_json::Value::Null,
         ValueRef::Integer(i) => serde_json::json!(i),
         ValueRef::Real(f) => serde_json::json!(f),
         ValueRef::Text(t) => serde_json::Value::String(String::from_utf8_lossy(t).into_owned()),
-        ValueRef::Blob(b) => serde_json::Value::String(format!("<blob {} bytes>", b.len())),
+        ValueRef::Blob(b) => serde_json::Value::String(super::blob_to_text(&b)),
     }
 }
 
@@ -209,4 +242,15 @@ fn collect_rows(rows: &mut Rows<'_>, ncols: usize) -> Result<Vec<Vec<serde_json:
         out.push(vals);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod check_tests {
+    use super::*;
+
+    #[test]
+    fn offset_suffix() {
+        assert_eq!(with_offset("near \"FORM\": syntax error", 9), "near \"FORM\": syntax error (at offset 9)");
+        assert_eq!(with_offset("no such table: t", -1), "no such table: t");
+    }
 }

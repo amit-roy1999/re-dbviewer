@@ -1,3 +1,4 @@
+import { notify } from "@/lib/notify";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Activity,
@@ -36,6 +37,19 @@ import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
+import { IconTip } from "@/components/ui/tooltip";
+import {
+  PG_AVAILABLE_EXT_SQL,
+  PG_TABLESPACES_SQL,
+  extensionSql,
+} from "@/lib/adminSqlPg";
+import { MssqlAdminView } from "./MssqlAdminView";
+import { MaintenanceView } from "./MaintenanceView";
+import { RlsView } from "./RlsView";
+import { LocksView } from "./LocksView";
+import { TopQueriesView } from "./TopQueriesView";
+import { InnodbStatusView } from "./InnodbStatusView";
+import { GrantWizardDialog } from "./GrantWizardDialog";
 
 export type AdminActions = {
   dumpSchema: (includeData: boolean) => void;
@@ -105,7 +119,7 @@ function PanelHeader({
 function MetricCard({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-lg border border-border bg-card px-3 py-2">
-      <div className="text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
+      <div className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
         {label}
       </div>
       <div className="mt-1 font-mono text-lg font-semibold tabular-nums">{value}</div>
@@ -158,15 +172,20 @@ function StubView({
 
 /** PostgreSQL: installed extensions, sequences, and materialized views. */
 function PgCatalogView({ connection }: { connection: SavedConnection }) {
-  const [tab, setTab] = useState<"extensions" | "sequences" | "matviews">(
-    "extensions",
-  );
+  const [tab, setTab] = useState<
+    "extensions" | "available" | "tablespaces" | "sequences" | "matviews"
+  >("extensions");
+  const [cascade, setCascade] = useState(false);
   const [result, setResult] = useState<QueryResult | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
   const sql =
-    tab === "extensions"
+    tab === "available"
+      ? PG_AVAILABLE_EXT_SQL
+      : tab === "tablespaces"
+        ? PG_TABLESPACES_SQL
+        : tab === "extensions"
       ? `SELECT e.extname AS name, e.extversion AS version, n.nspname AS schema,
                 obj_description(e.oid, 'pg_extension') AS description
          FROM pg_extension e
@@ -206,6 +225,25 @@ function PgCatalogView({ connection }: { connection: SavedConnection }) {
     void load();
   }, [load]);
 
+  async function extAction(action: "install" | "update" | "drop", name: string) {
+    const sqlText = extensionSql(action, name, undefined, cascade);
+    if (action === "drop") {
+      const ok = await confirmNative(`${sqlText}? This cannot be undone.`, {
+        title: "Drop extension",
+        kind: "warning",
+      }).catch(() => window.confirm(sqlText));
+      if (!ok) return;
+    }
+    try {
+      await runSql(sqlText, connection.id);
+      notify.success(`${action} ${name}: done.`);
+    } catch (e) {
+      setError(String(e));
+      notify.error(String(e));
+    }
+    void load();
+  }
+
   if (connection.engine !== "postgres") {
     return (
       <StubView
@@ -222,6 +260,8 @@ function PgCatalogView({ connection }: { connection: SavedConnection }) {
           {(
             [
               ["extensions", "Extensions"],
+              ["available", "Available"],
+              ["tablespaces", "Tablespaces"],
               ["sequences", "Sequences"],
               ["matviews", "Matviews"],
             ] as const
@@ -248,7 +288,77 @@ function PgCatalogView({ connection }: { connection: SavedConnection }) {
         </Alert>
       ) : null}
       <div className="min-h-0 flex-1 overflow-auto p-2">
-        <AdminTable result={result} />
+        {tab === "available" && result ? (
+          <div className="grid gap-2">
+            <label className="flex items-center gap-1.5 text-xs">
+              <input
+                type="checkbox"
+                checked={cascade}
+                onChange={(e) => setCascade(e.target.checked)}
+              />
+              CASCADE (install dependencies / drop dependents)
+            </label>
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left text-muted-foreground">
+                  <th>Name</th>
+                  <th>Default</th>
+                  <th>Installed</th>
+                  <th>Description</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {result.rows.map((row) => {
+                  const [name, def, inst, comment] = row.map((v) =>
+                    v == null ? "" : String(v),
+                  );
+                  return (
+                    <tr key={name} className="border-t border-border">
+                      <td className="font-mono">{name}</td>
+                      <td>{def}</td>
+                      <td>{inst}</td>
+                      <td className="max-w-md truncate">{comment}</td>
+                      <td className="flex justify-end gap-1 py-0.5">
+                        {inst ? (
+                          <>
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              disabled={!connection.permissions.allowDdl || inst === def}
+                              onClick={() => void extAction("update", name)}
+                            >
+                              Update
+                            </Button>
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              disabled={!connection.permissions.allowDdl}
+                              onClick={() => void extAction("drop", name)}
+                            >
+                              Drop
+                            </Button>
+                          </>
+                        ) : (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={!connection.permissions.allowDdl}
+                            onClick={() => void extAction("install", name)}
+                          >
+                            Install
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <AdminTable result={result} />
+        )}
       </div>
     </div>
   );
@@ -447,9 +557,11 @@ function ProcessesView({ connection }: { connection: SavedConnection }) {
         connection.id,
       );
       setMsg(`Killed process ${id}.`);
+      notify.success(`Killed process ${id}.`);
       await load();
     } catch (e) {
       setMsg(String(e));
+      notify.error(String(e));
     }
   }
 
@@ -561,9 +673,11 @@ function QueryMonitorView({ connection }: { connection: SavedConnection }) {
         connection.id,
       );
       setMsg(`Killed process ${id}.`);
+      notify.success(`Killed process ${id}.`);
       await load();
     } catch (e) {
       setMsg(String(e));
+      notify.error(String(e));
     }
   }
 
@@ -672,6 +786,7 @@ function UsersView({ connection }: { connection: SavedConnection }) {
   const engine = connection.engine;
   const { results, errors, busy, load } = useAdminQuery(engine, connection.id, "users");
   const [msg, setMsg] = useState("");
+  const [grantOpen, setGrantOpen] = useState(false);
   const [grants, setGrants] = useState<{ who: string; result: QueryResult } | null>(null);
   const [roleTree, setRoleTree] = useState<QueryResult | null>(null);
   const [newUser, setNewUser] = useState<{
@@ -691,6 +806,7 @@ function UsersView({ connection }: { connection: SavedConnection }) {
       });
     } catch (e) {
       setMsg(String(e));
+      notify.error(String(e));
     }
   }
 
@@ -703,6 +819,7 @@ function UsersView({ connection }: { connection: SavedConnection }) {
       (!host || host === "%" || host === "localhost")
     ) {
       setMsg(`Refusing to drop ${who}: it is the account this connection uses.`);
+      notify.error(`Refusing to drop ${who}: it is the account this connection uses.`);
       return;
     }
     const ok = await confirmNative(`DROP USER ${who}? This cannot be undone.`, {
@@ -713,10 +830,12 @@ function UsersView({ connection }: { connection: SavedConnection }) {
     try {
       await runSql(dropUserSql(engine, user, host), connection.id);
       setMsg(`Dropped ${who}.`);
+      notify.success(`Dropped ${who}.`);
       setGrants(null);
       await load();
     } catch (e) {
       setMsg(String(e));
+      notify.error(String(e));
     }
   }
 
@@ -728,10 +847,12 @@ function UsersView({ connection }: { connection: SavedConnection }) {
     try {
       await runScript(createUserSql(engine, newUser), connection.id);
       setMsg(`Created ${newUser.user}.`);
+      notify.success(`Created ${newUser.user}.`);
       setNewUser(null);
       await load();
     } catch (e) {
       setMsg(String(e));
+      notify.error(String(e));
     }
   }
 
@@ -747,10 +868,12 @@ function UsersView({ connection }: { connection: SavedConnection }) {
     try {
       await runScript(revokeAllSql(engine, user, host), connection.id);
       setMsg(`Revoked privileges from ${who}.`);
+      notify.success(`Revoked privileges from ${who}.`);
       await showGrants(row);
       await load();
     } catch (e) {
       setMsg(String(e));
+      notify.error(String(e));
     }
   }
 
@@ -759,6 +882,7 @@ function UsersView({ connection }: { connection: SavedConnection }) {
       setRoleTree(await runSql(roleTreeSql(engine), connection.id));
     } catch (e) {
       setMsg(String(e));
+      notify.error(String(e));
     }
   }
 
@@ -782,7 +906,29 @@ function UsersView({ connection }: { connection: SavedConnection }) {
           <UserPlus className="size-3.5" />
           New user
         </Button>
+        {engine !== "mssql" ? (
+          <IconTip label={connection.permissions.allowDdl ? "Grant or revoke privileges" : "Requires DDL permission"}>
+            <span>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!connection.permissions.allowDdl}
+                onClick={() => setGrantOpen(true)}
+              >
+                Grant…
+              </Button>
+            </span>
+          </IconTip>
+        ) : null}
       </PanelHeader>
+      {engine !== "mssql" ? (
+        <GrantWizardDialog
+          open={grantOpen}
+          onOpenChange={setGrantOpen}
+          connection={connection}
+          onDone={() => void load()}
+        />
+      ) : null}
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-3">
         {msg ? (
           <Alert>
@@ -1266,6 +1412,13 @@ function AdminViewBody({
   view: AdminViewId;
   actions: AdminActions;
 }) {
+  if (
+    connection.engine === "mssql" &&
+    view !== "dataExport" &&
+    view !== "dataImport"
+  ) {
+    return <MssqlAdminView view={view} connection={connection} />;
+  }
   switch (view) {
     case "serverStatus":
       return <ServerStatusView connection={connection} />;
@@ -1283,6 +1436,16 @@ function AdminViewBody({
       return <DataImportView actions={actions} />;
     case "pgCatalog":
       return <PgCatalogView connection={connection} />;
+    case "maintenance":
+      return <MaintenanceView connection={connection} />;
+    case "rls":
+      return <RlsView connection={connection} />;
+    case "locks":
+      return <LocksView connection={connection} />;
+    case "topQueries":
+      return <TopQueriesView connection={connection} />;
+    case "innodbStatus":
+      return <InnodbStatusView connection={connection} />;
     case "startupShutdown":
       return (
         <StubView
@@ -1309,6 +1472,8 @@ function AdminViewBody({
       return <ReplicationView connection={connection} />;
     case "perfSchemaSetup":
       return <PerfSchemaSetupView connection={connection} />;
+    default:
+      return null; // mssql-only ids are handled by MssqlAdminView
   }
 }
 

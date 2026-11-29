@@ -4,6 +4,8 @@ export type AppPreferences = {
   editorFontSize: number;
   editorTabSize: number;
   editorSoftWrap: boolean;
+  /** Server-side syntax check of the statement under the cursor. */
+  editorLiveCheck: boolean;
   defaultLimit: number;
   confirmDestructive: boolean;
   highContrast: boolean;
@@ -11,8 +13,16 @@ export type AppPreferences = {
   uiZoom: number;
   /** Local template SQL assist (no network). */
   aiAssistLocal: boolean;
-  /** Hours between dump reminders for the open connection (0 = off). */
-  backupIntervalHours: number;
+  /** Folder of .sql scripts shown in the Git panel ("" = none). */
+  scriptsFolder: string;
+  /** MongoDB `maxTimeMS` for queries, in seconds (0 = no limit). */
+  queryTimeoutSec: number;
+  /** Detect :name and ${name} query parameters in SQL. */
+  queryParams: boolean;
+  /** Stream SQL results into the grid instead of fetching them in one shot. */
+  streamResults: boolean;
+  /** Max rows kept in the grid for streamed / appended results. */
+  resultRowCap: number;
 };
 
 const KEY = "re-dbviewer:preferences";
@@ -21,12 +31,17 @@ export const DEFAULT_PREFS: AppPreferences = {
   editorFontSize: 13,
   editorTabSize: 2,
   editorSoftWrap: false,
+  editorLiveCheck: true,
   defaultLimit: 100,
   confirmDestructive: true,
   highContrast: false,
   uiZoom: 100,
   aiAssistLocal: false,
-  backupIntervalHours: 0,
+  scriptsFolder: "",
+  queryTimeoutSec: 60,
+  queryParams: true,
+  streamResults: false,
+  resultRowCap: 100_000,
 };
 
 export const UI_ZOOM_MIN = 50;
@@ -75,10 +90,12 @@ export function applyPreferenceEffects(prefs: AppPreferences) {
   );
   const zoom = clampUiZoom(prefs.uiZoom) / 100;
   document.documentElement.style.setProperty("--ui-zoom", String(zoom));
-  // Scale #root with transform (not CSS zoom). Transform creates a containing
-  // block so portaled menus stay aligned and collision-detect correctly.
+  // Prefer the webview's own zoom (crisp text). A CSS transform scale re-rasterises text
+  // at fractional sizes, which looks blurry in WebKitGTK; keep it only as a fallback
+  // (browser / tests). Transform creates a containing block so portaled menus stay aligned.
   const root = document.getElementById("root");
-  if (root) {
+  const transformZoom = () => {
+    if (!root) return;
     const zs = root.style as CSSStyleDeclaration & { zoom?: string };
     zs.zoom = "";
     if (zoom === 1) {
@@ -92,6 +109,22 @@ export function applyPreferenceEffects(prefs: AppPreferences) {
       root.style.width = `${100 / zoom}%`;
       root.style.height = `${100 / zoom}%`;
     }
+  };
+  const clearTransform = () => {
+    if (!root) return;
+    root.style.transform = "";
+    root.style.transformOrigin = "";
+    root.style.width = "";
+    root.style.height = "";
+  };
+  const native = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+  if (native) {
+    import("@tauri-apps/api/webview")
+      .then(({ getCurrentWebview }) => getCurrentWebview().setZoom(zoom))
+      .then(clearTransform)
+      .catch(transformZoom);
+  } else {
+    transformZoom();
   }
   const html = document.documentElement.style as CSSStyleDeclaration & {
     zoom?: string;

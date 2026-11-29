@@ -73,3 +73,32 @@ describe("jsonResultEdit", () => {
     });
   });
 });
+
+describe("jsonResultEdit JSON cells", () => {
+  const r: QueryResult = {
+    columns: ["id", "doc"],
+    rows: [[1, '{"a": {"b": [1, 2]}, "c": "x"}']],
+    rowsAffected: null,
+  };
+  it("parses JSON cells to nested objects", () => {
+    expect(rowsToJson(r)[0].doc).toEqual({ a: { b: [1, 2] }, c: "x" });
+  });
+  it("untouched cells produce no edits", () => {
+    expect(diffJsonEdits(formatResultJson(r), r)).toEqual({ edits: [] });
+  });
+  it("edited nested cell yields compact JSON", () => {
+    const t = formatResultJson(r).replace("2", "3");
+    expect(diffJsonEdits(t, r)).toEqual({
+      edits: [{ rowIndex: 0, column: "doc", value: '{"a":{"b":[1,3]},"c":"x"}' }],
+    });
+  });
+  it("2MB doc: no diff, fast", () => {
+    const o = { items: Array.from({ length: 20000 }, (_, i) => ({ i, s: "x".repeat(60), n: { d: [i] } })) };
+    const big: QueryResult = { columns: ["doc"], rows: [[JSON.stringify(o)]], rowsAffected: null };
+    const t0 = performance.now();
+    const text = formatResultJson(big);
+    expect(text.length).toBeGreaterThan(2_000_000);
+    expect(diffJsonEdits(text, big)).toEqual({ edits: [] });
+    expect(performance.now() - t0).toBeLessThan(3000);
+  });
+});

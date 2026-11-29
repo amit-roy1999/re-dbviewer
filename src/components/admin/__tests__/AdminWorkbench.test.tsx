@@ -16,14 +16,16 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
   confirm: vi.fn().mockResolvedValue(false),
 }));
 
+vi.mock("@/components/admin/MssqlAdminView", () => ({
+  MssqlAdminView: ({ view }: { view: string }) => <div>mssql-view-{view}</div>,
+}));
+
 import { AdminWorkbench } from "@/components/admin/AdminWorkbench";
 
 const connection: SavedConnection = {
   id: "c1",
   name: "Demo",
   engine: "mysql",
-  categoryId: null,
-  categoryName: null,
   isFavorite: false,
   accentColor: "#2563eb",
   config: { host: "127.0.0.1", port: 3306 },
@@ -64,5 +66,16 @@ describe("AdminWorkbench", () => {
       />,
     );
     expect(screen.getByText(/supports MySQL/i)).toBeInTheDocument();
+  });
+
+  it("routes mssql views to MssqlAdminView except dataExport", () => {
+    const actions = { dumpSchema: vi.fn(), dumpTables: vi.fn(), restoreSql: vi.fn() };
+    const ms = { ...connection, engine: "mssql" as const };
+    const { rerender } = render(
+      <AdminWorkbench connection={ms} view="locks" actions={actions} />,
+    );
+    expect(screen.getByText("mssql-view-locks")).toBeInTheDocument();
+    rerender(<AdminWorkbench connection={ms} view="dataExport" actions={actions} />);
+    expect(screen.queryByText(/mssql-view/)).toBeNull();
   });
 });

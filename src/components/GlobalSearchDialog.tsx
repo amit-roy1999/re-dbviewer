@@ -98,7 +98,7 @@ export function GlobalSearchDialog({
             </Button>
           )}
         </div>
-        <div className="flex h-5 items-center gap-1.5 text-[11px] text-muted-foreground">
+        <div className="flex h-5 items-center gap-1.5 text-xs text-muted-foreground">
           {running ? <Loader2 className="size-3 animate-spin" /> : null}
           {progress}
           {!running && progress === "Done" && hits.length === 0
@@ -136,7 +136,7 @@ export function GlobalSearchDialog({
                 {h.rows.map((r, i) => (
                   <div
                     key={i}
-                    className="truncate px-3 py-1 font-mono text-[11px] text-muted-foreground"
+                    className="truncate px-3 py-1 font-mono text-xs text-muted-foreground"
                     title={r.map((v) => String(v ?? "NULL")).join(" | ")}
                   >
                     {r

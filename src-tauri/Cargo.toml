@@ -1,6 +1,6 @@
 [package]
 name = "re-dbviewer"
-version = "0.1.0"
+version = "0.2.0"
 description = "Fast, low-resource SQL viewer"
 authors = ["you"]
 edition = "2021"
@@ -16,12 +16,15 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
+httparse = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.32", features = ["bundled", "modern_sqlite"] }
 uuid = { version = "1", features = ["v4"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net"] }
-tokio-postgres = { version = "0.7", features = ["with-serde_json-1"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "io-util", "time", "sync"] }
+tokio-postgres = { version = "0.7", features = ["with-serde_json-1", "with-chrono-0_4", "with-uuid-1"] }
+chrono = "0.4"
+sha2 = "0.10"
 mysql_async = "0.34"
 tiberius = { version = "0.12", default-features = false, features = ["chrono", "rustls", "tds73"] }
 tokio-util = { version = "0.7", features = ["compat"] }
@@ -36,6 +39,16 @@ argon2 = "0.6.0"
 aes-gcm = "0.11.1"
 base64 = "0.23.1"
 zeroize = "1.9.1"
+mongodb = "3"
+futures-util = "0.3"
+redis = { version = "1.8.0", features = ["tokio-native-tls-comp"] }
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json"] }
+# no httpfs / extensions-full: DuckDB never touches the network
+duckdb = { version = "=1.20001.0", features = ["bundled", "parquet", "json"], optional = true }
+
+[features]
+default = ["engine-duckdb"]
+engine-duckdb = ["dep:duckdb"]
 
 [profile.release]
 codegen-units = 1

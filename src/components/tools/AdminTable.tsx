@@ -84,7 +84,7 @@ export function AdminTable({
                 {r.map((c, j) => (
                   <TableCell
                     key={j}
-                    className="max-w-[28rem] truncate font-mono text-[11px]"
+                    className="max-w-[28rem] truncate font-mono text-xs"
                     title={cell(c)}
                   >
                     {cell(c)}

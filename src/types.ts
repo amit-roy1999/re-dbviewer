@@ -1,4 +1,13 @@
-export type Engine = "sqlite" | "postgres" | "mysql" | "mariadb" | "mssql";
+export type Engine =
+  | "sqlite"
+  | "postgres"
+  | "mysql"
+  | "mariadb"
+  | "mssql"
+  | "duckdb"
+  | "clickhouse"
+  | "mongodb"
+  | "redis";
 
 export type ConnectionConfig = {
   path?: string | null;
@@ -26,6 +35,34 @@ export type ConnectionConfig = {
   safeMode?: boolean;
   /** Prefer keys from ssh-agent (BatchMode; key must already be loaded). */
   sshUseAgent?: boolean;
+  /** Absent: legacy (key if sshKeyPath, agent if sshUseAgent). */
+  sshAuth?: "key" | "agent" | "password" | null;
+  /** SSH password or key passphrase (secret; stripped before persist). */
+  sshPassword?: string | null;
+  sshPasswordInKeyring?: boolean;
+  sshPasswordInVault?: boolean;
+  /** "user@h1:22,h2" */
+  sshJumpHosts?: string | null;
+  sshHostKeyPolicy?: "accept-new" | "strict" | null;
+  /** PKCS#12 passphrase (MySQL client identity; secret). */
+  sslKeyPassword?: string | null;
+  sslKeyPasswordInKeyring?: boolean;
+  sslKeyPasswordInVault?: boolean;
+  authMethod?: "password" | "aws-iam" | "azure-ad" | "gcp-iam" | null;
+  awsRegion?: string | null;
+  awsProfile?: string | null;
+  /** MongoDB: credentials database (default admin). */
+  authSource?: string | null;
+  /** MongoDB: replica set name. */
+  replicaSet?: string | null;
+  /** MongoDB: mongodb+srv:// DNS seed list (Atlas). */
+  srv?: boolean;
+  /** MongoDB / Redis: accept invalid TLS certificates. */
+  tlsAllowInvalid?: boolean;
+  /** MongoDB: single host, no replica set discovery. */
+  directConnection?: boolean;
+  /** Redis: logical database index. */
+  dbIndex?: number | null;
 };
 
 export type VaultStatus = {
@@ -42,18 +79,10 @@ export type Permissions = {
   allowDdl: boolean;
 };
 
-export type Category = {
-  id: string;
-  name: string;
-  sortOrder: number;
-};
-
 export type SavedConnection = {
   id: string;
   name: string;
   engine: Engine | string;
-  categoryId: string | null;
-  categoryName: string | null;
   isFavorite: boolean;
   accentColor: string;
   config: ConnectionConfig;
@@ -71,6 +100,17 @@ export type QueryResult = {
   rows: unknown[][];
   rowsAffected: number | null;
 };
+
+/** Loads a column's values from the whole table (respecting active filters), at most `limit`. */
+export type ColumnValuesMode = "all" | "unique";
+export type ColumnValuesLoader = (
+  column: string,
+  mode: ColumnValuesMode,
+  limit: number,
+) => Promise<{ values: unknown[]; truncated: boolean }>;
+
+/** One distinct value of a column with how many rows have it (Show unique values). */
+export type UniqueValue = { value: unknown; count: number };
 
 export type ColumnInfo = {
   name: string;
@@ -152,8 +192,8 @@ export function isRestricted(p: Permissions): boolean {
 }
 
 export function connectionSummary(c: SavedConnection): string {
-  if (c.engine === "sqlite") {
-    return c.config.path ?? "";
+  if (c.engine === "sqlite" || c.engine === "duckdb") {
+    return c.config.path || (c.engine === "duckdb" ? ":memory:" : "");
   }
   if (c.config.socketPath) return `socket ${c.config.socketPath}`;
   const host = c.config.host ?? "localhost";

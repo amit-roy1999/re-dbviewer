@@ -8,19 +8,60 @@ use super::super::types::{
     IndexInfo, PlaceholderStyle, QueryResult, SchemaNode, TableDetails, TableFilter, TableSort,
 };
 
+#[derive(Debug, PartialEq)]
+enum Trust {
+    All,
+    Ca(String),
+    System,
+}
+
+/// Encryption + trust decision from sslMode (pure; tiberius panics if trust_cert and trust_cert_ca are both set).
+/// `off`/empty keeps the legacy local-docker behaviour (no encryption, trust all).
+fn tls_plan(config: &ConnectionConfig) -> (bool, Trust) {
+    let mode = config.ssl_mode.as_deref().unwrap_or("").trim().to_ascii_lowercase();
+    let azure = config.auth_method_or_default() == "azure-ad";
+    if (mode.is_empty() || mode == "disable" || mode == "false") && !azure && !config.ssl_enabled() {
+        return (false, Trust::All);
+    }
+    if mode.starts_with("verify") {
+        return match config.ssl_ca_path() {
+            Some(ca) => (true, Trust::Ca(ca.to_string())),
+            None => (true, Trust::System),
+        };
+    }
+    // require (or azure-ad, which forces encryption): encrypt, do not validate unless the user asked.
+    if azure && config.ssl_ca_path().is_none() && mode.is_empty() {
+        return (true, Trust::System);
+    }
+    (true, Trust::All)
+}
+
 fn make_config(config: &ConnectionConfig) -> Config {
     let mut cfg = Config::new();
     cfg.host(config.host_or("127.0.0.1"));
     cfg.port(config.port.unwrap_or(1433));
-    cfg.authentication(AuthMethod::sql_server(
-        config.user_or("sa"),
-        config.password_or(),
-    ));
+    if config.auth_method_or_default() == "azure-ad" {
+        // resolve_auth puts the Entra access token in `password`
+        cfg.authentication(AuthMethod::aad_token(config.password_or()));
+    } else {
+        cfg.authentication(AuthMethod::sql_server(
+            config.user_or("sa"),
+            config.password_or(),
+        ));
+    }
     let db = config.database_or("master");
     cfg.database(db);
-    // ponytail: trust cert for local/dev; tighten with sslMode later
-    cfg.encryption(EncryptionLevel::NotSupported);
-    cfg.trust_cert();
+    let (encrypted, trust) = tls_plan(config);
+    cfg.encryption(if encrypted {
+        EncryptionLevel::Required
+    } else {
+        EncryptionLevel::NotSupported
+    });
+    match trust {
+        Trust::All => cfg.trust_cert(),
+        Trust::Ca(ca) => cfg.trust_cert_ca(ca),
+        Trust::System => {}
+    }
     cfg
 }
 
@@ -41,6 +82,11 @@ pub async fn session_spid(client: &mut MssqlClient) -> Result<u32, String> {
 }
 
 pub async fn connect(config: &ConnectionConfig) -> Result<MssqlClient, String> {
+    if let (true, Trust::Ca(ca)) = tls_plan(config) {
+        if !std::path::Path::new(&ca).is_file() {
+            return Err(format!("ssl CA file not found: {ca}"));
+        }
+    }
     let cfg = make_config(config);
     let tcp = TcpStream::connect(cfg.get_addr())
         .await
@@ -249,6 +295,87 @@ pub async fn describe_table(
     })
 }
 
+pub const SHOWPLAN_COL: &str = "Microsoft SQL Server 2005 XML Showplan";
+
+pub fn is_showplan_column(name: &str) -> bool {
+    name == SHOWPLAN_COL
+}
+
+/// Plan XML of a row whose first column is the showplan column; `None` for user rows.
+fn plan_xml(row: &Row) -> Option<String> {
+    if !is_showplan_column(row.columns().first()?.name()) {
+        return None;
+    }
+    if let Ok(Some(x)) = row.try_get::<&tiberius::xml::XmlData, _>(0) {
+        return Some(x.to_string());
+    }
+    row.try_get::<&str, _>(0).ok().flatten().map(str::to_string)
+}
+
+/// Run one batch to completion, discarding rows.
+async fn exec_batch(client: &mut MssqlClient, sql: &str) -> Result<(), String> {
+    let stream = client.simple_query(sql).await.map_err(|e| e.to_string())?;
+    stream.into_results().await.map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Run `sql` and keep only showplan rows; user rows are dropped as they stream by.
+async fn collect_plans(client: &mut MssqlClient, sql: &str) -> Result<Vec<String>, String> {
+    use futures_util::TryStreamExt;
+    let mut rows = client
+        .simple_query(sql)
+        .await
+        .map_err(|e| e.to_string())?
+        .into_row_stream();
+    let mut plans = Vec::new();
+    while let Some(row) = rows.try_next().await.map_err(|e| e.to_string())? {
+        if let Some(x) = plan_xml(&row) {
+            plans.push(x);
+        }
+    }
+    Ok(plans)
+}
+
+/// Estimated (`actual=false`, nothing executes) or actual plan XML, one string per statement.
+/// Actual: caller must have checked the text is a SELECT/WITH; it runs inside a rolled-back transaction.
+pub async fn showplan(
+    client: &mut MssqlClient,
+    sql: &str,
+    actual: bool,
+) -> Result<Vec<String>, String> {
+    const RESET_ERR: &str = "plan mode could not be reset \u{2014} use File \u{2192} Reconnect";
+    if !actual {
+        exec_batch(client, "SET SHOWPLAN_XML ON").await?;
+        let body = collect_plans(client, sql).await;
+        let reset = exec_batch(client, "SET SHOWPLAN_XML OFF").await;
+        if reset.is_err() {
+            return Err(RESET_ERR.into());
+        }
+        return body;
+    }
+    let stream = client
+        .simple_query("SELECT CAST(@@TRANCOUNT AS INT)")
+        .await
+        .map_err(|e| e.to_string())?;
+    let rows: Vec<Row> = stream.into_first_result().await.map_err(|e| e.to_string())?;
+    let open: i32 = rows.first().and_then(|r| r.get(0)).unwrap_or(0);
+    if open > 0 {
+        return Err("Commit or roll back the open transaction before an actual plan".into());
+    }
+    exec_batch(client, "SET STATISTICS XML ON").await?;
+    let body = match exec_batch(client, "BEGIN TRAN").await {
+        Ok(()) => collect_plans(client, sql).await,
+        Err(e) => Err(e),
+    };
+    // ponytail: the user query still runs fully; cap is server time / Stop.
+    let rolled = exec_batch(client, "IF @@TRANCOUNT > 0 ROLLBACK").await;
+    let reset = exec_batch(client, "SET STATISTICS XML OFF").await;
+    if rolled.is_err() || reset.is_err() {
+        return Err(RESET_ERR.into());
+    }
+    body
+}
+
 pub async fn run_sql(client: &mut MssqlClient, sql: &str) -> Result<QueryResult, String> {
     if is_result_query(sql) {
         run_query(client, sql).await
@@ -293,25 +420,114 @@ async fn run_query(client: &mut MssqlClient, sql: &str) -> Result<QueryResult, S
     })
 }
 
-fn mssql_row_to_json(row: &Row, ncols: usize) -> Vec<serde_json::Value> {
+pub(crate) fn mssql_row_to_json(row: &Row, ncols: usize) -> Vec<serde_json::Value> {
+    use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, SecondsFormat, Utc};
+    use serde_json::Value;
+    // `try_get` (not `get`) so a type mismatch falls through instead of panicking.
     (0..ncols)
         .map(|i| {
-            if let Some(v) = row.get::<&str, _>(i) {
-                return serde_json::Value::String(v.to_string());
+            if let Ok(Some(v)) = row.try_get::<&str, _>(i) {
+                return Value::String(v.to_string());
             }
-            if let Some(v) = row.get::<i64, _>(i) {
+            if let Ok(Some(v)) = row.try_get::<i64, _>(i) {
                 return serde_json::json!(v);
             }
-            if let Some(v) = row.get::<i32, _>(i) {
+            if let Ok(Some(v)) = row.try_get::<i32, _>(i) {
                 return serde_json::json!(v);
             }
-            if let Some(v) = row.get::<f64, _>(i) {
+            if let Ok(Some(v)) = row.try_get::<i16, _>(i) {
                 return serde_json::json!(v);
             }
-            if let Some(v) = row.get::<bool, _>(i) {
+            if let Ok(Some(v)) = row.try_get::<u8, _>(i) {
                 return serde_json::json!(v);
             }
-            serde_json::Value::Null
+            if let Ok(Some(v)) = row.try_get::<f64, _>(i) {
+                return serde_json::json!(v);
+            }
+            if let Ok(Some(v)) = row.try_get::<f32, _>(i) {
+                return serde_json::json!(v);
+            }
+            if let Ok(Some(v)) = row.try_get::<bool, _>(i) {
+                return serde_json::json!(v);
+            }
+            // decimal / numeric / money / smallmoney: exact decimal string
+            if let Ok(Some(v)) = row.try_get::<tiberius::numeric::Numeric, _>(i) {
+                return Value::String(v.to_string());
+            }
+            if let Ok(Some(v)) = row.try_get::<NaiveDateTime, _>(i) {
+                return Value::String(v.format("%Y-%m-%d %H:%M:%S%.f").to_string());
+            }
+            if let Ok(Some(v)) = row.try_get::<NaiveDate, _>(i) {
+                return Value::String(v.format("%Y-%m-%d").to_string());
+            }
+            if let Ok(Some(v)) = row.try_get::<NaiveTime, _>(i) {
+                return Value::String(v.format("%H:%M:%S%.f").to_string());
+            }
+            if let Ok(Some(v)) = row.try_get::<DateTime<Utc>, _>(i) {
+                return Value::String(v.to_rfc3339_opts(SecondsFormat::AutoSi, true));
+            }
+            if let Ok(Some(v)) = row.try_get::<uuid::Uuid, _>(i) {
+                return Value::String(v.to_string());
+            }
+            if let Ok(Some(x)) = row.try_get::<&tiberius::xml::XmlData, _>(i) {
+                return Value::String(x.to_string());
+            }
+            if let Ok(Some(b)) = row.try_get::<&[u8], _>(i) {
+                return Value::String(super::blob_to_text(b));
+            }
+            Value::Null
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tls_tests {
+    use super::*;
+
+    fn c(mode: &str, ca: Option<&str>) -> ConnectionConfig {
+        ConnectionConfig {
+            ssl_mode: Some(mode.into()),
+            ssl_ca: ca.map(Into::into),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn modes_map_to_plans() {
+        assert_eq!(tls_plan(&c("", None)), (false, Trust::All));
+        assert_eq!(tls_plan(&c("disable", None)), (false, Trust::All));
+        assert_eq!(tls_plan(&c("require", None)), (true, Trust::All));
+        assert_eq!(tls_plan(&c("verify-ca", None)), (true, Trust::System));
+        assert_eq!(tls_plan(&c("verify-full", Some("/ca.pem"))), (true, Trust::Ca("/ca.pem".into())));
+        // CA set with require: still no validation (never both trust_cert and trust_cert_ca)
+        assert_eq!(tls_plan(&c("require", Some("/ca.pem"))), (true, Trust::All));
+    }
+
+    #[test]
+    fn azure_forces_encryption() {
+        let mut x = c("", None);
+        x.auth_method = Some("azure-ad".into());
+        assert_eq!(tls_plan(&x), (true, Trust::System));
+    }
+
+    #[test]
+    fn make_config_never_panics() {
+        for m in ["", "require", "verify-ca", "verify-full"] {
+            for ca in [None, Some("/ca.pem")] {
+                let _ = make_config(&c(m, ca));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod showplan_tests {
+    use super::*;
+
+    #[test]
+    fn showplan_column_match() {
+        assert!(is_showplan_column("Microsoft SQL Server 2005 XML Showplan"));
+        assert!(!is_showplan_column("id"));
+        assert!(!is_showplan_column(""));
+    }
 }

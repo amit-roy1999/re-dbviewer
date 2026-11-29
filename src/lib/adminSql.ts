@@ -1,4 +1,5 @@
 /** Engine-specific admin queries (MySQL/MariaDB + PostgreSQL). */
+import { mssqlAdminSql } from "@/lib/adminSqlMssql";
 export type AdminTab =
   | "processes"
   | "status"
@@ -38,9 +39,10 @@ export function queryTypeBucket(queryType: string): Exclude<QueryTypeFilter, "al
 const MYSQL_SYS = "'mysql','information_schema','performance_schema','sys'";
 
 export const isMysqlFamily = (e: string) => e === "mysql" || e === "mariadb";
-export const adminSupported = (e: string) => isMysqlFamily(e) || e === "postgres";
+export const adminSupported = (e: string) => isMysqlFamily(e) || e === "postgres" || e === "mssql";
 
 export function adminSql(engine: string, tab: AdminTab): string[] {
+  if (engine === "mssql") return mssqlAdminSql(tab);
   const my = isMysqlFamily(engine);
   switch (tab) {
     case "processes":

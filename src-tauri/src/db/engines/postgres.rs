@@ -1,3 +1,5 @@
+use tokio_postgres::error::ErrorPosition;
+use tokio_postgres::types::{FromSql, Type};
 use tokio_postgres::{NoTls, Row};
 
 use super::super::config::ConnectionConfig;
@@ -7,13 +9,27 @@ use super::super::types::{
     TableFilter, TableSort,
 };
 
-fn conn_str(config: &ConnectionConfig) -> String {
-    let host = config.socket().unwrap_or_else(|| config.host_or("127.0.0.1"));
-    let port = config.port.unwrap_or(5432);
-    let user = config.user_or("postgres");
-    let password = config.password_or();
-    let db = config.database_or("postgres");
-    format!("host={host} port={port} user={user} password={password} dbname={db}")
+/// Structured connection config (no string formatting: passwords/hosts with spaces, quotes or
+/// `key=value` text can neither break login nor inject connection parameters).
+fn pg_config(config: &ConnectionConfig) -> tokio_postgres::Config {
+    let mut c = tokio_postgres::Config::new();
+    if let Some(sock) = config.socket() {
+        #[cfg(unix)]
+        c.host_path(sock);
+        #[cfg(not(unix))]
+        c.host(sock);
+    } else {
+        let host = config.host_or("127.0.0.1").trim();
+        c.host(host.trim_start_matches('[').trim_end_matches(']'));
+    }
+    c.port(config.port.unwrap_or(5432));
+    c.user(config.user_or("postgres"));
+    c.password(config.password_or());
+    c.dbname(config.database_or("postgres"));
+    if config.ssl_enabled() && config.socket().is_none() {
+        c.ssl_mode(tokio_postgres::config::SslMode::Require);
+    }
+    c
 }
 
 fn tls_connector(config: &ConnectionConfig) -> Result<postgres_native_tls::MakeTlsConnector, String> {
@@ -27,7 +43,9 @@ fn tls_connector(config: &ConnectionConfig) -> Result<postgres_native_tls::MakeT
     if let (Some(cert), Some(key)) = (config.ssl_cert_path(), config.ssl_key_path()) {
         let c = std::fs::read(cert).map_err(|e| format!("ssl cert {cert}: {e}"))?;
         let k = std::fs::read(key).map_err(|e| format!("ssl key {key}: {e}"))?;
-        b.identity(native_tls::Identity::from_pkcs8(&c, &k).map_err(|e| e.to_string())?);
+        b.identity(native_tls::Identity::from_pkcs8(&c, &k).map_err(|e| {
+            format!("client certificate/key rejected ({e}); the key must be PKCS#8 (openssl pkcs8 -topk8 -nocrypt -in key.pem)")
+        })?);
     }
     if !verify {
         b.danger_accept_invalid_certs(true);
@@ -41,19 +59,15 @@ fn tls_connector(config: &ConnectionConfig) -> Result<postgres_native_tls::MakeT
 }
 
 async fn connect(config: &ConnectionConfig) -> Result<tokio_postgres::Client, String> {
-    let s = conn_str(config);
+    let pg = pg_config(config);
     if config.ssl_enabled() && config.socket().is_none() {
-        let (client, connection) = tokio_postgres::connect(&format!("{s} sslmode=require"), tls_connector(config)?)
-            .await
-            .map_err(|e| e.to_string())?;
+        let (client, connection) = pg.connect(tls_connector(config)?).await.map_err(|e| e.to_string())?;
         tokio::spawn(async move {
             let _ = connection.await;
         });
         Ok(client)
     } else {
-        let (client, connection) = tokio_postgres::connect(&s, NoTls)
-            .await
-            .map_err(|e| e.to_string())?;
+        let (client, connection) = pg.connect(NoTls).await.map_err(|e| e.to_string())?;
         tokio::spawn(async move {
             let _ = connection.await;
         });
@@ -325,6 +339,45 @@ async fn run_query_params(
     })
 }
 
+/// Appends ` (at character N)` (1-based character index) when the server reported a position.
+fn with_pg_position(msg: String, pos: Option<u32>) -> String {
+    match pos {
+        Some(n) => format!("{msg} (at character {n})"),
+        None => msg,
+    }
+}
+
+/// `message` (+ ` — detail` when present).
+fn format_db_error(message: &str, detail: Option<&str>) -> String {
+    match detail {
+        Some(d) if !d.is_empty() => format!("{message} — {d}"),
+        _ => message.to_string(),
+    }
+}
+
+/// Server message/detail plus the original-query error position, if any.
+pub(crate) fn pg_err(e: tokio_postgres::Error) -> String {
+    match e.as_db_error() {
+        Some(d) => {
+            let pos = match d.position() {
+                Some(ErrorPosition::Original(n)) => Some(*n),
+                _ => None,
+            };
+            with_pg_position(format_db_error(d.message(), d.detail()), pos)
+        }
+        None => e.to_string(),
+    }
+}
+
+/// Parse/describe only (never executes). `Some(message)` = server rejected the statement.
+pub async fn check_sql(client: &tokio_postgres::Client, sql: &str) -> Result<Option<String>, String> {
+    match client.prepare(sql).await {
+        Ok(_) => Ok(None),
+        Err(e) if e.as_db_error().is_some() => Ok(Some(pg_err(e))),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 pub async fn run_sql(
     client: &tokio_postgres::Client,
     sql: &str,
@@ -335,7 +388,7 @@ pub async fn run_sql(
         let n = client
             .execute(sql, &[])
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(pg_err)?;
         Ok(QueryResult {
             columns: vec!["rows_affected".into()],
             rows: vec![vec![serde_json::json!(n)]],
@@ -345,10 +398,10 @@ pub async fn run_sql(
 }
 
 async fn run_query(client: &tokio_postgres::Client, sql: &str) -> Result<QueryResult, String> {
-    let rows = client.query(sql, &[]).await.map_err(|e| e.to_string())?;
+    let rows = client.query(sql, &[]).await.map_err(pg_err)?;
     if rows.is_empty() {
         // still need columns — describe via prepare
-        let stmt = client.prepare(sql).await.map_err(|e| e.to_string())?;
+        let stmt = client.prepare(sql).await.map_err(pg_err)?;
         let columns = stmt
             .columns()
             .iter()
@@ -373,7 +426,7 @@ async fn run_query(client: &tokio_postgres::Client, sql: &str) -> Result<QueryRe
     })
 }
 
-fn row_to_json(row: &Row) -> Vec<serde_json::Value> {
+pub(crate) fn row_to_json(row: &Row) -> Vec<serde_json::Value> {
     let mut vals = Vec::with_capacity(row.len());
     for i in 0..row.len() {
         vals.push(pg_value(row, i));
@@ -382,42 +435,382 @@ fn row_to_json(row: &Row) -> Vec<serde_json::Value> {
 }
 
 fn pg_value(row: &Row, i: usize) -> serde_json::Value {
+    use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, SecondsFormat, Utc};
+    use serde_json::Value;
     if let Ok(v) = row.try_get::<_, Option<bool>>(i) {
-        return match v {
-            None => serde_json::Value::Null,
-            Some(b) => serde_json::json!(b),
-        };
+        return v.map_or(Value::Null, |b| serde_json::json!(b));
     }
     if let Ok(v) = row.try_get::<_, Option<i64>>(i) {
-        return match v {
-            None => serde_json::Value::Null,
-            Some(n) => serde_json::json!(n),
-        };
+        return v.map_or(Value::Null, |n| serde_json::json!(n));
+    }
+    if let Ok(v) = row.try_get::<_, Option<i32>>(i) {
+        return v.map_or(Value::Null, |n| serde_json::json!(n));
+    }
+    if let Ok(v) = row.try_get::<_, Option<i16>>(i) {
+        return v.map_or(Value::Null, |n| serde_json::json!(n));
+    }
+    if let Ok(v) = row.try_get::<_, Option<u32>>(i) {
+        return v.map_or(Value::Null, |n| serde_json::json!(n));
     }
     if let Ok(v) = row.try_get::<_, Option<f64>>(i) {
-        return match v {
-            None => serde_json::Value::Null,
-            Some(n) => serde_json::json!(n),
-        };
+        return v.map_or(Value::Null, |n| serde_json::json!(n));
+    }
+    if let Ok(v) = row.try_get::<_, Option<f32>>(i) {
+        return v.map_or(Value::Null, |n| serde_json::json!(n));
     }
     if let Ok(v) = row.try_get::<_, Option<String>>(i) {
-        return match v {
-            None => serde_json::Value::Null,
-            Some(s) => serde_json::Value::String(s),
-        };
+        return v.map_or(Value::Null, Value::String);
+    }
+    if let Ok(v) = row.try_get::<_, Option<NaiveDateTime>>(i) {
+        return v.map_or(Value::Null, |d| {
+            Value::String(d.format("%Y-%m-%d %H:%M:%S%.f").to_string())
+        });
+    }
+    if let Ok(v) = row.try_get::<_, Option<DateTime<Utc>>>(i) {
+        return v.map_or(Value::Null, |d| {
+            Value::String(d.to_rfc3339_opts(SecondsFormat::AutoSi, true))
+        });
+    }
+    if let Ok(v) = row.try_get::<_, Option<NaiveDate>>(i) {
+        return v.map_or(Value::Null, |d| Value::String(d.format("%Y-%m-%d").to_string()));
+    }
+    if let Ok(v) = row.try_get::<_, Option<NaiveTime>>(i) {
+        return v.map_or(Value::Null, |d| Value::String(d.format("%H:%M:%S%.f").to_string()));
+    }
+    if let Ok(v) = row.try_get::<_, Option<uuid::Uuid>>(i) {
+        return v.map_or(Value::Null, |u| Value::String(u.to_string()));
     }
     // json / jsonb (e.g. EXPLAIN FORMAT JSON) — not readable as String
     if let Ok(v) = row.try_get::<_, Option<serde_json::Value>>(i) {
-        return match v {
-            None => serde_json::Value::Null,
-            Some(j) => j,
-        };
+        return v.unwrap_or(Value::Null);
     }
     if let Ok(v) = row.try_get::<_, Option<Vec<u8>>>(i) {
         return match v {
-            None => serde_json::Value::Null,
-            Some(b) => serde_json::Value::String(format!("<blob {} bytes>", b.len())),
+            None => Value::Null,
+            Some(b) => Value::String(super::blob_to_text(&b)),
         };
     }
-    serde_json::Value::Null
+    // numeric, inet, interval, timetz, money, infinity dates, enums, ... — never silently NULL
+    match row.try_get::<_, Option<PgText>>(i) {
+        Ok(v) => v.map_or(Value::Null, |t| Value::String(t.0)),
+        Err(_) => Value::String(format!("<{} value>", row.columns()[i].type_().name())),
+    }
+}
+
+/// Fallback for any type without a dedicated decoder: decodes the binary wire format to text.
+struct PgText(String);
+
+impl<'a> FromSql<'a> for PgText {
+    fn from_sql(ty: &Type, raw: &'a [u8]) -> Result<Self, Box<dyn std::error::Error + Sync + Send>> {
+        Ok(PgText(raw_to_text(ty, raw)))
+    }
+    fn accepts(_: &Type) -> bool {
+        true
+    }
+}
+
+fn be_i16(b: &[u8], o: usize) -> Option<i16> {
+    Some(i16::from_be_bytes(b.get(o..o + 2)?.try_into().ok()?))
+}
+fn be_i32(b: &[u8], o: usize) -> Option<i32> {
+    Some(i32::from_be_bytes(b.get(o..o + 4)?.try_into().ok()?))
+}
+fn be_i64(b: &[u8], o: usize) -> Option<i64> {
+    Some(i64::from_be_bytes(b.get(o..o + 8)?.try_into().ok()?))
+}
+
+fn raw_to_text(ty: &Type, raw: &[u8]) -> String {
+    let placeholder = || format!("<{} value>", ty.name());
+    let is = |t: Type| *ty == t;
+    let decoded = if is(Type::NUMERIC) {
+        numeric_to_string(raw)
+    } else if is(Type::INET) || is(Type::CIDR) {
+        inet_to_string(raw, is(Type::CIDR))
+    } else if is(Type::INTERVAL) {
+        interval_to_string(raw)
+    } else if is(Type::TIMETZ) {
+        timetz_to_string(raw)
+    } else if is(Type::MONEY) {
+        be_i64(raw, 0).map(|c| {
+            let sign = if c < 0 { "-" } else { "" };
+            let a = c.unsigned_abs();
+            format!("{sign}{}.{:02}", a / 100, a % 100)
+        })
+    } else if is(Type::MACADDR) && raw.len() == 6 {
+        Some(hex_join(raw))
+    } else if is(Type::TIMESTAMP) || is(Type::TIMESTAMPTZ) {
+        match be_i64(raw, 0) {
+            Some(i64::MAX) => Some("infinity".into()),
+            Some(i64::MIN) => Some("-infinity".into()),
+            _ => None,
+        }
+    } else if is(Type::DATE) {
+        match be_i32(raw, 0) {
+            Some(i32::MAX) => Some("infinity".into()),
+            Some(i32::MIN) => Some("-infinity".into()),
+            _ => None,
+        }
+    } else if is(Type::XML)
+        || matches!(ty.kind(), tokio_postgres::types::Kind::Enum(_))
+        || matches!(ty.name(), "citext" | "ltree")
+    {
+        // text-like on the wire
+        Some(String::from_utf8_lossy(raw).into_owned())
+    } else {
+        None
+    };
+    decoded.unwrap_or_else(placeholder)
+}
+
+fn hex_join(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect::<Vec<_>>().join(":")
+}
+
+/// Decodes the PostgreSQL binary `numeric` format to an exact decimal string.
+fn numeric_to_string(raw: &[u8]) -> Option<String> {
+    let nd = be_i16(raw, 0)?;
+    let weight = i32::from(be_i16(raw, 2)?);
+    let sign = be_i16(raw, 4)? as u16;
+    let dscale = (be_i16(raw, 6)? as u16) as usize;
+    if nd < 0 || raw.len() < 8 + 2 * nd as usize {
+        return None;
+    }
+    match sign {
+        0xC000 => return Some("NaN".into()),
+        0xD000 => return Some("Infinity".into()),
+        0xF000 => return Some("-Infinity".into()),
+        _ => {}
+    }
+    let digit = |idx: i32| -> i32 {
+        if idx >= 0 && idx < i32::from(nd) {
+            i32::from(be_i16(raw, 8 + 2 * idx as usize).unwrap_or(0))
+        } else {
+            0
+        }
+    };
+    let mut int_part = String::new();
+    for idx in 0..=weight {
+        let d = digit(idx);
+        if int_part.is_empty() {
+            if d != 0 {
+                int_part.push_str(&d.to_string());
+            }
+        } else {
+            int_part.push_str(&format!("{d:04}"));
+        }
+    }
+    if int_part.is_empty() {
+        int_part.push('0');
+    }
+    let mut frac = String::new();
+    let mut k = 1;
+    while frac.len() < dscale {
+        frac.push_str(&format!("{:04}", digit(weight + k)));
+        k += 1;
+    }
+    frac.truncate(dscale);
+    let mut out = String::new();
+    if sign == 0x4000 && (int_part != "0" || frac.bytes().any(|c| c != b'0')) {
+        out.push('-');
+    }
+    out.push_str(&int_part);
+    if dscale > 0 {
+        out.push('.');
+        out.push_str(&frac);
+    }
+    Some(out)
+}
+
+fn inet_to_string(raw: &[u8], cidr: bool) -> Option<String> {
+    let (family, bits) = (*raw.first()?, *raw.get(1)?);
+    let addr = raw.get(4..)?;
+    let (s, max) = match (family, addr.len()) {
+        (2, 4) => (std::net::Ipv4Addr::new(addr[0], addr[1], addr[2], addr[3]).to_string(), 32),
+        (3, 16) => {
+            let a: [u8; 16] = addr.try_into().ok()?;
+            (std::net::Ipv6Addr::from(a).to_string(), 128)
+        }
+        _ => return None,
+    };
+    Some(if cidr || bits != max { format!("{s}/{bits}") } else { s })
+}
+
+fn fmt_micros(us: i64) -> String {
+    let sign = if us < 0 { "-" } else { "" };
+    let a = us.unsigned_abs();
+    let (h, m, s, f) = (a / 3_600_000_000, a / 60_000_000 % 60, a / 1_000_000 % 60, a % 1_000_000);
+    let mut out = format!("{sign}{h:02}:{m:02}:{s:02}");
+    if f != 0 {
+        out.push_str(format!(".{f:06}").trim_end_matches('0'));
+    }
+    out
+}
+
+fn interval_to_string(raw: &[u8]) -> Option<String> {
+    let (us, days, months) = (be_i64(raw, 0)?, be_i32(raw, 8)?, be_i32(raw, 12)?);
+    let mut parts: Vec<String> = Vec::new();
+    let (y, mo) = (months / 12, months % 12);
+    let plural = |n: i32, one: &str, many: &str| format!("{n} {}", if n.abs() == 1 { one } else { many });
+    if y != 0 {
+        parts.push(plural(y, "year", "years"));
+    }
+    if mo != 0 {
+        parts.push(plural(mo, "mon", "mons"));
+    }
+    if days != 0 {
+        parts.push(plural(days, "day", "days"));
+    }
+    if us != 0 || parts.is_empty() {
+        parts.push(fmt_micros(us));
+    }
+    Some(parts.join(" "))
+}
+
+fn timetz_to_string(raw: &[u8]) -> Option<String> {
+    let (us, west) = (be_i64(raw, 0)?, be_i32(raw, 8)?);
+    // wire offset is seconds WEST of UTC; display is east-positive
+    let east = -west;
+    let sign = if east < 0 { '-' } else { '+' };
+    let a = east.unsigned_abs();
+    let mut z = format!("{sign}{:02}", a / 3600);
+    if a % 3600 != 0 {
+        z.push_str(&format!(":{:02}", a / 60 % 60));
+    }
+    Some(format!("{}{z}", fmt_micros(us)))
+}
+
+#[cfg(test)]
+mod value_tests {
+    use super::*;
+
+    fn num(nd: i16, weight: i16, sign: u16, dscale: u16, digits: &[i16]) -> Vec<u8> {
+        let mut v = Vec::new();
+        for x in [nd, weight, sign as i16, dscale as i16] {
+            v.extend_from_slice(&x.to_be_bytes());
+        }
+        for d in digits {
+            v.extend_from_slice(&d.to_be_bytes());
+        }
+        v
+    }
+
+    #[test]
+    fn numeric_decodes() {
+        assert_eq!(numeric_to_string(&num(2, 0, 0, 1, &[1, 5000])).unwrap(), "1.5");
+        assert_eq!(numeric_to_string(&num(2, 0, 0, 2, &[12, 5000])).unwrap(), "12.50");
+        assert_eq!(numeric_to_string(&num(0, 0, 0, 0, &[])).unwrap(), "0");
+        assert_eq!(numeric_to_string(&num(0, 0, 0, 2, &[])).unwrap(), "0.00");
+        assert_eq!(numeric_to_string(&num(1, 1, 0, 0, &[1])).unwrap(), "10000");
+        assert_eq!(numeric_to_string(&num(2, 1, 0, 0, &[1, 2345])).unwrap(), "12345");
+        assert_eq!(numeric_to_string(&num(1, -1, 0, 4, &[12])).unwrap(), "0.0012");
+        assert_eq!(numeric_to_string(&num(2, 0, 0x4000, 2, &[3, 1400])).unwrap(), "-3.14");
+        assert_eq!(numeric_to_string(&num(0, 0, 0xC000, 0, &[])).unwrap(), "NaN");
+        assert!(numeric_to_string(&[0, 5, 0, 0, 0, 0, 0, 0]).is_none());
+    }
+
+    #[test]
+    fn inet_interval_time() {
+        assert_eq!(inet_to_string(&[2, 32, 0, 4, 10, 0, 0, 1], false).unwrap(), "10.0.0.1");
+        assert_eq!(inet_to_string(&[2, 24, 1, 4, 10, 0, 0, 0], true).unwrap(), "10.0.0.0/24");
+        let mut iv = 3_723_500_000i64.to_be_bytes().to_vec();
+        iv.extend_from_slice(&3i32.to_be_bytes());
+        iv.extend_from_slice(&14i32.to_be_bytes());
+        assert_eq!(interval_to_string(&iv).unwrap(), "1 year 2 mons 3 days 01:02:03.5");
+        assert_eq!(fmt_micros(-1_000_000), "-00:00:01");
+        let mut t = 3_600_000_000i64.to_be_bytes().to_vec();
+        t.extend_from_slice(&(-7200i32).to_be_bytes());
+        assert_eq!(timetz_to_string(&t).unwrap(), "01:00:00+02");
+    }
+}
+
+#[cfg(test)]
+mod check_tests {
+    use super::with_pg_position;
+
+    #[test]
+    fn position_suffix() {
+        assert_eq!(with_pg_position("ERROR: x".into(), Some(10)), "ERROR: x (at character 10)");
+        assert_eq!(with_pg_position("ERROR: x".into(), None), "ERROR: x");
+        assert_eq!(super::format_db_error("m", Some("d")), "m — d");
+        assert_eq!(super::format_db_error("m", None), "m");
+    }
+}
+
+#[cfg(test)]
+mod conn_tests {
+    use super::*;
+    use tokio_postgres::config::{Host, SslMode};
+
+    fn base() -> ConnectionConfig {
+        ConnectionConfig {
+            host: Some("db.example".into()),
+            user: Some("u".into()),
+            database: Some("d".into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn awkward_password_is_verbatim_and_cannot_inject() {
+        for pw in ["p@ss word'\"\\", "a b'c sslmode=disable", "x sslmode=disable"] {
+            let mut c = base();
+            c.password = Some(pw.into());
+            c.ssl_mode = Some("require".into());
+            let pg = pg_config(&c);
+            assert_eq!(pg.get_password(), Some(pw.as_bytes()));
+            assert_eq!(pg.get_ssl_mode(), SslMode::Require);
+            assert_eq!(pg.get_dbname(), Some("d"));
+        }
+    }
+
+    #[test]
+    fn hostile_host_and_db_stay_single_values() {
+        let mut c = base();
+        c.host = Some("h sslmode=disable".into());
+        c.database = Some("d user=root".into());
+        c.ssl_mode = Some("require".into());
+        let pg = pg_config(&c);
+        assert_eq!(pg.get_hosts().len(), 1);
+        assert_eq!(pg.get_ssl_mode(), SslMode::Require);
+        assert_eq!(pg.get_dbname(), Some("d user=root"));
+        assert_eq!(pg.get_user(), Some("u"));
+    }
+
+    #[test]
+    fn ipv6_brackets_stripped_and_no_ssl_keeps_default_mode() {
+        let mut c = base();
+        c.host = Some("[::1]".into());
+        c.port = Some(5433);
+        let pg = pg_config(&c);
+        assert!(matches!(&pg.get_hosts()[0], Host::Tcp(h) if h == "::1"));
+        assert_eq!(pg.get_ports(), &[5433]);
+        assert_eq!(pg.get_ssl_mode(), SslMode::Prefer);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_socket_is_a_path_host_without_tls() {
+        let mut c = base();
+        c.socket_path = Some("/var/run/postgresql".into());
+        c.ssl_mode = Some("require".into());
+        let pg = pg_config(&c);
+        assert!(matches!(&pg.get_hosts()[0], Host::Unix(p) if p.to_str() == Some("/var/run/postgresql")));
+        assert_eq!(pg.get_ssl_mode(), SslMode::Prefer);
+    }
+
+    #[test]
+    fn bad_key_error_has_hint_and_no_contents() {
+        let dir = std::env::temp_dir().join(format!("redbv-pg-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (c, k) = (dir.join("c.pem"), dir.join("k.pem"));
+        std::fs::write(&c, "SECRET-CERT-BODY").unwrap();
+        std::fs::write(&k, "SECRET-KEY-BODY").unwrap();
+        let mut cfg = base();
+        cfg.ssl_mode = Some("require".into());
+        cfg.ssl_cert = Some(c.to_str().unwrap().into());
+        cfg.ssl_key = Some(k.to_str().unwrap().into());
+        let e = tls_connector(&cfg).err().unwrap();
+        assert!(e.contains("PKCS#8") && !e.contains("SECRET"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

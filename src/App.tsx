@@ -1,14 +1,21 @@
-import { useEffect, useRef, useState } from "react";
-import { Home as HomeIcon, X } from "lucide-react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { Bot, Home as HomeIcon, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import Home from "@/pages/Home";
-import Workspace from "@/pages/Workspace";
+import { engineFamily } from "@/lib/engineCaps";
 import { AppMenuBar } from "@/components/AppMenuBar";
 import { PreferencesDialog } from "@/components/PreferencesDialog";
+import { SchedulerDialog } from "@/components/SchedulerDialog";
+import { McpDialog } from "@/components/McpDialog";
+import { mcpStatus, onMcpStatus } from "@/lib/mcpApi";
+import { IconTip } from "@/components/ui/tooltip";
+import { onSchedulerRun } from "@/lib/schedulerApi";
+import { notify } from "@/lib/notify";
 import { ShortcutsDialog } from "@/components/ShortcutsDialog";
 import { CommandPalette } from "@/components/CommandPalette";
 import type { SavedConnection } from "@/types";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { Toaster } from "@/components/ui/sonner";
 import {
   WorkspaceActionsProvider,
   type WorkspaceActions,
@@ -38,6 +45,10 @@ import {
 import { cn } from "@/lib/utils";
 import { installDiagnosticsListeners, logError } from "@/lib/diagnostics";
 
+const Workspace = lazy(() => import("@/pages/Workspace"));
+const MongoWorkspace = lazy(() => import("@/components/mongo/MongoWorkspace"));
+const RedisWorkspace = lazy(() => import("@/components/redis/RedisWorkspace"));
+
 export default function App() {
   // Multi-connection: every open connection keeps its own mounted Workspace; one is in front.
   const [conns, setConns] = useState<SavedConnection[]>([]);
@@ -49,6 +60,42 @@ export default function App() {
   const workspaceActions = activeId ? (actionsById[activeId] ?? null) : null;
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [schedulerOpen, setSchedulerOpen] = useState(false);
+  const [mcpOpen, setMcpOpen] = useState(false);
+  const [mcpConnId, setMcpConnId] = useState<string | undefined>();
+  const [mcpIds, setMcpIds] = useState<string[]>([]);
+  const [savedConns, setSavedConns] = useState<SavedConnection[]>([]);
+
+  useEffect(() => {
+    if (!schedulerOpen && !mcpOpen) return;
+    invoke<SavedConnection[]>("list_connections")
+      .then(setSavedConns)
+      .catch(() => setSavedConns([]));
+  }, [schedulerOpen, mcpOpen]);
+
+  useEffect(() => {
+    mcpStatus().then((s) => setMcpIds(s.enabledConnectionIds)).catch(() => {});
+    const un = onMcpStatus((s) => setMcpIds(s.enabledConnectionIds));
+    return () => {
+      void un.then((f) => f()).catch(() => {});
+    };
+  }, []);
+
+  const openMcp = (id?: string) => {
+    setMcpConnId(id);
+    setMcpOpen(true);
+  };
+
+  useEffect(() => {
+    const un = onSchedulerRun((r) => {
+      if (r.status === "ok") notify.success(`Scheduled job finished: ${r.message}`);
+      else if (r.status === "error") notify.error(`Scheduled job failed: ${r.message}`);
+      else notify.info(`Scheduled job ${r.status}: ${r.message}`);
+    });
+    return () => {
+      void un.then((f) => f()).catch(() => {});
+    };
+  }, []);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [tool, setTool] = useState<ToolId | null>(null);
   const [tablesById, setTablesById] = useState<
@@ -197,6 +244,8 @@ export default function App() {
     tables: open ? (tablesById[open.id] ?? []) : [],
     openPrefs: () => setPrefsOpen(true),
     openShortcuts: () => setShortcutsOpen(true),
+    openScheduler: () => setSchedulerOpen(true),
+    openMcp: () => openMcp(open?.id),
     setTool: (id) => setTool(id),
     toggleTheme: () => {
       toggleTheme();
@@ -225,8 +274,11 @@ export default function App() {
           onNewWindow={() => void openNewWindow()}
           onPreferences={() => setPrefsOpen(true)}
           onShortcuts={() => setShortcutsOpen(true)}
+          onScheduler={() => setSchedulerOpen(true)}
+          onMcp={() => openMcp(open?.id)}
           onCommandPalette={() => setCommandPaletteOpen(true)}
           onTool={setTool}
+          engine={open?.engine}
         />
         {conns.length > 0 ? (
           <div className="flex h-8 shrink-0 items-end gap-0.5 overflow-x-auto border-b border-border bg-muted/30 px-2">
@@ -269,6 +321,15 @@ export default function App() {
                     >
                       {c.name}
                     </button>
+                    {mcpIds.includes(c.id) ? (
+                      <IconTip label="MCP is sharing this connection read-only">
+                        <Bot
+                          className="size-3.5 text-primary"
+                          data-testid={`mcp-indicator-${c.id}`}
+                          aria-label="MCP is sharing this connection read-only"
+                        />
+                      </IconTip>
+                    ) : null}
                     <button
                       type="button"
                       title="Disconnect"
@@ -289,6 +350,9 @@ export default function App() {
                   >
                     Close others
                   </ContextMenuItem>
+                  <ContextMenuItem onSelect={() => openMcp(c.id)}>
+                    MCP settings…
+                  </ContextMenuItem>
                   <ContextMenuSeparator />
                   <ContextMenuItem onSelect={() => void closeAllConns()}>
                     Close all
@@ -299,26 +363,51 @@ export default function App() {
           </div>
         ) : null}
         <div className="relative min-h-0 flex-1">
+          <Suspense fallback={null}>
           {conns.map((c) => (
             <div
               key={c.id}
               className={cn("h-full", activeId === c.id ? "block" : "hidden")}
             >
-              <Workspace
-                connection={c}
-                visible={activeId === c.id}
-                onBack={() => void closeConn(c.id)}
-                onActionsReady={(a) =>
-                  setActionsById((prev) => ({ ...prev, [c.id]: a }))
-                }
-                onSchemaTables={(tables) =>
-                  setTablesById((prev) => ({ ...prev, [c.id]: tables }))
-                }
-                onOpenTool={setTool}
-              />
+              {engineFamily(c.engine) === "document" ? (
+                <MongoWorkspace
+                  connection={c}
+                  visible={activeId === c.id}
+                  onBack={() => void closeConn(c.id)}
+                  onActionsReady={(a) =>
+                    setActionsById((prev) => ({ ...prev, [c.id]: a }))
+                  }
+                  onCollections={(names) =>
+                    setTablesById((prev) => ({ ...prev, [c.id]: names }))
+                  }
+                />
+              ) : engineFamily(c.engine) === "keyvalue" ? (
+                <RedisWorkspace
+                  connection={c}
+                  visible={activeId === c.id}
+                  onBack={() => void closeConn(c.id)}
+                  onActionsReady={(a) =>
+                    setActionsById((prev) => ({ ...prev, [c.id]: a }))
+                  }
+                />
+              ) : (
+                <Workspace
+                  connection={c}
+                  visible={activeId === c.id}
+                  onBack={() => void closeConn(c.id)}
+                  onActionsReady={(a) =>
+                    setActionsById((prev) => ({ ...prev, [c.id]: a }))
+                  }
+                  onSchemaTables={(tables) =>
+                    setTablesById((prev) => ({ ...prev, [c.id]: tables }))
+                  }
+                  onOpenTool={setTool}
+                />
+              )}
             </div>
           ))}
-          {activeId === null ? <Home onOpen={onOpen} /> : null}
+          </Suspense>
+          {activeId === null ? <Home onOpen={onOpen} mcpConnectionIds={mcpIds} /> : null}
         </div>
       </div>
       <ToolsHost
@@ -327,6 +416,18 @@ export default function App() {
         onClose={() => setTool(null)}
       />
       <PreferencesDialog open={prefsOpen} onClose={() => setPrefsOpen(false)} />
+      <SchedulerDialog
+        open={schedulerOpen}
+        onClose={() => setSchedulerOpen(false)}
+        connections={savedConns}
+        defaultConnectionId={open?.id}
+      />
+      <McpDialog
+        open={mcpOpen}
+        onClose={() => setMcpOpen(false)}
+        connections={savedConns}
+        initialConnectionId={mcpConnId}
+      />
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <CommandPalette
         open={commandPaletteOpen}
@@ -334,6 +435,7 @@ export default function App() {
         ctx={commandCtx}
       />
       </WorkspaceActionsProvider>
+      <Toaster />
     </TooltipProvider>
   );
 }

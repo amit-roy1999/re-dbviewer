@@ -1,6 +1,6 @@
 # re-dbviewer
 
-**A fast, low-resource SQL workbench** for SQLite, PostgreSQL, MySQL, MariaDB, and SQL Server — built with Tauri 2 + React.
+**A fast, low-resource database workbench** for SQLite, PostgreSQL, MySQL, MariaDB, SQL Server, DuckDB, ClickHouse, MongoDB, and Redis — built with Tauri 2 + React.
 
 Browse schema, edit data, write SQL, explore relationships, and chart results without a heavy IDE.
 
@@ -24,11 +24,25 @@ Browse schema, edit data, write SQL, explore relationships, and chart results wi
 
 Prebuilt installers for **Linux**, **Windows**, and **macOS** are published on every `v*` tag via [GitHub Actions](.github/workflows/release.yml) (free CI builds — no paid signing required to try the app).
 
+### Linux: one line
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/amit-roy1999/re-dbviewer/main/install.sh | sh
+```
+
+It detects your distro and installs the prebuilt release as a **native package** — Arch/Manjaro/Omarchy (pacman), Debian/Ubuntu/Mint (apt), Fedora/RHEL (dnf), openSUSE (zypper) — so it shows up in your package manager and is removed there. Any other distro gets the portable AppImage under `~/.local` with a launcher entry. x86_64 only. Remove it again with:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/amit-roy1999/re-dbviewer/main/install.sh | sh -s -- --uninstall
+```
+
+Options: `--version X.Y.Z`, `--appimage`, `--dry-run`, `--purge-data` (with `--uninstall`). Downloads are verified against the release's `SHA256SUMS`.
+
 ### Get the latest build
 
 | Platform | What to download |
 |----------|------------------|
-| **Linux** | `.AppImage` (chmod +x, then run) or `.deb` |
+| **Linux** | the one-liner above, or `.AppImage` (chmod +x, then run) / `.deb` / `.rpm` |
 | **Windows** | NSIS setup (`.exe`) or `.msi` |
 | **macOS** | `.dmg` |
 
@@ -43,7 +57,7 @@ Open the release page, expand **Assets**, and pick the file for your OS. First l
 npm ci
 npm run tauri build
 # Linux example:
-npm run tauri build -- --bundles appimage,deb
+npm run tauri build -- --bundles appimage,deb,rpm
 ```
 
 </details>
@@ -64,9 +78,9 @@ Quick tour (home → data grid → relation builder → Visualize Data → Visua
 |--------------------|-----------|
 | ![Table with filters](docs/media/06-filtered-data.png) | ![JSON result view](docs/media/07-json-view.png) |
 
-| Visual Query Builder |
-|----------------------|
-| ![Visual Query Builder](docs/media/03-visual-query-builder.png) |
+| Visual Query Builder | MCP server (read-only AI access) |
+|----------------------|--------------------------------|
+| ![Visual Query Builder](docs/media/03-visual-query-builder.png) | ![MCP server settings](docs/media/08-mcp-server.png) |
 
 Refresh stills/GIF: `npx playwright test e2e/demo-media.spec.ts` then rebuild `docs/media/demo-tour.gif` if needed.
 
@@ -74,10 +88,15 @@ Refresh stills/GIF: `npx playwright test e2e/demo-media.spec.ts` then rebuild `d
 
 ## Features
 
-- **Multi-engine** — SQLite · PostgreSQL · MySQL · MariaDB · SQL Server  
+- **Multi-engine** — SQLite · PostgreSQL · MySQL · MariaDB · SQL Server · DuckDB · ClickHouse · MongoDB · Redis  
+- **MongoDB workspace** — Compass-style filter / project / sort, Table & JSON views, document editor, mongosh console, aggregation pipeline builder with stage previews, schema sampling, indexes, validation, explain, import/export, server admin  
+- **Redis workspace** — key scan, string edit, and a redis-cli console  
 - **Workspace** — schema tree, paginated data grid, SQL editor, structure / relations  
+- **MCP server (read-only)** — opt-in per connection; lets Claude Code / Cursor / Claude Desktop read schema and up to 300 rows per call, no write tools  
 - **Relation query builder** — FK graph both directions, filters, open as SQL  
-- **Visualize Data** — query → Vega-Lite charts; Visual Query Builder for joins  
+- **Visual Query Builder** — table graph, custom / polymorphic relations, has / doesn't-have / count conditions, saved queries per connection  
+- **Visualize Data** — any SELECT → Vega-Lite charts with in-database group / aggregate / sort / top-N, PNG / SVG export  
+- **JSON cells** — parsed, auto-collapsed JSON view and a searchable cell viewer  
 - **Search Data** — find values across tables; command palette for actions  
 - **FK navigate & peek** — jump to or preview referenced rows from the grid  
 - **Admin & tools** — query monitor, EER, schema/data compare & sync, dump/restore, Excel export  
@@ -100,16 +119,27 @@ npm run tauri dev
 ```bash
 npm test              # Vitest
 npm run test:rust     # cargo test in src-tauri
-npm run test:e2e      # Playwright (mocked Tauri IPC)
+npm run test:e2e      # Playwright (mocked Tauri IPC) ; e2e uses 4 workers locally, override with --workers=N
 npm run test:all
 ```
 
-### Local MySQL (Docker)
+Optional: `PW_GPU=1 npm run test:e2e` renders Chromium on the NVIDIA GPU (local only, ignored in CI; needs the NVIDIA EGL driver). Off by default because it used ~40% more CPU than the default headless shell on the light e2e specs.
+
+### Local test databases (Docker)
+
+MySQL, PostgreSQL, MongoDB and Redis with configurable fake data live in the companion project **`re-dbviewer-seeds`** (kept next to this repo):
 
 ```bash
-docker compose up -d
-# mysql://root:redev@127.0.0.1:3306/re_dbviewer
+cd ../re-dbviewer-seeds
+bin/start.sh          # start all four
+bin/seed.sh --size medium
+# mysql://root:redev@127.0.0.1:3306/app_demo
+# postgresql://postgres:redev@127.0.0.1:5432/app_demo
+# mongodb://root:redev@127.0.0.1:27017/app_demo?authSource=admin
+# redis://default:redev@127.0.0.1:6379/0
 ```
+
+Set `REDBV_MONGO_URL` to run the live MongoDB integration tests (`src-tauri/tests/mongo_it.rs`) and `REDBV_REDIS_URL` for `src-tauri/tests/redis_it.rs` (e.g. `redis://default:redev@127.0.0.1:6379/0`).
 
 ---
 
@@ -118,6 +148,7 @@ docker compose up -d
 | Doc | Description |
 |-----|-------------|
 | [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | Features, workspace, admin, tools |
+| [docs/RELEASE_NOTES_v0.2.0.md](docs/RELEASE_NOTES_v0.2.0.md) | v0.2.0 release notes |
 | [docs/RELEASE_NOTES_v0.1.0.md](docs/RELEASE_NOTES_v0.1.0.md) | v0.1.0 release notes |
 | [docs/README.md](docs/README.md) | Doc index |
 | [GOALS.md](GOALS.md) | Product goals |

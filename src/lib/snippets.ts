@@ -3,6 +3,8 @@ export type Snippet = {
   title: string;
   body: string;
   builtin?: boolean;
+  /** Completion trigger word (editor popup); defaults to the title for user snippets. */
+  trigger?: string;
 };
 
 const BUILTINS: Snippet[] = [
@@ -25,6 +27,27 @@ const BUILTINS: Snippet[] = [
     builtin: true,
   },
 ];
+
+/** Builtins offered only as editor completions (CodeMirror snippet fields: `${name}` / `${1:name}`). */
+export const TRIGGER_BUILTINS: Snippet[] = [
+  { id: "t-sel", trigger: "sel", title: "SELECT", builtin: true, body: "SELECT ${columns}\nFROM ${table}\nLIMIT 100;" },
+  { id: "t-selw", trigger: "selw", title: "SELECT … WHERE", builtin: true, body: "SELECT ${columns}\nFROM ${table}\nWHERE ${condition}\nLIMIT 100;" },
+  { id: "t-ins", trigger: "ins", title: "INSERT", builtin: true, body: "INSERT INTO ${table} (${columns})\nVALUES (${values});" },
+  { id: "t-upd", trigger: "upd", title: "UPDATE", builtin: true, body: "UPDATE ${table}\nSET ${column} = ${value}\nWHERE ${condition};" },
+  { id: "t-del", trigger: "del", title: "DELETE", builtin: true, body: "DELETE FROM ${table}\nWHERE ${condition};" },
+  { id: "t-cte", trigger: "cte", title: "WITH (CTE)", builtin: true, body: "WITH ${name} AS (\n  SELECT ${columns}\n  FROM ${table}\n)\nSELECT *\nFROM ${name};" },
+  { id: "t-join", trigger: "join", title: "JOIN … ON", builtin: true, body: "JOIN ${table} ${alias} ON ${alias}.${column} = ${other}.${column}" },
+  { id: "t-cnt", trigger: "cnt", title: "COUNT rows", builtin: true, body: "SELECT COUNT(*) AS n\nFROM ${table};" },
+];
+
+/** Builtin trigger snippets + user snippets (user trigger = `trigger` or lowercased single-word title). */
+export function triggerSnippets(connectionId: string): (Snippet & { trigger: string })[] {
+  const user = listSnippets(connectionId)
+    .filter((s) => !s.builtin)
+    .map((s) => ({ ...s, trigger: s.trigger || s.title.trim().toLowerCase().replace(/\s+/g, "_") }))
+    .filter((s) => s.trigger);
+  return [...(TRIGGER_BUILTINS as (Snippet & { trigger: string })[]), ...user];
+}
 
 function storageKey(connectionId: string) {
   return `re-dbviewer:snippets:${connectionId}`;

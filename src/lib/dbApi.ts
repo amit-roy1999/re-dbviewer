@@ -10,6 +10,12 @@ import type {
 export const runSql = (sql: string, connectionId?: string | null) =>
   invoke<QueryResult>("run_sql", { sql, connectionId: connectionId ?? null });
 
+export type SqlCheck = { message: string };
+
+/** Parse-only check, never executes. null = fine or skipped (busy, unsupported, multi-statement). */
+export const checkSql = (sql: string, connectionId?: string | null) =>
+  invoke<SqlCheck | null>("check_sql", { sql, connectionId: connectionId ?? null });
+
 export const runScript = (sql: string, connectionId?: string | null) =>
   invoke<number>("run_sql_script", { sql, connectionId: connectionId ?? null });
 
@@ -55,10 +61,14 @@ export function sqlLiteral(v: unknown, engine: string): string {
   if (v === null || v === undefined) return "NULL";
   if (typeof v === "number") return Number.isFinite(v) ? String(v) : "NULL";
   if (typeof v === "boolean")
-    return engine === "postgres" ? (v ? "TRUE" : "FALSE") : v ? "1" : "0";
+    return engine === "postgres" || engine === "duckdb" || engine === "clickhouse"
+      ? v ? "TRUE" : "FALSE"
+      : v ? "1" : "0";
   const s = typeof v === "string" ? v : JSON.stringify(v);
   const esc = s.split("'").join("''");
-  return `'${isMysql(engine) ? esc.split("\\").join("\\\\") : esc}'`;
+  const body = isMysql(engine) || engine === "clickhouse" ? esc.split("\\").join("\\\\") : esc;
+  // eslint-disable-next-line no-control-regex
+  return `${engine === "mssql" && /[^\u0000-\u007f]/.test(s) ? "N" : ""}'${body}'`;
 }
 
 export function tableRef(schema: string, name: string, engine: string) {

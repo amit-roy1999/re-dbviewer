@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-16"?>
+<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan" Version="1.5" Build="16.0.1000.6">
+  <BatchSequence>
+    <Batch>
+      <Statements>
+        <StmtSimple StatementText="SELECT status, COUNT(*) FROM dbo.orders GROUP BY status" StatementId="1" StatementCompId="1" StatementType="SELECT" StatementSubTreeCost="0.52" StatementEstRows="4" StatementOptmLevel="FULL">
+          <QueryPlan DegreeOfParallelism="2" CachedPlanSize="24" CompileTime="1" CompileCPU="1" CompileMemory="256">
+            <RelOp NodeId="0" PhysicalOp="Hash Match" LogicalOp="Aggregate" EstimateRows="4" EstimateIO="0" EstimateCPU="0.05" AvgRowSize="15" EstimatedTotalSubtreeCost="0.52" Parallel="0" EstimateRebinds="0" EstimateRewinds="0" EstimatedExecutionMode="Row">
+              <OutputList />
+              <RunTimeInformation>
+                <RunTimeCountersPerThread Thread="0" ActualRows="4" ActualRebinds="0" ActualRewinds="0" ActualExecutions="1" ActualElapsedms="131" ActualCPUms="128" />
+              </RunTimeInformation>
+              <Hash>
+                <RelOp NodeId="1" PhysicalOp="Clustered Index Scan" LogicalOp="Clustered Index Scan" EstimateRows="4000" EstimateIO="0.4" EstimateCPU="0.07" AvgRowSize="11" EstimatedTotalSubtreeCost="0.47" TableCardinality="5000" Parallel="1" EstimateRebinds="0" EstimateRewinds="0" EstimatedExecutionMode="Row">
+                  <OutputList />
+                  <RunTimeInformation>
+                    <RunTimeCountersPerThread Thread="2" ActualRows="2500" ActualRebinds="0" ActualRewinds="0" ActualEndOfScans="1" ActualExecutions="1" ActualElapsedms="118" ActualCPUms="110" />
+                    <RunTimeCountersPerThread Thread="1" ActualRows="2500" ActualRebinds="0" ActualRewinds="0" ActualEndOfScans="1" ActualExecutions="1" ActualElapsedms="120" ActualCPUms="112" />
+                    <RunTimeCountersPerThread Thread="0" ActualRows="0" ActualRebinds="0" ActualRewinds="0" ActualEndOfScans="0" ActualExecutions="0" />
+                  </RunTimeInformation>
+                  <IndexScan Ordered="0" ForcedIndex="0" ForceScan="0" NoExpandHint="0" Storage="RowStore">
+                    <DefinedValues />
+                    <Object Database="[shop]" Schema="[dbo]" Table="[orders]" Index="[PK_orders]" IndexKind="Clustered" Storage="RowStore" />
+                  </IndexScan>
+                </RelOp>
+              </Hash>
+            </RelOp>
+          </QueryPlan>
+        </StmtSimple>
+      </Statements>
+    </Batch>
+  </BatchSequence>
+</ShowPlanXML>

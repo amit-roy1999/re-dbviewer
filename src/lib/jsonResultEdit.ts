@@ -1,3 +1,4 @@
+import { parseJsonCell } from "@/lib/jsonCell";
 import type { QueryResult } from "@/types";
 
 export type JsonCellEdit = {
@@ -34,7 +35,11 @@ export function rowsToJson(
     const obj: Record<string, unknown> = {};
     for (const c of cols) {
       const ov = cellOverride?.(rowIndex, c.name);
-      obj[c.name] = ov !== undefined ? ov : (row[c.index] ?? null);
+      if (ov !== undefined) obj[c.name] = ov;
+      else {
+        const v = row[c.index] ?? null;
+        obj[c.name] = parseJsonCell(v) ?? v;
+      }
     }
     return obj;
   });

@@ -7,7 +7,7 @@ test("restricted: Import / Duplicate / Edit table disabled", async ({
   await openRestrictedWorkspace(page);
   await openTableMenu(page, "users");
 
-  const importItem = page.getByRole("menuitem", { name: "Import from File…" });
+  const importItem = page.getByRole("menuitem", { name: "Import data…" });
   await expect(importItem).toBeDisabled();
 
   const edit = page.getByRole("menuitem", { name: "Edit table" });

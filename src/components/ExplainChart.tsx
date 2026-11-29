@@ -19,7 +19,7 @@ export function ExplainChart({ steps, accent = "#0f766e" }: Props) {
 
   return (
     <div className="px-3 py-3">
-      <p className="mb-2 text-[11px] text-muted-foreground">
+      <p className="mb-2 text-xs text-muted-foreground">
         Plan steps by {metric} (top {steps.length})
       </p>
       <ul className="flex flex-col gap-2.5">
@@ -32,7 +32,7 @@ export function ExplainChart({ steps, accent = "#0f766e" }: Props) {
             >
               <div className="min-w-0">
                 <div
-                  className="mb-0.5 truncate font-mono text-[11px] text-foreground"
+                  className="mb-0.5 truncate font-mono text-xs text-foreground"
                   title={s.label}
                 >
                   {s.label}
@@ -48,7 +48,7 @@ export function ExplainChart({ steps, accent = "#0f766e" }: Props) {
                   />
                 </div>
               </div>
-              <span className="text-right font-mono text-[11px] tabular-nums text-muted-foreground">
+              <span className="text-right font-mono text-xs tabular-nums text-muted-foreground">
                 {Number.isInteger(s.value) ? s.value : s.value.toFixed(2)}
               </span>
             </li>

@@ -1,3 +1,5 @@
+import { notify } from "@/lib/notify";
+import { NativeSelect } from "@/components/ui/native-select";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { SavedConnection } from "@/types";
@@ -8,10 +10,12 @@ import {
   listSchema,
   type TableEntry,
 } from "@/lib/dbApi";
-import { migrateTables } from "@/lib/migrate";
+import { migrateTables, migrationPercent, type MigrateProgress } from "@/lib/migrate";
+import { Progress } from "@/components/ui/progress";
 import { defaultTypeMap, type TypeRule } from "@/lib/typeMap";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { engineCaps } from "@/lib/engineCaps";
 
 const sel =
   "h-7 rounded-lg border border-input bg-transparent px-2 text-xs dark:bg-input/30 dark:[color-scheme:dark]";
@@ -29,7 +33,7 @@ export function MigrationWizard({ connection }: { connection: SavedConnection })
   const [log, setLog] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState("");
+  const [progress, setProgress] = useState<MigrateProgress | null>(null);
   const [rules, setRules] = useState<TypeRule[]>([]);
   const cancel = useRef(false);
 
@@ -80,7 +84,7 @@ export function MigrationWizard({ connection }: { connection: SavedConnection })
     setBusy(true);
     setError("");
     setLog([]);
-    setProgress("");
+    setProgress(null);
     const closers: (() => Promise<void>)[] = [];
     try {
       closers.push(await ensureOpen(sourceId, connection.id));
@@ -103,30 +107,33 @@ export function MigrationWizard({ connection }: { connection: SavedConnection })
         setProgress,
       );
       setLog((p) => [...p, `Done: ${res.tables} tables, ${res.rows} rows.`]);
+      notify.success(`Migrated ${res.tables} tables, ${res.rows} rows`);
     } catch (e) {
       setError(String(e));
+      notify.error(String(e));
     } finally {
       for (const c of closers.reverse()) await c();
       setBusy(false);
+      setProgress(null);
     }
   }
 
-  const connSelect = (v: string, set: (s: string) => void, blank: string) => (
-    <select className={sel} value={v} onChange={(e) => { set(e.target.value); setTables([]); }}>
+  const connSelect = (v: string, set: (s: string) => void, blank: string, isTarget = false) => (
+    <NativeSelect className={sel} value={v} onChange={(e) => { set(e.target.value); setTables([]); }}>
       <option value="">{blank}</option>
-      {saved.map((c) => (
+      {saved.filter((c) => !isTarget || engineCaps(c.engine).migrationTarget).map((c) => (
         <option key={c.id} value={c.id}>
           {c.name} ({c.engine})
         </option>
       ))}
-    </select>
+    </NativeSelect>
   );
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-3 text-xs">
         <span>Source</span> {connSelect(sourceId, setSourceId, "Pick source…")}
-        <span>→ Target</span> {connSelect(targetId, setTargetId, "Pick target…")}
+        <span>→ Target</span> {connSelect(targetId, setTargetId, "Pick target…", true)}
         <Button size="sm" variant="outline" disabled={!source || busy} onClick={() => void loadTables()}>
           List tables
         </Button>
@@ -194,8 +201,13 @@ export function MigrationWizard({ connection }: { connection: SavedConnection })
           </Button>
         </details>
       ) : null}
-      {progress ? (
-        <div className="font-mono text-xs text-muted-foreground">{progress}</div>
+      {progress && busy ? (
+        <Progress
+          value={migrationPercent(progress)}
+          max={100}
+          label={progress.text}
+          detail={`${progress.tablesDone}/${progress.tablesTotal} tables`}
+        />
       ) : null}
       {error ? (
         <Alert variant="destructive">
@@ -257,7 +269,7 @@ export function MigrationWizard({ connection }: { connection: SavedConnection })
               Copy
             </Button>
           </div>
-          <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap font-mono text-[11px]">
+          <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap font-mono text-xs">
             {log.join("\n")}
           </pre>
         </div>

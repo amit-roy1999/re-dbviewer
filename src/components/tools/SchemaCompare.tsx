@@ -1,3 +1,4 @@
+import { NativeSelect } from "@/components/ui/native-select";
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
@@ -129,12 +130,12 @@ export function SchemaCompare({ connection }: { connection: SavedConnection }) {
   }
 
   const schemaSelect = (v: string, set: (s: string) => void, list: string[]) => (
-    <select className={sel} value={v} onChange={(e) => set(e.target.value)}>
+    <NativeSelect className={sel} value={v} onChange={(e) => set(e.target.value)}>
       <option value="">All</option>
       {list.map((s) => (
         <option key={s}>{s}</option>
       ))}
-    </select>
+    </NativeSelect>
   );
 
   return (
@@ -167,14 +168,14 @@ export function SchemaCompare({ connection }: { connection: SavedConnection }) {
           ) : null}
           {mode === "connection" ? (
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <select className={sel} value={connB} onChange={(e) => setConnB(e.target.value)}>
+              <NativeSelect className={sel} value={connB} onChange={(e) => setConnB(e.target.value)}>
                 <option value="">Pick…</option>
                 {saved.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name} ({c.engine})
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
               schema {schemaSelect(schemaB, setSchemaB, schemasB)}
             </div>
           ) : null}
@@ -218,7 +219,7 @@ export function SchemaCompare({ connection }: { connection: SavedConnection }) {
               {diffs.map((d, i) => (
                 <TableRow key={i}>
                   <TableCell>
-                    <Badge variant={d.kind.includes("type") || /^(index|fk)/.test(d.kind) ? "outline" : "secondary"} className="text-[10px]">
+                    <Badge variant={d.kind.includes("type") || /^(index|fk)/.test(d.kind) ? "outline" : "secondary"} className="text-xs">
                       {d.kind}
                     </Badge>
                   </TableCell>

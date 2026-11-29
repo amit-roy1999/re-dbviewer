@@ -92,7 +92,7 @@ export function CommandPalette({ open, onClose, ctx }: Props) {
           onChange={(e) => setQuery(e.target.value)}
           autoComplete="off"
         />
-        <p className="text-[10px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           Features, settings, and open-connection table names — not row data
           (use Search Data for that).
         </p>
@@ -104,7 +104,7 @@ export function CommandPalette({ open, onClose, ctx }: Props) {
           ) : (
             groups.map(([group, items]) => (
               <div key={group}>
-                <div className="sticky top-0 bg-muted/80 px-2 py-1 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+                <div className="sticky top-0 bg-muted/80 px-2 py-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                   {group}
                 </div>
                 <ul>
@@ -132,7 +132,7 @@ export function CommandPalette({ open, onClose, ctx }: Props) {
             ))
           )}
         </div>
-        <div className="flex gap-3 text-[10px] text-muted-foreground">
+        <div className="flex gap-3 text-xs text-muted-foreground">
           <span>↑↓ navigate</span>
           <span>Enter run</span>
           <span>Esc close</span>

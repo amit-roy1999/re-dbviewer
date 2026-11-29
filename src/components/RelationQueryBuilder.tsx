@@ -17,6 +17,9 @@ import {
   listSchema,
   shortName,
 } from "@/lib/dbApi";
+import { NativeSelect } from "@/components/ui/native-select";
+import { IconTip } from "@/components/ui/tooltip";
+import { notify } from "@/lib/notify";
 import { loadInboundFks } from "@/lib/relationInbound";
 import {
   addNeighbors,
@@ -373,9 +376,9 @@ export function RelationQueryBuilder({
   async function copySql() {
     try {
       await copyText(sql);
-      setMsg("SQL copied");
+      notify.success("SQL copied");
     } catch (e) {
-      setError(String(e));
+      notify.error(String(e));
     }
   }
 
@@ -394,7 +397,7 @@ export function RelationQueryBuilder({
               key={j}
               type="button"
               className={cn(
-                "h-7 px-2 font-mono text-[11px]",
+                "h-7 px-2 font-mono text-xs",
                 joinType === j
                   ? "bg-muted text-foreground"
                   : "text-muted-foreground hover:text-foreground",
@@ -439,7 +442,7 @@ export function RelationQueryBuilder({
             {primaryActionLabel}
           </Button>
         ) : null}
-        {onOpenSql ? (
+        {onOpenSql && !(onPrimaryAction && primaryActionLabel) ? (
           <Button
             size="sm"
             className="h-7"
@@ -450,7 +453,7 @@ export function RelationQueryBuilder({
             Open in query tab
           </Button>
         ) : null}
-        <span className="ml-auto text-[10px] text-muted-foreground">
+        <span className="ml-auto text-xs text-muted-foreground">
           Click a related table to include · Expand for nested joins
         </span>
       </div>
@@ -461,7 +464,7 @@ export function RelationQueryBuilder({
         </Alert>
       ) : null}
       {msg && !error ? (
-        <p className="px-3 py-1 text-[10px] text-muted-foreground">{msg}</p>
+        <p className="px-3 py-1 text-xs text-muted-foreground">{msg}</p>
       ) : null}
 
       {/* Graph + columns — only this region scrolls; filters stay visible below */}
@@ -527,7 +530,7 @@ export function RelationQueryBuilder({
                   <text
                     x={8}
                     y={18}
-                    className="fill-foreground font-mono text-[11px] font-semibold"
+                    className="fill-foreground font-mono text-xs font-semibold"
                   >
                     {n.name}
                     {n.isRoot ? " (root)" : ""}
@@ -537,17 +540,17 @@ export function RelationQueryBuilder({
                       key={c.name}
                       x={8}
                       y={36 + i * 14}
-                      className="fill-muted-foreground font-mono text-[10px]"
+                      className="fill-muted-foreground font-mono text-xs"
                     >
                       {c.isPk ? "🔑 " : ""}
                       {c.name}
                     </text>
                   ))}
                   {!n.isRoot ? (
-                    <foreignObject x={n.w - 56} y={4} width={52} height={22}>
+                    <foreignObject x={n.w - 68} y={4} width={64} height={22}>
                       <button
                         type="button"
-                        className="flex h-5 items-center gap-0.5 rounded px-1 text-[9px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                        className="flex h-5 items-center gap-0.5 rounded px-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
                         title="Expand relations"
                         onClick={(ev) => {
                           ev.stopPropagation();
@@ -579,14 +582,14 @@ export function RelationQueryBuilder({
 
         <div className="flex min-h-0 flex-col overflow-hidden">
           <div className="shrink-0 space-y-1.5 border-b border-border px-2 py-1.5">
-            <div className="text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+            <div className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
               Columns
             </div>
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-2 size-3 -translate-y-1/2 text-muted-foreground" />
               <Input
                 data-testid="relation-column-search"
-                className="h-7 pl-7 font-mono text-[11px]"
+                className="h-7 pl-7 font-mono text-xs"
                 placeholder="Search table.column…"
                 value={colQuery}
                 onChange={(e) => setColQuery(e.target.value)}
@@ -598,11 +601,11 @@ export function RelationQueryBuilder({
             className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5"
           >
             {!includedNodes.length ? (
-              <p className="px-1.5 py-2 text-[11px] text-muted-foreground">
+              <p className="px-1.5 py-2 text-xs text-muted-foreground">
                 Include tables on the graph to list columns.
               </p>
             ) : !columnRows.length ? (
-              <p className="px-1.5 py-2 text-[11px] text-muted-foreground">
+              <p className="px-1.5 py-2 text-xs text-muted-foreground">
                 No columns match “{colQuery}”.
               </p>
             ) : (
@@ -615,7 +618,7 @@ export function RelationQueryBuilder({
                         type="button"
                         title={row.label}
                         className={cn(
-                          "flex w-full items-center gap-1.5 rounded px-1.5 py-0.5 text-left font-mono text-[11px] hover:bg-muted/80",
+                          "flex w-full items-center gap-1.5 rounded px-1.5 py-0.5 text-left font-mono text-xs hover:bg-muted/80",
                           on && "bg-muted",
                         )}
                         onClick={() => toggleColumn(row.nodeId, row.column)}
@@ -648,7 +651,7 @@ export function RelationQueryBuilder({
           className="flex min-h-0 shrink-0 flex-col"
         >
           <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1">
-            <span className="text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+            <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
               Filters
             </span>
             <Button
@@ -669,7 +672,7 @@ export function RelationQueryBuilder({
           </div>
           <div className="max-h-28 space-y-1.5 overflow-y-auto px-2 py-2">
             {!filters.length ? (
-              <p className="px-1 text-[11px] text-muted-foreground">
+              <p className="px-1 text-xs text-muted-foreground">
                 Optional WHERE conditions on included tables.
               </p>
             ) : (
@@ -686,8 +689,8 @@ export function RelationQueryBuilder({
                     className="flex flex-wrap items-center gap-1.5"
                   >
                     {i > 0 ? (
-                      <select
-                        className="h-7 rounded-md border border-border bg-background px-1.5 font-mono text-[10px]"
+                      <NativeSelect
+                        className="h-7 rounded-md border border-border bg-background px-1.5 font-mono text-xs"
                         value={f.join ?? "and"}
                         onChange={(e) =>
                           patchFilter(f.id, {
@@ -697,14 +700,14 @@ export function RelationQueryBuilder({
                       >
                         <option value="and">AND</option>
                         <option value="or">OR</option>
-                      </select>
+                      </NativeSelect>
                     ) : (
-                      <span className="w-10 text-center text-[10px] text-muted-foreground">
+                      <span className="w-10 text-center text-xs text-muted-foreground">
                         WHERE
                       </span>
                     )}
-                    <select
-                      className="h-7 max-w-[7rem] rounded-md border border-border bg-background px-1.5 font-mono text-[10px]"
+                    <NativeSelect
+                      className="h-7 max-w-[7rem] rounded-md border border-border bg-background px-1.5 font-mono text-xs"
                       value={f.nodeId}
                       onChange={(e) => {
                         const nodeId = e.target.value;
@@ -716,9 +719,9 @@ export function RelationQueryBuilder({
                           {n.name}
                         </option>
                       ))}
-                    </select>
-                    <select
-                      className="h-7 max-w-[8rem] rounded-md border border-border bg-background px-1.5 font-mono text-[10px]"
+                    </NativeSelect>
+                    <NativeSelect
+                      className="h-7 max-w-[8rem] rounded-md border border-border bg-background px-1.5 font-mono text-xs"
                       value={f.column}
                       onChange={(e) =>
                         patchFilter(f.id, { column: e.target.value })
@@ -730,9 +733,9 @@ export function RelationQueryBuilder({
                           {c.name}
                         </option>
                       ))}
-                    </select>
-                    <select
-                      className="h-7 rounded-md border border-border bg-background px-1.5 font-mono text-[10px]"
+                    </NativeSelect>
+                    <NativeSelect
+                      className="h-7 rounded-md border border-border bg-background px-1.5 font-mono text-xs"
                       value={f.op}
                       onChange={(e) =>
                         patchFilter(f.id, { op: e.target.value as FilterOp })
@@ -743,10 +746,10 @@ export function RelationQueryBuilder({
                           {o.label}
                         </option>
                       ))}
-                    </select>
+                    </NativeSelect>
                     {needsValue ? (
                       <Input
-                        className="h-7 max-w-[9rem] font-mono text-[11px]"
+                        className="h-7 max-w-[9rem] font-mono text-xs"
                         value={f.value ?? ""}
                         placeholder="value"
                         onChange={(e) =>
@@ -754,16 +757,18 @@ export function RelationQueryBuilder({
                         }
                       />
                     ) : null}
-                    <Button
-                      size="icon-xs"
-                      variant="ghost"
-                      title="Remove filter"
-                      onClick={() =>
-                        setFilters((prev) => prev.filter((x) => x.id !== f.id))
-                      }
-                    >
-                      <Trash2 className="size-3" />
-                    </Button>
+                    <IconTip label="Remove filter">
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label="Remove filter"
+                        onClick={() =>
+                          setFilters((prev) => prev.filter((x) => x.id !== f.id))
+                        }
+                      >
+                        <Trash2 className="size-3" />
+                      </Button>
+                    </IconTip>
                   </div>
                 );
               })
@@ -772,12 +777,12 @@ export function RelationQueryBuilder({
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col border-t border-border">
-          <div className="shrink-0 border-b border-border px-3 py-1 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+          <div className="shrink-0 border-b border-border px-3 py-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
             SQL preview
           </div>
           <pre
             data-testid="relation-sql-preview"
-            className="min-h-0 flex-1 overflow-auto bg-card/50 px-3 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap"
+            className="min-h-0 flex-1 overflow-auto bg-card/50 px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap"
           >
             {sql || "—"}
           </pre>

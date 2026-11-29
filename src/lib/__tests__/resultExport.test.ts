@@ -5,6 +5,7 @@ import {
   resultToInserts,
   resultToJson,
   resultToMarkdown,
+  resultToTsv,
   resultToXml,
 } from "@/lib/resultExport";
 import { sampleResult } from "./fixtures";
@@ -42,5 +43,19 @@ describe("resultExport", () => {
     expect(resultToHtml(sampleResult)).toContain("<th>id</th>");
     expect(resultToXml(sampleResult)).toMatch(/<\?xml/);
     expect(resultToXml(sampleResult)).toContain("<name>Ada</name>");
+  });
+});
+
+describe("resultToTsv", () => {
+  it("header, rows, null empty, whitespace flattened, no trailing newline", () => {
+    const out = resultToTsv({
+      columns: ["a", "b"],
+      rows: [
+        ["x\ty", null],
+        ["l1\nl2", 3],
+      ],
+      rowsAffected: null,
+    });
+    expect(out).toBe("a\tb\nx y\t\nl1 l2\t3");
   });
 });

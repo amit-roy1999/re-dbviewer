@@ -1,3 +1,5 @@
+import { notify } from "@/lib/notify";
+import { NativeSelect } from "@/components/ui/native-select";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -9,6 +11,10 @@ import {
   Play,
   Download,
   PanelTop,
+  ImageDown,
+  ClipboardCopy,
+  FileSpreadsheet,
+  RefreshCw,
 } from "lucide-react";
 import type { QueryResult, SavedConnection, TableDetails } from "@/types";
 import { useWorkspaceActions } from "@/lib/workspaceActions";
@@ -26,8 +32,22 @@ import {
   sqlWithLimit,
   VISUALIZE_FORMAT,
   VISUALIZE_VERSION,
-  type VisualizeFileV1,
+  type DataSource,
+  type VisualizeFile,
 } from "@/lib/visualizeFile";
+import {
+  binStatsSql,
+  buildAggSql,
+  finishAgg,
+  isAggregating,
+  niceWidth,
+  supportsAgg,
+} from "@/lib/visualizeAgg";
+import { isReadSql } from "@/lib/explainSql";
+import { listSavedQueries } from "@/lib/vqbApi";
+import { saveBytesFile, saveTextFile } from "@/lib/saveFile";
+import { ChartAggPanel } from "@/components/tools/ChartAggPanel";
+import { ChartOptionsPanel } from "@/components/tools/ChartOptionsPanel";
 import {
   buildVegaLiteSpec,
   CHART_HELP,
@@ -57,12 +77,21 @@ type Props = {
   embedded?: boolean;
   /** Called after requesting a workspace tab so the tools dialog can close. */
   onMovedToTab?: () => void;
+  /** Start from this SELECT (e.g. "Visualize result" on a query tab). */
+  initialSql?: string;
 };
+
+const csvCell = (v: unknown) => {
+  const t = v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
+  return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+};
+const REFRESH_CHOICES = [0, 10, 30, 60] as const;
 
 export function VisualizeData({
   connection,
   embedded = false,
   onMovedToTab,
+  initialSql,
 }: Props) {
   const actions = useWorkspaceActions();
   const engine = connection.engine;
@@ -88,6 +117,18 @@ export function VisualizeData({
     encoding: { x: null, y: null, color: null, size: null },
   });
   const chartHost = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<{ toImageURL(t: string, s?: number): Promise<string>; toSVG(): Promise<string> } | null>(null);
+  const [source, setSource] = useState<DataSource>(initialSql ? "sql" : "builder");
+  const [sqlText, setSqlText] = useState(initialSql ?? "");
+  const [savedVqb, setSavedVqb] = useState<{ id: string; name: string; sql: string }[]>([]);
+  const [baseSql, setBaseSql] = useState("");
+  const [aggValues, setAggValues] = useState<Record<string, unknown>[] | null>(null);
+  const [aggBusy, setAggBusy] = useState(false);
+  const [binWidth, setBinWidth] = useState<number | undefined>(undefined);
+  const [tick, setTick] = useState(0);
+  const [autoSec, setAutoSec] = useState<(typeof REFRESH_CHOICES)[number]>(0);
+
+  const aggOn = isAggregating(chart.agg) && supportsAgg(chart.mark);
 
   const values = useMemo(
     () =>
@@ -97,9 +138,10 @@ export function VisualizeData({
     [result],
   );
 
+  const chartValues = aggOn ? (aggValues ?? []) : values;
   const vlSpec = useMemo(
-    () => (result ? buildVegaLiteSpec(chart, values) : null),
-    [chart, values, result],
+    () => (result ? buildVegaLiteSpec(chart, chartValues, { binWidth }) : null),
+    [chart, chartValues, result, binWidth],
   );
 
   const tablesInSchema = useMemo(
@@ -234,6 +276,7 @@ export function VisualizeData({
         }
         view?.finalize?.();
         view = res.view;
+        viewRef.current = res.view as never;
       });
     };
 
@@ -255,17 +298,71 @@ export function VisualizeData({
       ro.disconnect();
       themeObs.disconnect();
       view?.finalize?.();
+      viewRef.current = null;
       el.innerHTML = "";
     };
   }, [vlSpec, step, values]);
+
+  // Saved visual queries are a data source (their SQL snapshot runs as-is).
+  useEffect(() => {
+    let off = false;
+    listSavedQueries(connectionId)
+      .then((l) => !off && setSavedVqb(l.items.filter((q) => q.sqlSnapshot).map((q) => ({ id: q.id, name: q.name, sql: q.sqlSnapshot }))))
+      .catch(() => {});
+    return () => { off = true; };
+  }, [connectionId]);
+
+  // Aggregated chart data: runs in the database over the whole base query.
+  useEffect(() => {
+    if (step !== "preview" || !aggOn || !baseSql || !result) {
+      setAggValues(null);
+      return;
+    }
+    const agg = chart.agg!;
+    const f = chart.encoding;
+    let off = false;
+    const t = setTimeout(() => {
+      void (async () => {
+        setAggBusy(true);
+        setError("");
+        try {
+          let opts: { binMin?: number; binWidth?: number } = {};
+          if (agg.xBucket === "bin") {
+            const dim = chart.mark === "arc" ? f.color || f.x : f.x;
+            if (!dim) { if (!off) setAggValues(null); return; }
+            const st = await invoke<QueryResult>("run_sql", { sql: binStatsSql(baseSql, engine, dim), connectionId });
+            const lo = Number(st.rows[0]?.[0]);
+            const hi = Number(st.rows[0]?.[1]);
+            if (!Number.isFinite(lo) || !Number.isFinite(hi)) throw new Error("Histogram needs a numeric X column");
+            const w = niceWidth((hi - lo) / agg.binCount);
+            opts = { binMin: Math.floor(lo / w) * w, binWidth: w };
+          }
+          const sql = buildAggSql(baseSql, engine, chart.mark, f, agg, { ...opts, series2: chart.options?.series2 });
+          if (!sql) { if (!off) { setAggValues(null); setMsg("Pick an X column (and a Y column for Sum / Avg / Min / Max)."); } return; }
+          const res = await invoke<QueryResult>("run_sql", { sql, connectionId });
+          if (off) return;
+          setBinWidth(opts.binWidth);
+          setAggValues(finishAgg(rowsFromResult(res.columns, res.rows), chart.mark, f, agg));
+          setMsg(`${res.rows.length} group(s)${res.rows.length >= 5000 ? " (capped at 5000)" : ""}`);
+        } catch (e) {
+          if (!off) { setAggValues(null); setError(String(e)); }
+        } finally {
+          if (!off) setAggBusy(false);
+        }
+      })();
+    }, 250);
+    return () => { off = true; clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, aggOn, baseSql, result, chart.mark, chart.encoding, chart.agg, chart.options?.series2, tick, engine, connectionId]);
 
   const onModelChange = useCallback((m: RelationQueryModel) => {
     setModel(m);
   }, []);
 
-  async function runQuery(sqlOverride?: string) {
+  async function runQuery(sqlOverride?: string, keepStep = false) {
     const base =
       sqlOverride ??
+      (source === "sql" ? sqlText : undefined) ??
       model?.sql ??
       (model
         ? buildRelationSelect({
@@ -277,19 +374,28 @@ export function VisualizeData({
           })
         : "");
     if (!base.trim()) {
-      setError("Build a query first (include tables / columns).");
+      setError(source === "sql" ? "Type a SELECT query first." : "Build a query first (include tables / columns).");
+      return;
+    }
+    if (!isReadSql(base)) {
+      setError("Only SELECT / WITH queries can be charted.");
       return;
     }
     setBusy(true);
     setError("");
     setMsg("");
     try {
-      const sql = sqlWithLimit(base, engine, limit);
+      const sql = sqlWithLimit(
+        source === "sql" ? `SELECT * FROM (\n${base.trim().replace(/;+\s*$/, "")}\n) AS _rdbviz_src` : base,
+        engine,
+        limit,
+      );
       const res = await invoke<QueryResult>("run_sql", {
         sql,
         connectionId,
       });
       setResult(res);
+      setBaseSql(base.trim().replace(/;+\s*$/, ""));
       setChart((prev) => ({
         ...prev,
         encoding:
@@ -297,7 +403,7 @@ export function VisualizeData({
             ? prev.encoding
             : defaultEncoding(res.columns),
       }));
-      setStep("chart");
+      if (!keepStep) setStep("chart");
       setMsg(`${res.rows.length} row(s) loaded`);
     } catch (e) {
       setError(String(e));
@@ -307,7 +413,7 @@ export function VisualizeData({
   }
 
   async function saveRecipe() {
-    if (!model || !root) {
+    if (source === "builder" ? !model || !root : !sqlText.trim()) {
       setError("Nothing to save — run a query first.");
       return;
     }
@@ -316,18 +422,15 @@ export function VisualizeData({
       filters: [{ name: "re-dbviewer visualize", extensions: ["rdbviz.json", "json"] }],
     });
     if (!path) return;
-    const doc: VisualizeFileV1 = {
+    const doc: VisualizeFile = {
       format: VISUALIZE_FORMAT,
       version: VISUALIZE_VERSION,
-      connectionHint: { name: connection.name, engine },
-      query: {
-        root,
-        joinType: model.joinType,
-        selected: model.selected,
-        filters: model.filters,
-        graph: model.graph,
-        limit,
-      },
+      connectionHint: { name: connection.name, engine, id: connectionId },
+      source,
+      limit,
+      ...(source === "sql"
+        ? { sql: sqlText.trim() }
+        : { query: { root, joinType: model!.joinType, selected: model!.selected, filters: model!.filters, graph: model!.graph, limit } }),
       chart,
     };
     try {
@@ -336,8 +439,10 @@ export function VisualizeData({
         contents: serializeVisualizeFile(doc),
       });
       setMsg(`Saved ${path}`);
+      notify.success("Recipe saved");
     } catch (e) {
       setError(String(e));
+      notify.error(String(e));
     }
   }
 
@@ -357,8 +462,10 @@ export function VisualizeData({
         contents: `${JSON.stringify(vlSpec, null, 2)}\n`,
       });
       setMsg(`Exported Vega-Lite → ${path}`);
+      notify.success("Vega-Lite exported");
     } catch (e) {
       setError(String(e));
+      notify.error(String(e));
     }
   }
 
@@ -373,57 +480,142 @@ export function VisualizeData({
     try {
       const text = await invoke<string>("read_text_file", { path });
       const doc = parseVisualizeFile(text);
-      if (
-        doc.connectionHint.engine !== engine ||
-        doc.connectionHint.name !== connection.name
-      ) {
+      if (doc.connectionHint.engine !== engine) {
         setMsg(
           `File was saved for “${doc.connectionHint.name}” (${doc.connectionHint.engine}); using current connection “${connection.name}”.`,
         );
+      } else if (
+        (doc.connectionHint.id && doc.connectionHint.id !== connectionId) ||
+        (!doc.connectionHint.id && doc.connectionHint.name !== connection.name)
+      ) {
+        setMsg(`File was saved for “${doc.connectionHint.name}”; running on “${connection.name}”.`);
       }
-      setRoot(doc.query.root);
-      {
-        const parts = doc.query.root.split(".");
+      setLimit(doc.limit);
+      setChart(doc.chart);
+      setSource(doc.source);
+      let base: string;
+      if (doc.source === "sql") {
+        setSqlText(doc.sql!);
+        base = doc.sql!;
+      } else {
+        const q = doc.query!;
+        setRoot(q.root);
+        const parts = q.root.split(".");
         const schemaFromRoot =
           parts.length >= 2
             ? parts.slice(0, -1).join(".")
-            : schemaNames.find((n) => n === "main" || n === "dbo") ??
-              schemaNames[0] ??
-              "";
+            : schemaNames.find((n) => n === "main" || n === "dbo") ?? schemaNames[0] ?? "";
         if (schemaFromRoot) setSelectedSchema(schemaFromRoot);
+        setInitialModel({ graph: q.graph, selected: q.selected, filters: q.filters, joinType: q.joinType });
+        base = buildRelationSelect({ graph: q.graph, engine, joinType: q.joinType, selected: q.selected, filters: q.filters });
+        setModel({ sql: base, graph: q.graph, selected: q.selected, filters: q.filters, joinType: q.joinType });
       }
-      setLimit(doc.query.limit);
-      setChart(doc.chart);
-      setInitialModel({
-        graph: doc.query.graph,
-        selected: doc.query.selected,
-        filters: doc.query.filters,
-        joinType: doc.query.joinType,
-      });
-      const sql = buildRelationSelect({
-        graph: doc.query.graph,
-        engine,
-        joinType: doc.query.joinType,
-        selected: doc.query.selected,
-        filters: doc.query.filters,
-      });
       const res = await invoke<QueryResult>("run_sql", {
-        sql: sqlWithLimit(sql, engine, doc.query.limit),
+        sql: sqlWithLimit(
+          doc.source === "sql" ? `SELECT * FROM (\n${base.trim().replace(/;+\s*$/, "")}\n) AS _rdbviz_src` : base,
+          engine,
+          doc.limit,
+        ),
         connectionId,
       });
       setResult(res);
-      setModel({
-        sql,
-        graph: doc.query.graph,
-        selected: doc.query.selected,
-        filters: doc.query.filters,
-        joinType: doc.query.joinType,
-      });
+      setBaseSql(base.trim().replace(/;+\s*$/, ""));
       setStep("preview");
     } catch (e) {
       setError(String(e));
     } finally {
       setBusy(false);
+    }
+  }
+
+  /** Re-run the source query and the aggregate. */
+  async function refresh(keepStep = true) {
+    await runQuery(undefined, keepStep);
+    setTick((n) => n + 1);
+  }
+
+  // Auto refresh while the preview is open (paused when the window is hidden).
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
+  useEffect(() => {
+    if (!autoSec || step !== "preview") return;
+    const id = setInterval(() => {
+      if (!document.hidden) void refreshRef.current();
+    }, autoSec * 1000);
+    return () => clearInterval(id);
+  }, [autoSec, step]);
+
+  // "Visualize result": start from the given SELECT.
+  const startedRef = useRef(false);
+  useEffect(() => {
+    if (!initialSql || startedRef.current) return;
+    startedRef.current = true;
+    void runQuery(initialSql);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const chartBg = () => (chartHost.current ? getComputedStyle(chartHost.current).backgroundColor : "#ffffff");
+  async function pngBlob(): Promise<Blob> {
+    const view = viewRef.current;
+    if (!view) throw new Error("Open the Preview step with a chart first.");
+    const url = await view.toImageURL("png", 2);
+    const img = await new Promise<HTMLImageElement>((ok, bad) => {
+      const i = new Image();
+      i.onload = () => ok(i);
+      i.onerror = () => bad(new Error("Could not render the chart image"));
+      i.src = url;
+    });
+    const c = document.createElement("canvas");
+    c.width = img.width;
+    c.height = img.height;
+    const g = c.getContext("2d")!;
+    g.fillStyle = chartBg();
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(img, 0, 0);
+    return await new Promise<Blob>((ok, bad) => c.toBlob((b) => (b ? ok(b) : bad(new Error("PNG encode failed"))), "image/png"));
+  }
+  async function exportPng() {
+    try {
+      const blob = await pngBlob();
+      const path = await saveBytesFile({ defaultName: "chart.png", extensions: ["png"], bytes: await blob.arrayBuffer() });
+      if (path) notify.success("Chart saved as PNG");
+    } catch (e) {
+      setError(String(e));
+      notify.error(String(e));
+    }
+  }
+  async function exportSvg() {
+    try {
+      const view = viewRef.current;
+      if (!view) throw new Error("Open the Preview step with a chart first.");
+      let svg = await view.toSVG();
+      svg = svg.replace(/(<svg[^>]*>)/, `$1<rect width="100%" height="100%" fill="${chartBg()}"/>`);
+      const path = await saveTextFile({ defaultName: "chart.svg", extensions: ["svg"], contents: svg });
+      if (path) notify.success("Chart saved as SVG");
+    } catch (e) {
+      setError(String(e));
+      notify.error(String(e));
+    }
+  }
+  async function copyImage() {
+    try {
+      const blob = await pngBlob();
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      notify.success("Chart copied");
+    } catch (e) {
+      notify.error(`Could not copy the image: ${String(e)}`);
+    }
+  }
+  async function exportCsv() {
+    const rows = aggOn ? (aggValues ?? []) : values;
+    if (!rows.length) { notify.error("No data to export."); return; }
+    const cols = Object.keys(rows[0]);
+    const text = [cols.map(csvCell).join(","), ...rows.map((r) => cols.map((c) => csvCell(r[c])).join(","))].join("\n") + "\n";
+    try {
+      const path = await saveTextFile({ defaultName: "chart-data.csv", extensions: ["csv"], contents: text });
+      if (path) notify.success("Chart data saved as CSV");
+    } catch (e) {
+      notify.error(String(e));
     }
   }
 
@@ -539,15 +731,66 @@ export function VisualizeData({
         </Alert>
       ) : null}
       {msg && !error ? (
-        <p className="text-[10px] text-muted-foreground">{msg}</p>
+        <p className="text-xs text-muted-foreground">{msg}</p>
       ) : null}
 
       {step === "data" ? (
         <div className="flex h-full min-h-0 flex-1 flex-col gap-2 overflow-hidden">
-          <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs">
+          <div className="flex shrink-0 items-center gap-2 text-xs">
+            <span className="text-muted-foreground">Source</span>
+            <div className="flex rounded-md border border-border p-0.5">
+              {([["builder", "Table builder"], ["sql", "SQL query"]] as const).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  data-testid={`visualize-source-${id}`}
+                  className={cn("h-7 rounded-sm px-2 text-xs", source === id ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground")}
+                  onClick={() => setSource(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {source === "sql" ? (
+            <div className="flex min-h-0 flex-1 flex-col gap-2">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <label className="flex items-center gap-2">
+                  <span className="text-muted-foreground">From saved visual query</span>
+                  <NativeSelect
+                    data-testid="visualize-saved-vqb"
+                    className="h-8 min-w-[12rem] rounded-md border border-input bg-transparent px-2 text-xs"
+                    value=""
+                    onChange={(e) => {
+                      const q = savedVqb.find((x) => x.id === e.target.value);
+                      if (q) setSqlText(q.sql);
+                    }}
+                  >
+                    <option value="">{savedVqb.length ? "Choose…" : "None saved"}</option>
+                    {savedVqb.map((q) => <option key={q.id} value={q.id}>{q.name}</option>)}
+                  </NativeSelect>
+                </label>
+                <Button size="sm" className="h-8" data-testid="visualize-run-sql" disabled={busy || !sqlText.trim()} onClick={() => void runQuery()}>
+                  {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
+                  Run query
+                </Button>
+              </div>
+              <textarea
+                data-testid="visualize-sql"
+                aria-label="SQL query to chart"
+                spellCheck={false}
+                className="min-h-32 flex-1 resize-none rounded-md border border-input bg-transparent p-2 font-mono text-xs focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+                placeholder="SELECT region, SUM(total) AS total FROM orders GROUP BY region"
+                value={sqlText}
+                onChange={(e) => setSqlText(e.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">One SELECT / WITH statement. Use the Chart step to group and aggregate its result.</p>
+            </div>
+          ) : null}
+          <div className={cn("flex shrink-0 flex-wrap items-center gap-2 text-xs", source === "sql" && "hidden")}>
             <label className="flex min-w-0 flex-1 items-center gap-2 sm:flex-initial">
               <span className="shrink-0 text-muted-foreground">Schema</span>
-              <select
+              <NativeSelect
                 className="h-8 min-w-[8rem] flex-1 rounded-md border border-input bg-transparent px-2 text-xs"
                 value={selectedSchema}
                 onChange={(e) => setSelectedSchema(e.target.value)}
@@ -561,11 +804,11 @@ export function VisualizeData({
                     {name}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </label>
             <label className="flex min-w-0 flex-1 items-center gap-2">
               <span className="shrink-0 text-muted-foreground">Table</span>
-              <select
+              <NativeSelect
                 className="h-8 min-w-0 flex-1 rounded-md border border-input bg-transparent px-2 text-xs"
                 value={root}
                 onChange={(e) => setRoot(e.target.value)}
@@ -581,7 +824,7 @@ export function VisualizeData({
                     {t.kind === "view" ? " (view)" : ""}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </label>
             <Button
               size="sm"
@@ -597,7 +840,7 @@ export function VisualizeData({
               Run query
             </Button>
           </div>
-          {details && root ? (
+          {source === "sql" ? null : details && root ? (
             <div className="min-h-0 flex-1 overflow-hidden rounded-md border border-border">
               <RelationQueryBuilder
                 key={`${root}-${initialModel ? "load" : "new"}`}
@@ -606,8 +849,6 @@ export function VisualizeData({
                 connectionId={connectionId}
                 details={details}
                 onModelChange={onModelChange}
-                primaryActionLabel="Run query"
-                onPrimaryAction={(sql) => void runQuery(sql)}
                 initialModel={initialModel}
                 autoIncludeNeighbors
               />
@@ -629,7 +870,7 @@ export function VisualizeData({
           ) : (
             <>
               <div>
-                <div className="mb-1 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+                <div className="mb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                   Chart type
                 </div>
                 <div className="flex flex-wrap gap-1">
@@ -645,7 +886,7 @@ export function VisualizeData({
                   ))}
                 </div>
                 <p
-                  className="mt-2 rounded-md border border-border bg-muted/40 px-2 py-1.5 text-[11px] leading-snug text-muted-foreground"
+                  className="mt-2 rounded-md border border-border bg-muted/40 px-2 py-1.5 text-xs leading-snug text-muted-foreground"
                   data-testid="visualize-chart-help"
                 >
                   {CHART_HELP[chart.mark]}
@@ -690,6 +931,9 @@ export function VisualizeData({
                 />
               </div>
 
+              <ChartAggPanel chart={chart} onChange={setChart} />
+              <ChartOptionsPanel chart={chart} columns={result.columns} onChange={setChart} />
+
               <Button
                 size="sm"
                 className="self-start"
@@ -705,17 +949,43 @@ export function VisualizeData({
 
       {step === "preview" ? (
         <div className="flex min-h-0 flex-1 flex-col gap-2">
-          <div className="flex gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               size="sm"
               variant="outline"
-              disabled={busy}
-              onClick={() => void runQuery()}
+              disabled={busy || aggBusy}
+              data-testid="visualize-refresh"
+              onClick={() => void refresh()}
             >
+              {busy || aggBusy ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
               Refresh data
             </Button>
+            <label className="flex items-center gap-1 text-xs text-muted-foreground">
+              Auto
+              <NativeSelect
+                data-testid="visualize-auto-refresh"
+                className="h-8 rounded-md border border-input bg-transparent px-2 text-xs"
+                value={autoSec}
+                onChange={(e) => setAutoSec(Number(e.target.value) as (typeof REFRESH_CHOICES)[number])}
+              >
+                {REFRESH_CHOICES.map((n) => <option key={n} value={n}>{n ? `${n}s` : "off"}</option>)}
+              </NativeSelect>
+            </label>
             <Button size="sm" variant="outline" onClick={() => setStep("chart")}>
               Edit mapping
+            </Button>
+            <span className="mx-1 w-px self-stretch bg-border" />
+            <Button size="sm" variant="outline" data-testid="visualize-export-png" disabled={chart.mark === "table" || !vlSpec} onClick={() => void exportPng()}>
+              <ImageDown className="size-3.5" />PNG
+            </Button>
+            <Button size="sm" variant="outline" data-testid="visualize-export-svg" disabled={chart.mark === "table" || !vlSpec} onClick={() => void exportSvg()}>
+              <ImageDown className="size-3.5" />SVG
+            </Button>
+            <Button size="sm" variant="outline" data-testid="visualize-copy-image" disabled={chart.mark === "table" || !vlSpec} onClick={() => void copyImage()}>
+              <ClipboardCopy className="size-3.5" />Copy image
+            </Button>
+            <Button size="sm" variant="outline" data-testid="visualize-export-csv" disabled={!result} onClick={() => void exportCsv()}>
+              <FileSpreadsheet className="size-3.5" />CSV
             </Button>
           </div>
           {!result ? (

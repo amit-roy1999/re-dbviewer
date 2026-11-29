@@ -24,12 +24,18 @@ export function resultToXlsxBuffer(result: QueryResult, sheetName = "Sheet1"): A
   return XLSX.write(wb, { bookType: "xlsx", type: "array" }) as ArrayBuffer;
 }
 
-/** Parse first sheet of an .xlsx / .xls ArrayBuffer into a QueryResult. */
-export function queryResultFromXlsx(buf: ArrayBuffer): QueryResult {
+/** Sheet names of an .xlsx / .xls ArrayBuffer, in workbook order. */
+export function listSheets(buf: ArrayBuffer): string[] {
+  return XLSX.read(buf, { type: "array", bookSheets: true }).SheetNames;
+}
+
+/** Parse one sheet (default: the first) of an .xlsx / .xls ArrayBuffer into a QueryResult. */
+export function queryResultFromXlsx(buf: ArrayBuffer, sheetName?: string): QueryResult {
   const wb = XLSX.read(buf, { type: "array" });
-  const name = wb.SheetNames[0];
+  const name = sheetName ?? wb.SheetNames[0];
   if (!name) return { columns: [], rows: [], rowsAffected: null };
   const sheet = wb.Sheets[name];
+  if (!sheet) throw new Error(`Sheet "${name}" not found`);
   const json = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
     defval: null,
     raw: false,

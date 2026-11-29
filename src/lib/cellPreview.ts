@@ -16,6 +16,17 @@ function asBytes(value: unknown): Uint8Array | null {
   }
   if (typeof value === "string") {
     const t = value.trim();
+    // PostgreSQL bytea text / backend blob format: \x + hex (even length)
+    const hex = /^\\x([0-9a-f]*)$/i.exec(t);
+    if (hex) {
+      const h = hex[1];
+      if (h.length % 2 !== 0) return null;
+      const out = new Uint8Array(h.length / 2);
+      for (let i = 0; i < out.length; i++) {
+        out[i] = parseInt(h.slice(i * 2, i * 2 + 2), 16);
+      }
+      return out;
+    }
     // data URL
     const dataUrl = /^data:([^;]+);base64,(.+)$/i.exec(t);
     if (dataUrl) {

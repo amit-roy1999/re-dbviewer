@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
 import type { SavedConnection } from "@/types";
 import { runSql } from "@/lib/dbApi";
+import { engineCaps } from "@/lib/engineCaps";
+import { detectPgFlavor, pgFlavorCaps, pgFlavorLabel } from "@/lib/pgFlavor";
 import { cn } from "@/lib/utils";
 
 function versionSql(engine: string) {
+  if (engine === "duckdb") return "SELECT version()";
   if (engine === "sqlite") return "SELECT sqlite_version()";
   if (engine === "mssql") return "SELECT @@VERSION";
   return "SELECT VERSION()";
@@ -14,8 +17,11 @@ export function SessionInfoStrip({
   connection,
   database,
   className,
+  version: versionOverride,
 }: {
   connection: SavedConnection;
+  /** Known server version; skips the SQL version query (NoSQL engines). */
+  version?: string | null;
   /** Overrides config.database (e.g. after USE). */
   database?: string | null;
   className?: string;
@@ -24,6 +30,7 @@ export function SessionInfoStrip({
   const { engine, config } = connection;
 
   useEffect(() => {
+    if (versionOverride !== undefined) return;
     let dead = false;
     runSql(versionSql(engine), connection.id)
       .then((r) => {
@@ -35,32 +42,40 @@ export function SessionInfoStrip({
     return () => {
       dead = true;
     };
-  }, [engine, connection.id]);
+  }, [engine, connection.id, versionOverride]);
 
   const where =
-    engine === "sqlite"
-      ? config.path
+    engineCaps(engine).fileBased
+      ? config.path || ":memory:"
       : config.socketPath
         ? `socket ${config.socketPath}`
         : `${config.host ?? "localhost"}${config.port ? `:${config.port}` : ""}`;
 
   const db =
     database?.trim() ||
-    (engine === "sqlite" ? null : config.database);
+    (engineCaps(engine).fileBased ? null : config.database);
+  const shownVersion = versionOverride !== undefined ? versionOverride : version;
+  const flavor = engine === "postgres" && shownVersion ? detectPgFlavor(shownVersion) : "postgres";
+  const lacks = Object.keys(pgFlavorCaps(flavor));
+  const verNum = shownVersion?.match(/v?\d+(\.\d+)+/)?.[0];
   const parts = [
-    engine,
+    engine === "postgres" && flavor !== "postgres"
+      ? `PostgreSQL · ${pgFlavorLabel(flavor)}${verNum ? ` ${verNum.startsWith("v") ? verNum : `v${verNum}`}` : ""}`
+      : engine,
     where,
-    engine === "sqlite" ? null : config.user,
+    engineCaps(engine).fileBased ? null : config.user,
     db,
-    version ?? "…",
+    (versionOverride !== undefined ? versionOverride : version) ?? "…",
   ].filter(Boolean) as string[];
 
-  const title = parts.join(" · ");
+  const title =
+    parts.join(" · ") +
+    (lacks.length ? ` — ${pgFlavorLabel(flavor)} lacks: JSON Explain${flavor === "redshift" ? ", EXPLAIN ANALYZE" : ""}` : "");
 
   return (
     <div
       className={cn(
-        "min-w-0 truncate font-mono text-[10px] text-muted-foreground",
+        "min-w-0 truncate font-mono text-xs text-muted-foreground",
         className,
       )}
       title={title}

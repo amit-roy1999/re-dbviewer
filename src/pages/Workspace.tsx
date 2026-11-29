@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { EditorView, basicSetup } from "codemirror";
 import { Compartment, EditorState } from "@codemirror/state";
-import type { SQLNamespace } from "@codemirror/lang-sql";
 import {
   sql,
   PostgreSQL,
@@ -46,6 +45,8 @@ import {
   Rows3,
   Braces,
   Square,
+  PanelBottom,
+  PanelRight,
   ListChecks,
   BookOpen,
   Trash2,
@@ -67,14 +68,19 @@ import type {
   SchemaNode,
   TableDetails,
   TableFilter,
+  UniqueValue,
   TableSort,
 } from "@/types";
 import { isRestricted } from "@/types";
 import { ResultGrid } from "@/components/ResultGrid";
+import { BusyBar, useElapsedSeconds } from "@/components/BusyBar";
+import { Progress } from "@/components/ui/progress";
 import { VisualExplain } from "@/components/VisualExplain";
+import { MssqlMissingIndexNote } from "@/components/MssqlMissingIndexNote";
+import { mssqlShowplan } from "@/lib/mssqlApi";
+import { parseShowplan, showplanToResult, type MissingIndex } from "@/lib/mssqlShowplan";
 import { JsonResultView } from "@/components/JsonResultView";
 import { RelationQueryBuilder } from "@/components/RelationQueryBuilder";
-import { VisualizeData } from "@/components/tools/VisualizeData";
 import { QueryHistoryPanel } from "@/components/QueryHistoryPanel";
 import { SnippetsPanel } from "@/components/SnippetsPanel";
 import { ResultPinBar, type PinnedResult } from "@/components/ResultPinBar";
@@ -94,7 +100,6 @@ import {
 } from "@/lib/bookmarks";
 import { formatCellDisplay } from "@/lib/cellFormat";
 import { buildFkPeekSql } from "@/lib/fkNavigate";
-import { jsonToInserts } from "@/lib/importJson";
 import { TableEditor } from "@/components/TableEditor";
 import { ContextHelpPanel } from "@/components/ContextHelpPanel";
 import {
@@ -112,27 +117,51 @@ import {
   buildExplainSql,
   isReadSql,
 } from "@/lib/explainSql";
-import { splitStatements, sqlToExecute } from "@/lib/sqlStatement";
+import {
+  splitStatements,
+  sqlToExecute,
+  statementAt,
+  statementRanges,
+  type StatementRange,
+} from "@/lib/sqlStatement";
+import type { Diagnostic } from "@codemirror/lint";
+import {
+  liveCheckExtension,
+  messageToDiagnostic,
+  runDiagnosticsExtension,
+  setRunDiagnostics,
+} from "@/lib/sqlLint";
+import { checkSql } from "@/lib/dbApi";
+import { createCatalog } from "@/lib/sqlCatalog";
+import { sqlCompletionExtension } from "@/lib/sqlCompletions";
+import { useQueryTabsPersistence } from "@/lib/useQueryTabsPersistence";
+import {
+  loadParamValues,
+  paramNames,
+  saveParamValues,
+  substituteParams,
+  type ParamValue,
+} from "@/lib/sqlParams";
+import {
+  QueryParamsDialog,
+  type QueryParamsRequest,
+} from "@/components/QueryParamsDialog";
 import { formatSql } from "@/lib/formatSql";
 import {
   loadHistory,
   pushHistory,
   type HistoryEntry,
 } from "@/lib/queryHistory";
-import {
-  loadStoredSqlTabs,
-  saveStoredSqlTabs,
-} from "@/lib/queryTabsStore";
+import { loadStoredSqlTabs } from "@/lib/queryTabsStore";
+import { columnsFromDetails } from "@/lib/sqlSchemaCompletions";
 import { renameWithDependentsSql } from "@/lib/renameDependents";
 import { openPrintReport } from "@/lib/printReport";
-import {
-  dueSchedules,
-  loadSchedules,
-  markRan,
-  saveSchedules,
-} from "@/lib/backupSchedule";
+import { GitScriptsPanel } from "@/components/GitScriptsPanel";
 import { suggestSql } from "@/lib/aiSqlAssist";
 import { csvFromResult } from "@/lib/csvFromResult";
+import { ImportDataDialog } from "@/components/ImportDataDialog";
+import { ExportDataDialog, type ExportSource } from "@/components/ExportDataDialog";
+import type { ExportFormatId } from "@/lib/exportData";
 import {
   EXPORT_FORMATS,
   formatResult,
@@ -146,9 +175,13 @@ import {
 } from "@/lib/tableMenuSql";
 import {
   loadPreferences,
+  savePreferences,
   usePreferences,
   type AppPreferences,
 } from "@/lib/preferences";
+import { runSqlStream } from "@/lib/sqlStream";
+import { engineCaps, isSqlEngine } from "@/lib/engineCaps";
+import { detectPgFlavor, pgFlavorCaps, pgFlavorLabel, type PgFlavor } from "@/lib/pgFlavor";
 import { isDestructiveSql, isSafeModeConfirmSql } from "@/lib/destructiveSql";
 import {
   ROUTINES_SQL,
@@ -173,11 +206,6 @@ import {
   saveUserSnippet,
   type Snippet,
 } from "@/lib/snippets";
-import {
-  buildSqlSchemaMap,
-  mergeSqlContextCompletions,
-  columnsFromDetails,
-} from "@/lib/sqlSchemaCompletions";
 import {
   buildAlterSql,
   EMPTY_ADVANCED,
@@ -254,6 +282,13 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { notify } from "@/lib/notify";
+import { NativeSelect } from "@/components/ui/native-select";
+import { IconTip } from "@/components/ui/tooltip";
+
+const VisualizeData = lazy(() =>
+  import("@/components/tools/VisualizeData").then((m) => ({ default: m.VisualizeData })),
+);
 
 type Props = {
   connection: SavedConnection;
@@ -285,6 +320,8 @@ type DataTab = {
   offset: number;
   filters: TableFilter[];
   sort: TableSort | null;
+  /** Rows appended beyond the first page by "load more". */
+  loaded?: number;
 };
 type StructureTab = {
   kind: "structure";
@@ -326,6 +363,8 @@ type RoutineTab = {
 type VisualizeTab = {
   kind: "visualize";
   id: string;
+  /** SELECT to chart on open ("Visualize result") */
+  sql?: string;
 };
 
 type Tab =
@@ -361,6 +400,14 @@ type QState = {
   /** Per-statement results from "Run script" (null for single runs). */
   script: StatementResult[] | null;
   scriptIdx: number;
+  /** Streaming state of the last single-statement run (null = legacy path). */
+  stream: {
+    fetched: number;
+    done: boolean;
+    truncated: boolean;
+    cancelled: boolean;
+    error: string | null;
+  } | null;
 };
 
 const EMPTY_Q: QState = {
@@ -374,9 +421,32 @@ const EMPTY_Q: QState = {
   editMeta: null,
   script: null,
   scriptIdx: 0,
+  stream: null,
 };
 
-const PAGE_SIZES = [25, 50, 100, 200, 500];
+const PAGE_SIZES = [25, 50, 100, 200, 500, 1000, 5000];
+
+function StreamBanner({ s }: { s: NonNullable<QState["stream"]> }) {
+  const n = s.fetched.toLocaleString();
+  const text = s.error
+    ? `Stream failed after ${n} rows: ${s.error}`
+    : s.cancelled
+      ? `Stopped — ${n} rows loaded`
+      : s.truncated
+        ? `Showing first ${n} rows (row limit reached)`
+        : !s.done
+          ? `Streaming… ${n} rows`
+          : null;
+  if (!text) return null;
+  return (
+    <div
+      role="status"
+      className={`shrink-0 border-b border-border px-3 py-1 text-xs ${s.error ? "text-destructive" : "text-muted-foreground"}`}
+    >
+      {text}
+    </div>
+  );
+}
 
 const OPS: { id: FilterOp; label: string }[] = [
   { id: "eq", label: "equals" },
@@ -389,9 +459,6 @@ const OPS: { id: FilterOp; label: string }[] = [
   { id: "is_null", label: "is null" },
   { id: "is_not_null", label: "not null" },
 ];
-
-const selectClass =
-  "h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground outline-none dark:[color-scheme:dark]";
 
 const iconBtn = "h-7 w-7 p-0";
 
@@ -425,6 +492,9 @@ function dialectFor(engine: string) {
       return MariaSQL;
     case "mssql":
       return MSSQL;
+    case "duckdb":
+    case "clickhouse":
+      return PostgreSQL; // closest built-in dialect
     default:
       return SQLite;
   }
@@ -467,11 +537,23 @@ export default function Workspace({
   onSchemaTables,
 }: Props) {
   const engine = connection.engine;
+  const [pgFlavor, setPgFlavor] = useState<PgFlavor>("postgres");
+  useEffect(() => {
+    if (engine !== "postgres") return;
+    let dead = false;
+    invoke<QueryResult>("run_sql", { sql: "SELECT version()" })
+      .then((r) => !dead && setPgFlavor(detectPgFlavor(String(r.rows[0]?.[0] ?? ""))))
+      .catch(() => {});
+    return () => {
+      dead = true;
+    };
+  }, [engine, connection.id]);
+  const pgCaps = { ...engineCaps(engine), ...pgFlavorCaps(pgFlavor) };
   const [schema, setSchema] = useState<SchemaNode[]>([]);
   const [schemaReady, setSchemaReady] = useState(false);
   /** Active schema/database in the sidebar. `""` = all schemas. */
   const [selectedSchema, setSelectedSchema] = useState(
-    () => connection.config.database?.trim() || "",
+    () => loadStoredSqlTabs(connection.id)?.schema ?? (connection.config.database?.trim() || ""),
   );
   const [filter, setFilter] = useState("");
   const [tabs, setTabs] = useState<Tab[]>(() => {
@@ -481,7 +563,7 @@ export default function Workspace({
         kind: "sql" as const,
         id: t.id,
         label: t.title || `Query ${i + 1}`,
-        filePath: null,
+        filePath: t.filePath ?? null,
       }));
     }
     return [{ kind: "sql", id: "query-1", label: "Query 1", filePath: null }];
@@ -491,10 +573,23 @@ export default function Workspace({
   );
   const [queries, setQueries] = useState<Record<string, QState>>({});
   const [dataResult, setDataResult] = useState<QueryResult | null>(null);
+const [loadingMore, setLoadingMore] = useState(false);
+const [dataExhausted, setDataExhausted] = useState(false);
   const [busyAction, setBusyAction] = useState<
     "run" | "explain" | "script" | null
   >(null);
   const [details, setDetails] = useState<TableDetails | null>(null);
+  const [importDlg, setImportDlg] = useState<{ table: string | null } | null>(null);
+  const [exportDlg, setExportDlg] = useState<{
+    source: ExportSource;
+    initialFormat?: ExportFormatId;
+    filters: TableFilter[];
+    sort: TableSort | null;
+  } | null>(null);
+  const [paramsReq, setParamsReq] = useState<{
+    request: QueryParamsRequest;
+    resolve: (v: Record<string, ParamValue> | null) => void;
+  } | null>(null);
   const [structStats, setStructStats] = useState<{
     table: string;
     loading: boolean;
@@ -505,9 +600,23 @@ export default function Workspace({
   const [draftFilters, setDraftFilters] = useState<TableFilter[]>([
     { column: "", op: "eq", value: "" },
   ]);
-  const [error, setError] = useState("");
-  const [status, setStatus] = useState("");
+  const [error, rawSetError] = useState("");
+  const [status, rawSetStatus] = useState("");
+  const errToastId = `ws-err-${connection.id}`;
+  const setError = (m: string) => {
+    rawSetError(m);
+    if (!m) notify.dismiss(errToastId);
+    else if (visibleRef.current) notify.error(m, { id: errToastId });
+  };
+  const setStatus = (m: string) => rawSetStatus(m);
+  /** Completion: set status and toast. */
+  const done = (m: string) => {
+    rawSetStatus(m);
+    if (m) notify.success(m);
+  };
   const [busy, setBusy] = useState(false);
+  const [applyProg, setApplyProg] = useState<{ done: number; total: number } | null>(null);
+  const elapsed = useElapsedSeconds(busy);
   const [health, setHealth] = useState<"ok" | "bad" | "checking">("checking");
   const [hiddenColumns, setHiddenColumns] = useState<string[]>([]);
   const [selectedRowIndexes, setSelectedRowIndexes] = useState<number[]>([]);
@@ -515,6 +624,7 @@ export default function Workspace({
     null,
   );
   const prefs = usePreferences();
+  const [gitOpen, setGitOpen] = useState(false);
   const [pageSize, setPageSize] = useState(() => loadPreferences().defaultLimit);
   const [dataView, setDataView] = useState<"grid" | "json">("grid");
   const [findText, setFindText] = useState("");
@@ -549,15 +659,40 @@ export default function Workspace({
     const n = Number(localStorage.getItem("re-dbviewer.editorH"));
     return Number.isFinite(n) && n >= 96 ? n : 208;
   });
+  const [editorW, setEditorW] = useState(() => {
+    const n = Number(localStorage.getItem("re-dbviewer.editorW"));
+    return Number.isFinite(n) && n >= 240 ? n : 520;
+  });
+  const [resultsOrientation, setResultsOrientation] = useState<"bottom" | "right">(() => {
+    try {
+      return localStorage.getItem("re-dbviewer:results-orientation") === "right" ? "right" : "bottom";
+    } catch {
+      return "bottom";
+    }
+  });
+  const [sideBySide, setSideBySide] = useState(false);
+  function toggleResultsOrientation() {
+    setResultsOrientation((o) => {
+      const next = o === "bottom" ? "right" : "bottom";
+      try {
+        localStorage.setItem("re-dbviewer:results-orientation", next);
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }
   /** C13: plain-text session log shown in the history panel's Text mode. */
   const [textLog, setTextLog] = useState<string[]>([]);
   /** E6: queue cell edits and apply them in one transaction. */
   const [batchMode, setBatchMode] = useState(false);
   const [pending, setPending] = useState<{
     result: QueryResult;
-    edits: Record<string, { row: number; column: string; value: string }>;
+    edits: Record<string, { row: number; column: string; value: string | null }>;
   } | null>(null);
   const [showCompare, setShowCompare] = useState(false);
+  const [mssqlMissing, setMssqlMissing] = useState<MissingIndex[]>([]);
+  /** Column names per table, opened on demand (used by column pickers / DDL tools, not autocomplete). */
   const [columnsCache, setColumnsCache] = useState<Record<string, string[]>>(
     {},
   );
@@ -583,12 +718,18 @@ export default function Workspace({
   const editorRef = useRef<EditorView | null>(null);
   const runSqlRef = useRef<() => void>(() => {});
   const runScriptRef = useRef<() => void>(() => {});
-  const [schemaComp] = useState(() => new Compartment());
+  // Autocomplete catalog: columns + FKs per schema via the permission-checked run_sql path.
+  const [catalog] = useState(() =>
+    createCatalog((sqlText) => invoke<QueryResult>("run_sql", { sql: sqlText }), engine),
+  );
   const [prefsComp] = useState(() => new Compartment());
   const [highlightComp] = useState(() => new Compartment());
-  const schemaMapRef = useRef<Record<string, SQLNamespace>>({});
-  const columnsCacheRef = useRef<Record<string, string[]>>({});
-  const aliasSchemaTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Latest render state for the long-lived editor extensions (built once). */
+  const liveRef = useRef({ txActive: false, liveCheck: true, schema: [] as SchemaNode[], routines: [] as RoutineInfo[], selectedSchema: "" });
+  const tabsRef = useRef<SqlTab[]>([]);
+  const activeRef = useRef("");
+  const schemaRef = useRef<string | undefined>(undefined);
+  const quotaWarned = useRef(false);
   const helpOpenRef = useRef(false);
   helpOpenRef.current = helpOpen;
   /** Run counter + "ignore results up to" watermark for the frontend-only Stop. */
@@ -622,12 +763,34 @@ export default function Workspace({
     ),
   );
   const newTableCounter = useRef(0);
-  const prefetchGen = useRef(0);
   const actionsRef = useRef<WorkspaceActions | null>(null);
   const onActionsReadyRef = useRef(onActionsReady);
   onActionsReadyRef.current = onActionsReady;
   const onSchemaTablesRef = useRef(onSchemaTables);
   onSchemaTablesRef.current = onSchemaTables;
+  liveRef.current = {
+    txActive,
+    liveCheck: prefs.editorLiveCheck,
+    schema,
+    routines,
+    selectedSchema,
+  };
+  tabsRef.current = tabs.filter((t): t is SqlTab => t.kind === "sql");
+  activeRef.current = active;
+  schemaRef.current = selectedSchema || undefined;
+  const schedulePersistRef = useRef<() => void>(() => {});
+  const schedulePersist = useQueryTabsPersistence({
+    connectionId: connection.id,
+    tabsRef,
+    activeRef,
+    sqlRef,
+    schemaRef,
+    onQuota: () => {
+      if (quotaWarned.current) return;
+      quotaWarned.current = true;
+      notify.error("Some tab text was too large to restore — save it to a file");
+    },
+  });
 
   useEffect(() => {
     if (!onSchemaTablesRef.current) return;
@@ -680,7 +843,7 @@ export default function Workspace({
         if (db && nodes.some((n) => n.name === db)) return db;
         return nodes.length === 1 ? nodes[0].name : "";
       });
-      void prefetchColumns(nodes);
+      catalog.invalidate();
       void loadRoutines();
     } catch (e) {
       setError(String(e));
@@ -691,6 +854,8 @@ export default function Workspace({
 
   async function selectSchema(name: string) {
     setSelectedSchema(name);
+    schemaRef.current = name;
+    schedulePersist();
     if (!name || !isMysqlLike(engine)) return;
     try {
       const q = `\`${name.replace(/`/g, "``")}\``;
@@ -715,33 +880,9 @@ export default function Workspace({
     }
   }
 
-  /** Warm the autocomplete column cache for the first few tables. */
-  async function prefetchColumns(nodes: SchemaNode[]) {
-    const gen = ++prefetchGen.current;
-    const names = nodes
-      .flatMap((s) => s.children.map((c) => tableRef(s.name, c.name, engine)))
-      .slice(0, 30);
-    const found: Record<string, string[]> = {};
-    for (const name of names) {
-      if (gen !== prefetchGen.current) return;
-      try {
-        const d = await invoke<TableDetails>("describe_table", { table: name });
-        found[name] = columnsFromDetails(d);
-      } catch {
-        // ignore — autocomplete is best-effort
-      }
-    }
-    if (gen === prefetchGen.current) {
-      setColumnsCache((prev) => ({ ...found, ...prev }));
-    }
-  }
-
   useEffect(() => {
     setSchemaReady(false);
     void loadSchema();
-    return () => {
-      prefetchGen.current++;
-    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -749,6 +890,26 @@ export default function Workspace({
 
   useEffect(() => {
     if (!editorHost.current || editorRef.current) return;
+    const sqlSupport = sql({ dialect: dialectFor(engine), upperCaseKeywords: false });
+    const completionExt = sqlCompletionExtension(sqlSupport.language, {
+      engine,
+      connectionId: connection.id,
+      getSchema: () =>
+        liveRef.current.selectedSchema ||
+        (engine === "sqlite" ? "main" : (liveRef.current.schema[0]?.name ?? "")),
+      getCatalog: (sch) => catalog.get(sch),
+      loadCatalog: (sch) => catalog.load(sch),
+      getTables: () =>
+        liveRef.current.schema.flatMap((sn) =>
+          sn.children.map((c) => ({
+            schema: sn.name,
+            name: c.name,
+            ref: tableRef(sn.name, c.name, engine),
+            kind: c.kind,
+          })),
+        ),
+      getRoutines: () => liveRef.current.routines,
+    });
     const view = new EditorView({
       doc: sqlRef.current[ownerRef.current ?? ""] ?? "",
       parent: editorHost.current,
@@ -756,13 +917,18 @@ export default function Workspace({
         basicSetup,
         highlightComp.of(sqlHighlightExt(isDomDark())),
         prefsComp.of(viewPrefsExt(loadPreferences())),
-        schemaComp.of(
-          sql({
-            dialect: dialectFor(engine),
-            schema: schemaMapRef.current,
-            upperCaseKeywords: false,
-          }),
-        ),
+        sqlSupport,
+        completionExt,
+        runDiagnosticsExtension,
+        liveCheckExtension({
+          engine,
+          enabled: () =>
+            liveRef.current.liveCheck &&
+            !(engine === "postgres" && liveRef.current.txActive) &&
+            engine !== "mssql" &&
+            connection.permissions.allowSelect,
+          check: async (sqlText) => (await checkSql(sqlText, connection.id))?.message ?? null,
+        }),
         keymap.of([
           {
             key: "Mod-Shift-Enter",
@@ -783,24 +949,7 @@ export default function Workspace({
         EditorView.updateListener.of((u) => {
           if (u.docChanged && ownerRef.current) {
             sqlRef.current[ownerRef.current] = u.state.doc.toString();
-            if (aliasSchemaTimer.current) clearTimeout(aliasSchemaTimer.current);
-            aliasSchemaTimer.current = setTimeout(() => {
-              const text = u.view.state.doc.toString();
-              const merged = mergeSqlContextCompletions(
-                schemaMapRef.current,
-                text,
-                columnsCacheRef.current,
-              );
-              u.view.dispatch({
-                effects: schemaComp.reconfigure(
-                  sql({
-                    dialect: dialectFor(engine),
-                    schema: merged,
-                    upperCaseKeywords: false,
-                  }),
-                ),
-              });
-            }, 200);
+            schedulePersistRef.current();
           }
           if ((u.selectionSet || u.docChanged) && helpOpenRef.current) {
             syncHelpWord(u.view);
@@ -844,22 +993,12 @@ export default function Workspace({
     });
   }, [prefs, prefsComp]);
 
+  // Warm the catalog for the active schema; first reference to others loads lazily.
   useEffect(() => {
-    columnsCacheRef.current = columnsCache;
-    const base = buildSqlSchemaMap(schema, columnsCache, routines);
-    schemaMapRef.current = base;
-    const text = editorRef.current?.state.doc.toString() ?? "";
-    const map = mergeSqlContextCompletions(base, text, columnsCache);
-    editorRef.current?.dispatch({
-      effects: schemaComp.reconfigure(
-        sql({
-          dialect: dialectFor(engine),
-          schema: map,
-          upperCaseKeywords: false,
-        }),
-      ),
-    });
-  }, [schema, columnsCache, routines, engine, schemaComp]);
+    if (!schemaReady) return;
+    const sch = selectedSchema || (engine === "sqlite" ? "main" : (schema[0]?.name ?? ""));
+    if (sch) void catalog.load(sch).catch(() => {});
+  }, [schema, selectedSchema, schemaReady, engine, catalog]);
 
   /** Show `id`'s SQL in the editor, stashing the previous tab's text. */
   function swapEditor(id: string) {
@@ -904,6 +1043,29 @@ export default function Workspace({
     }
   }
 
+  async function pickScriptsFolder() {
+    const dir = await open({ directory: true, multiple: false });
+    if (typeof dir === "string")
+      savePreferences({ ...loadPreferences(), scriptsFolder: dir });
+  }
+
+  async function openScriptFile(path: string) {
+    try {
+      const text = await invoke<string>("read_text_file", { path });
+      const id = newQueryTab(text);
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.id === id && t.kind === "sql"
+            ? { ...t, filePath: path, label: baseName(path) }
+            : t,
+        ),
+      );
+      setGitOpen(false);
+    } catch (e) {
+      setError(String(e));
+    }
+  }
+
   function newQueryTab(initialSql = "") {
     const n = ++queryCounter.current;
     const id = `query-${n}`;
@@ -916,23 +1078,12 @@ export default function Workspace({
     return id;
   }
 
-  // Persist SQL tabs (bodies) across restarts for this connection.
+  // Persist SQL tabs: structural changes (create/close/rename/file-open/schema) land here;
+  // typing calls schedule() from the editor listener.
+  schedulePersistRef.current = schedulePersist;
   useEffect(() => {
-    const t = window.setTimeout(() => {
-      const sqlTabs = tabs.filter((x) => x.kind === "sql");
-      if (!sqlTabs.length) return;
-      saveStoredSqlTabs({
-        connectionId: connection.id,
-        activeId: sqlTabs.some((x) => x.id === active) ? active : sqlTabs[0].id,
-        tabs: sqlTabs.map((x) => ({
-          id: x.id,
-          title: x.label,
-          sql: sqlRef.current[x.id] ?? "",
-        })),
-      });
-    }, 800);
-    return () => window.clearTimeout(t);
-  }, [tabs, active, connection.id, queries]);
+    schedulePersist();
+  }, [tabs, active, selectedSchema, schedulePersist]);
 
   // Connection health heartbeat
   useEffect(() => {
@@ -956,32 +1107,6 @@ export default function Workspace({
       window.clearInterval(id);
     };
   }, [connection.id]);
-
-  // Backup schedule reminder (prefs → local schedule)
-  useEffect(() => {
-    const hours = prefs.backupIntervalHours ?? 0;
-    const list = loadSchedules();
-    const others = list.filter((s) => s.connectionId !== connection.id);
-    if (hours > 0) {
-      const prev = list.find((s) => s.connectionId === connection.id);
-      saveSchedules([
-        ...others,
-        {
-          connectionId: connection.id,
-          intervalHours: hours,
-          lastRunAt: prev?.lastRunAt ?? null,
-          enabled: true,
-        },
-      ]);
-      if (dueSchedules().some((d) => d.connectionId === connection.id)) {
-        setStatus(
-          "Backup reminder: File → Dump Selected Tables… or Dump Schema SQL…",
-        );
-      }
-    } else {
-      saveSchedules(others);
-    }
-  }, [connection.id, prefs.backupIntervalHours]);
 
   // ---- filtered tree / derived ----------------------------------------
 
@@ -1161,6 +1286,30 @@ export default function Workspace({
     setActive(id);
   }
 
+  function openVisualizeWithSql(sql: string) {
+    setWorkspaceMode("objects");
+    const id = `visualize-sql-${Date.now()}`;
+    setTabs((prev) => [...prev, { kind: "visualize", id, sql }]);
+    setActive(id);
+  }
+
+  /** The active query tab's current statement (or last script statement), as in Export. */
+  function visualizeActiveResult() {
+    if (activeTab?.kind === "data") {
+      openVisualizeWithSql(tableExportSql(activeTab.table, activeTab.filters, activeTab.sort, null, null));
+      return;
+    }
+    const id = targetSqlId();
+    const qs = queries[id];
+    let sql = qs?.script ? (qs.script[qs.scriptIdx]?.sql ?? "") : "";
+    if (!sql.trim() && activeTab?.kind === "sql") sql = editorStatement();
+    if (!sql.trim()) {
+      setError("No query to visualize — run a query first");
+      return;
+    }
+    openVisualizeWithSql(sql.trim().replace(/;\s*$/, ""));
+  }
+
   function openStructure(table: string) {
     const id = `struct:${table}`;
     setSelectedTable(table);
@@ -1214,6 +1363,59 @@ export default function Workspace({
     }
   }
 
+  function buildWhere(filters: TableFilter[]): string {
+    if (filters.length === 0) return "";
+    let where = filterPredicate(filters[0]);
+    for (let i = 1; i < filters.length; i++) {
+      const join = (filters[i].join ?? "and").toUpperCase();
+      where += ` ${join} ${filterPredicate(filters[i])}`;
+    }
+    return ` WHERE ${where}`;
+  }
+
+  function limitClause(n: number): string {
+    return engine === "mssql"
+      ? `OFFSET 0 ROWS FETCH NEXT ${n} ROWS ONLY`
+      : `LIMIT ${n}`;
+  }
+
+  async function loadColumnValues(
+    table: string,
+    filters: TableFilter[],
+    column: string,
+    mode: "all" | "unique",
+    limit: number,
+  ): Promise<{ values: unknown[]; truncated: boolean }> {
+    if (!connection.permissions.allowSelect) {
+      throw new Error("SELECT is disabled for this connection");
+    }
+    const order =
+      engine !== "mssql" ? "" : mode === "unique" ? " ORDER BY 1" : " ORDER BY (SELECT NULL)";
+    const sql = `SELECT ${mode === "unique" ? "DISTINCT " : ""}${quoteIdent(column)} FROM ${quoteIdent(table)}${buildWhere(filters)}${order} ${limitClause(limit + 1)}`;
+    const result = await invoke<QueryResult>("run_sql", { sql });
+    return {
+      values: result.rows.slice(0, limit).map((r) => r[0]),
+      truncated: result.rows.length > limit,
+    };
+  }
+
+  async function loadUnique(
+    table: string,
+    filters: TableFilter[],
+    column: string,
+  ): Promise<UniqueValue[]> {
+    if (!connection.permissions.allowSelect) {
+      throw new Error("SELECT is disabled for this connection");
+    }
+    const col = quoteIdent(column);
+    const sql = `SELECT ${col} AS unique_value, COUNT(*) AS unique_count FROM ${quoteIdent(table)}${buildWhere(filters)} GROUP BY ${col} ORDER BY unique_count DESC, unique_value ${limitClause(1001)}`;
+    const result = await invoke<QueryResult>("run_sql", { sql });
+    return result.rows.map((row) => ({
+      value: row[0],
+      count: Number(row[1]),
+    }));
+  }
+
   function buildViewSql(
     table: string,
     filters: TableFilter[],
@@ -1222,14 +1424,7 @@ export default function Workspace({
   ): string {
     const safe = quoteIdent(table);
     let out = `SELECT * FROM ${safe}`;
-    if (filters.length > 0) {
-      let where = filterPredicate(filters[0]);
-      for (let i = 1; i < filters.length; i++) {
-        const join = (filters[i].join ?? "and").toUpperCase();
-        where += ` ${join} ${filterPredicate(filters[i])}`;
-      }
-      out += ` WHERE ${where}`;
-    }
+    out += buildWhere(filters);
     if (sort) {
       out += ` ORDER BY ${quoteIdent(sort.column)} ${sort.desc ? "DESC" : "ASC"}`;
     }
@@ -1287,7 +1482,7 @@ export default function Workspace({
     try {
       await invoke("run_sql", { sql: stmt });
       setDraftRow(null);
-      setStatus("Row inserted");
+      done("Row inserted");
       await loadTable(tab.table, tab.offset, tab.filters, tab.sort);
     } catch (e) {
       setError(String(e));
@@ -1341,6 +1536,41 @@ export default function Workspace({
     }
   }
 
+  async function loadMore() {
+    const tab = tabs.find((t) => t.id === active);
+    if (tab?.kind !== "data" || !dataResult || busy || loadingMore || dataExhausted) return;
+    const cap = loadPreferences().resultRowCap;
+    if (dataResult.rows.length >= cap) return;
+    setLoadingMore(true);
+    try {
+      const res = await invoke<QueryResult>("preview_table", {
+        table: tab.table,
+        limit: pageSize,
+        offset: tab.offset + dataResult.rows.length,
+        filters: tab.filters,
+        sort: tab.sort,
+      });
+      if (res.rows.length < pageSize || dataResult.rows.length + res.rows.length >= cap)
+        setDataExhausted(true);
+      setDataResult((prev) =>
+        prev && prev.columns === dataResult.columns
+          ? { ...prev, rows: prev.rows.concat(res.rows) }
+          : prev,
+      );
+      setTabs((prev) =>
+        prev.map((t) =>
+          t.id === tab.id && t.kind === "data"
+            ? { ...t, loaded: (t.loaded ?? 0) + res.rows.length }
+            : t,
+        ),
+      );
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
   async function loadTable(
     table: string,
     offset: number,
@@ -1359,10 +1589,11 @@ export default function Workspace({
         sort,
       });
       setDataResult(res);
+      setDataExhausted(res.rows.length < limit);
       setTabs((prev) =>
         prev.map((t) =>
           t.kind === "data" && t.table === table
-            ? { ...t, offset, filters, sort }
+            ? { ...t, offset, filters, sort, loaded: 0 }
             : t,
         ),
       );
@@ -1417,6 +1648,22 @@ export default function Workspace({
     ]);
   }
 
+  /** Column menu "Filter by this column": point the first empty draft row at it and focus its value box. */
+  function focusFilterColumn(column: string) {
+    let idx = draftFilters.findIndex((f) => !f.value?.trim());
+    if (idx < 0) {
+      idx = draftFilters.length;
+      setDraftFilters((prev) => [...prev, { column, op: "eq", value: "", join: "and" }]);
+    } else {
+      patchFilterRow(idx, { column, op: "eq" });
+    }
+    setTimeout(() => {
+      document
+        .querySelector<HTMLInputElement>(`[data-testid="filter-value-${idx}"]`)
+        ?.focus();
+    }, 0);
+  }
+
   function removeFilterRow(index: number) {
     setDraftFilters((prev) => {
       if (prev.length <= 1) {
@@ -1463,7 +1710,7 @@ export default function Workspace({
   async function updateCellValue(
     rowIndex: number,
     column: string,
-    nextValue: string,
+    nextValue: string | null,
   ) {
     if (!connection.permissions.allowUpdate) {
       setError("UPDATE is disabled for this connection");
@@ -1511,13 +1758,13 @@ export default function Workspace({
     try {
       await invoke("run_sql", { sql: stmt });
       if (tab.kind === "data") {
-        setStatus("Cell updated");
+        done("Cell updated");
         await loadTable(tab.table, tab.offset, tab.filters, tab.sort);
         await loadDetails(tab.table);
       } else {
         const meta = queries[tab.id].editMeta;
         await execute(tab.id, queries[tab.id].lastSql, meta);
-        setStatus("Cell updated");
+        done("Cell updated");
       }
     } catch (e) {
       setError(String(e));
@@ -1545,7 +1792,7 @@ export default function Workspace({
   }
 
   /** Grid edit handler: queue the edit in batch mode, else UPDATE immediately. */
-  function handleCellEdit(rowIndex: number, column: string, value: string) {
+  function handleCellEdit(rowIndex: number, column: string, value: string | null) {
     if (!batchMode) {
       void updateCellValue(rowIndex, column, value);
       return;
@@ -1557,7 +1804,8 @@ export default function Workspace({
       return;
     }
     const orig = ctx.res.rows[rowIndex]?.[ctx.res.columns.indexOf(column)];
-    const same = (orig == null ? "" : String(orig)) === value;
+    const same =
+      value === null ? orig == null : (orig == null ? "" : String(orig)) === value;
     const key = `${rowIndex}\u0000${column}`;
     setPending((prev) => {
       const base = prev && prev.result === ctx.res ? prev.edits : {};
@@ -1582,7 +1830,7 @@ export default function Workspace({
       setError("This table has no primary key; direct cell editing is disabled.");
       return;
     }
-    const byRow = new Map<number, { column: string; value: string }[]>();
+    const byRow = new Map<number, { column: string; value: string | null }[]>();
     for (const e of Object.values(edits)) {
       byRow.set(e.row, [...(byRow.get(e.row) ?? []), e]);
     }
@@ -1610,7 +1858,11 @@ export default function Workspace({
         await invoke("run_sql", { sql: engine === "mssql" ? "BEGIN TRAN" : "BEGIN" });
         started = true;
       }
-      for (const sql of stmts) await invoke("run_sql", { sql });
+      setApplyProg({ done: 0, total: stmts.length });
+      for (const [i, sql] of stmts.entries()) {
+        await invoke("run_sql", { sql });
+        setApplyProg({ done: i + 1, total: stmts.length });
+      }
       if (wrap) {
         await invoke("run_sql", { sql: "COMMIT" });
         started = false;
@@ -1624,7 +1876,7 @@ export default function Workspace({
         await execute(ctx.tab.id, qs.lastSql, qs.editMeta);
       }
       const msg = `Applied ${count} change(s) in ${stmts.length} UPDATE(s)${wrap ? " (committed)" : " (in your open transaction)"}`;
-      setStatus(msg);
+      done(msg);
       logLine("OK", msg);
     } catch (e) {
       if (started) {
@@ -1637,6 +1889,7 @@ export default function Workspace({
       setError(`${String(e)}${started ? " — rolled back; edits kept" : ""}`);
       logLine("ERR", `Batch apply failed: ${String(e)}`);
     } finally {
+      setApplyProg(null);
       setBusy(false);
     }
   }
@@ -1687,7 +1940,7 @@ export default function Workspace({
       setSelectedRowIndexes([]);
       await loadTable(tab.table, tab.offset, tab.filters, tab.sort);
       await loadDetails(tab.table);
-      setStatus(
+      done(
         ordered.length === 1 ? "Row deleted" : `Deleted ${ordered.length} row(s)`,
       );
     } catch (e) {
@@ -1761,6 +2014,47 @@ export default function Workspace({
     );
   }
 
+  /** null = user cancelled (or refused). Unchanged when no params or the pref is off. */
+  async function resolveParams(
+    stmts: string[],
+    confirmLabel: string,
+  ): Promise<string[] | null> {
+    if (!loadPreferences().queryParams) return stmts;
+    const names = paramNames(stmts, engine);
+    if (!names.length) return stmts;
+    const saved = loadParamValues(connection.id);
+    const initial: Record<string, ParamValue> = {};
+    for (const n of names) {
+      initial[n] = saved[n] ?? { type: "auto", value: "", isNull: false };
+    }
+    const values = await new Promise<Record<string, ParamValue> | null>(
+      (resolve) =>
+        setParamsReq({
+          request: { names, initial, engine, stmts, confirmLabel },
+          resolve,
+        }),
+    );
+    setParamsReq(null);
+    if (!values) {
+      setStatus("Cancelled");
+      return null;
+    }
+    try {
+      saveParamValues(connection.id, { ...saved, ...values });
+      const out = stmts.map((st) => substituteParams(st, values, engine));
+      const usedRaw = names.some((n) => values[n]?.type === "raw" && !values[n].isNull);
+      if (usedRaw && out.some((st) => splitStatements(st).filter((x) => /\S/.test(x)).length > 1)) {
+        throw new Error("Raw parameter value produced several statements");
+      }
+      return out;
+    } catch (e) {
+      const m = e instanceof Error ? e.message : String(e);
+      setError(m);
+      notify.error(m);
+      return null;
+    }
+  }
+
   async function askNative(message: string, title = "Confirm"): Promise<boolean> {
     try {
       return await confirmNative(message, { title, kind: "warning" });
@@ -1794,6 +2088,23 @@ export default function Workspace({
       });
   }
 
+  /** Doc range of `stmt` in the editor (selection / statement at cursor), or null if it is not what the editor holds. */
+  function editorRangeFor(id: string, stmt: string): StatementRange | null {
+    const view = editorRef.current;
+    if (!view || ownerRef.current !== id) return null;
+    const sel = view.state.selection.main;
+    const r = statementAt(view.state.doc.toString(), sel.from, sel.to, sel.head, engine);
+    return r.text === stmt.trim().replace(/;+\s*$/, "") ? r : null;
+  }
+
+  function showRunError(msg: string, r: StatementRange | null) {
+    const view = editorRef.current;
+    if (!view || !r || view.state.sliceDoc(r.from, r.to) !== r.text) return;
+    view.dispatch({
+      effects: setRunDiagnostics.of([messageToDiagnostic(engine, msg, r)]),
+    });
+  }
+
   async function execute(
     id: string,
     stmt: string,
@@ -1805,11 +2116,57 @@ export default function Workspace({
     setError("");
     setStatus("");
     const t0 = performance.now();
+    const runRange = editorRangeFor(id, stmt);
     try {
-      const res = await invoke<QueryResult>("run_sql", { sql: stmt });
+      const sp = loadPreferences();
+      let res: QueryResult;
+      let streamInfo: QState["stream"] = null;
+      if (sp.streamResults && isSqlEngine(engine) && isReadSql(stmt)) {
+        const rows: unknown[][] = [];
+        let columns: string[] = [];
+        const view = (): QueryResult => ({ columns, rows, rowsAffected: null });
+        const h = runSqlStream({
+          sql: stmt,
+          connectionId: connection.id,
+          maxRows: sp.resultRowCap,
+          onColumns: (c) => {
+            columns = c;
+          },
+          onRows: (batch, total) => {
+            if (isCancelled(token)) return;
+            for (const r of batch) rows.push(r);
+            setQ(id, {
+              result: view(),
+              explainResult: null,
+              script: null,
+              scriptIdx: 0,
+              lastSql: stmt,
+              editMeta: knownMeta ?? null,
+              stream: { fetched: total, done: false, truncated: false, cancelled: false, error: null },
+            });
+          },
+        });
+        const sum = await h.done;
+        streamInfo = {
+          fetched: sum.rows,
+          done: true,
+          truncated: sum.truncated,
+          cancelled: sum.cancelled,
+          error: sum.error,
+        };
+        res = { columns, rows, rowsAffected: sum.rowsAffected };
+        if (isCancelled(token)) {
+          setQ(id, { result: res, stream: { ...streamInfo, cancelled: true } });
+          return false;
+        }
+      } else {
+        res = await invoke<QueryResult>("run_sql", { sql: stmt });
+      }
       if (isCancelled(token)) return false;
+      editorRef.current?.dispatch({ effects: setRunDiagnostics.of([]) });
       const ms = Math.round(performance.now() - t0);
       setQ(id, {
+        stream: streamInfo,
         result: res,
         explainResult: null,
         script: null,
@@ -1826,7 +2183,7 @@ export default function Workspace({
           message:
             res.rowsAffected != null
               ? `${res.rowsAffected} affected`
-              : `${res.rows.length} rows`,
+              : `${res.rows.length} rows${streamInfo?.truncated ? " (limit)" : ""}`,
         }),
       );
       logLine(
@@ -1844,6 +2201,7 @@ export default function Workspace({
       if (isCancelled(token)) return false;
       const ms = Math.round(performance.now() - t0);
       setError(String(e));
+      showRunError(String(e), runRange);
       logLine("ERR", `${String(e)} · ${ms}ms — ${oneLine(stmt)}`);
       setHistory(
         pushHistory(connection.id, {
@@ -1882,8 +2240,10 @@ export default function Workspace({
       setStatus("Nothing to run");
       return;
     }
-    if (!(await confirmDestructive([stmt]))) return;
-    await execute(id, stmt);
+    const sub = (await resolveParams([stmt], "Run"))?.[0];
+    if (sub === undefined) return;
+    if (!(await confirmDestructive([sub]))) return;
+    await execute(id, sub);
   }
 
   /** Run every statement in the selection (or whole editor), continuing on errors. */
@@ -1895,15 +2255,29 @@ export default function Workspace({
     const text = sel.empty
       ? view.state.doc.toString()
       : view.state.sliceDoc(sel.from, sel.to);
-    const stmts = splitStatements(text).filter((st) =>
+    const parts = splitStatements(text).filter((st) =>
       /\S/.test(
         st.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--.*$/gm, ""),
       ),
     );
-    if (!stmts.length) {
+    if (!parts.length) {
       setStatus("Nothing to run");
       return;
     }
+    const stmts = await resolveParams(parts, "Run script");
+    if (!stmts) return;
+    // Doc ranges of each statement (only when no param substitution changed them).
+    const baseFrom = sel.empty ? 0 : sel.from;
+    const scriptRanges = statementRanges(text).filter((r) =>
+      /\S/.test(r.text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--.*$/gm, "")),
+    );
+    const rangeOf = (i: number): StatementRange | null => {
+      const r = scriptRanges[i];
+      return r && scriptRanges.length === stmts.length && r.text === stmts[i].trim()
+        ? { ...r, from: r.from + baseFrom, to: r.to + baseFrom }
+        : null;
+    };
+    const scriptDiags: Diagnostic[] = [];
     if (!(await confirmDestructive(stmts))) return;
     const token = ++runSeq.current;
     setBusy(true);
@@ -1942,6 +2316,8 @@ export default function Workspace({
           error: String(e),
           durationMs: ms,
         });
+        const rg = rangeOf(i);
+        if (rg) scriptDiags.push(messageToDiagnostic(engine, String(e), rg));
         setHistory(
           pushHistory(connection.id, {
             sql: stmts[i],
@@ -1953,6 +2329,7 @@ export default function Workspace({
       }
     }
     const stopped = isCancelled(token);
+    if (!stopped) view.dispatch({ effects: setRunDiagnostics.of(scriptDiags) });
     if (results.length) {
       const firstBad = results.findIndex((r) => !r.ok);
       setQ(id, {
@@ -1969,6 +2346,8 @@ export default function Workspace({
       const bad = results.filter((r) => !r.ok).length;
       const summary = `Script: ${results.length - bad} ok, ${bad} failed · ${Math.round(performance.now() - t0)}ms`;
       setStatus(summary);
+      if (bad) notify.error(summary);
+      else notify.success(summary);
       for (const r of results.filter((x) => !x.ok))
         logLine("ERR", `${r.error ?? ""} — ${oneLine(r.sql)}`);
       logLine(bad ? "ERR" : "OK", summary);
@@ -1990,7 +2369,7 @@ export default function Workspace({
     const ok = await execute(ownerRef.current ?? targetSqlId(), stmt);
     if (ok) {
       setTxActive(kind === "begin");
-      setStatus(
+      done(
         kind === "begin"
           ? "Transaction started — Commit or Rollback when done"
           : kind === "commit"
@@ -2003,11 +2382,13 @@ export default function Workspace({
   async function explainSql() {
     const id = ownerRef.current;
     if (!id) return;
-    const stmt = editorStatement();
-    if (!stmt.trim()) {
+    const raw = editorStatement();
+    if (!raw.trim()) {
       setStatus("Nothing to explain");
       return;
     }
+    const stmt = (await resolveParams([raw], "Explain"))?.[0];
+    if (stmt === undefined) return;
     const qs = queries[id] ?? EMPTY_Q;
     const token = ++runSeq.current;
     setBusy(true);
@@ -2016,14 +2397,23 @@ export default function Workspace({
     setStatus("");
     const t0 = performance.now();
     try {
-      const useAnalyze = qs.analyzeExplain && isReadSql(stmt);
+      const useAnalyze = qs.analyzeExplain && pgCaps.explainAnalyze !== false && isReadSql(stmt);
       if (qs.analyzeExplain && !useAnalyze) {
         setStatus("Analyze only applies to SELECT / WITH / VALUES — using EXPLAIN");
       }
-      const res = await invoke<QueryResult>("run_sql", {
-        sql: buildExplainSql(engine, stmt, useAnalyze),
-      });
+      let res: QueryResult;
+      let missing: MissingIndex[] = [];
+      if (engine === "mssql") {
+        const xmls = await mssqlShowplan(stmt, useAnalyze, connection.id);
+        res = showplanToResult(xmls);
+        missing = parseShowplan(xmls).missing;
+      } else {
+        res = await invoke<QueryResult>("run_sql", {
+          sql: buildExplainSql(engine, stmt, useAnalyze, pgCaps.explain === "text"),
+        });
+      }
       if (isCancelled(token)) return;
+      setMssqlMissing(missing);
       const ms = Math.round(performance.now() - t0);
       setQ(id, {
         result: null,
@@ -2154,7 +2544,7 @@ export default function Workspace({
             : t,
         ),
       );
-      setStatus(`Saved ${saved}`);
+      done(`Saved ${saved}`);
       setError("");
     } catch (e) {
       setError(String(e));
@@ -2182,39 +2572,6 @@ export default function Workspace({
     return { res, name: "query", table: qs?.editMeta?.table ?? "table_name" };
   }
 
-  async function exportQueryAs(fmt: ExportFormat) {
-    const { res, name, table } = currentResultInfo();
-    if (!res || !res.columns.length) {
-      setError("No result to export — run a query first");
-      return;
-    }
-    const f = EXPORT_FORMATS.find((x) => x.id === fmt)!;
-    const path = await save({
-      defaultPath: `${name}.${f.ext}`,
-      filters: [{ name: f.label, extensions: [f.ext] }],
-    });
-    if (!path) return;
-    try {
-      if (fmt === "xlsx") {
-        const { resultToXlsxBuffer } = await import("@/lib/excelExport");
-        const buf = resultToXlsxBuffer(res, name);
-        await invoke("write_bytes_file", {
-          path,
-          bytes: Array.from(new Uint8Array(buf)),
-        });
-      } else {
-        await invoke("write_text_file", {
-          path,
-          contents: formatResult(fmt, res, table, engine, csvFromResult),
-        });
-      }
-      setError("");
-      setStatus(`Exported result ${f.label} → ${path}`);
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-
   async function copyQueryAs(fmt: ExportFormat) {
     const { res, table } = currentResultInfo();
     if (!res || !res.columns.length) {
@@ -2228,149 +2585,124 @@ export default function Workspace({
     try {
       await copyText(formatResult(fmt, res, table, engine, csvFromResult));
       setError("");
-      setStatus(`Copied result as ${fmt}`);
+      done(`Copied result as ${fmt}`);
     } catch (e) {
       setError(String(e));
     }
   }
 
-  async function exportQueryCsv() {
-    await exportQueryAs("csv");
-  }
-
-  async function exportCsv(filteredExport: boolean) {
-    const tab = tabs.find((t) => t.id === active);
-    if (tab?.kind !== "data") return;
-    const path = await save({
-      defaultPath: `${shortTable(tab.table)}.csv`,
-      filters: [{ name: "CSV", extensions: ["csv"] }],
-    });
-    if (!path) return;
-    setBusy(true);
-    setError("");
-    setStatus("");
+  async function openExport(
+    table: string,
+    filters: TableFilter[],
+    sort: TableSort | null,
+    opts: { initialFormat?: ExportFormatId; hidden?: string[]; whole?: boolean } = {},
+  ) {
+    let cols: string[] | undefined;
+    let pkColumns: string[] | undefined;
     try {
-      const csv = await invoke<string>("export_table_csv", {
-        table: tab.table,
-        filters: filteredExport ? tab.filters : [],
-        sort: filteredExport ? tab.sort : null,
-      });
-      await invoke("write_text_file", { path, contents: csv });
-      setStatus(
-        filteredExport
-          ? `Exported filtered CSV → ${path}`
-          : `Exported table CSV → ${path}`,
-      );
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
+      const d = await fetchDetails(table);
+      cols = d.columns.map((c) => c.name);
+      pkColumns = d.columns.filter((c) => c.isPk).map((c) => c.name);
+    } catch {
+      cols = undefined;
     }
-  }
-
-  async function exportSql(includeSchema: boolean, includeData: boolean) {
-    const tab = tabs.find((t) => t.id === active);
-    if (tab?.kind !== "data" && tab?.kind !== "structure") return;
-    const path = await save({
-      defaultPath: `${shortTable(tab.table)}.sql`,
-      filters: [{ name: "SQL", extensions: ["sql"] }],
+    const parts = [`Table ${table}`];
+    if (opts.whole) parts.push("all rows");
+    else {
+      if (filters.length) parts.push(`${filters.length} filter${filters.length > 1 ? "s" : ""}`);
+      if (sort) parts.push(`sorted by ${sort.column}`);
+    }
+    const hidden = opts.hidden ?? [];
+    setExportDlg({
+      source: {
+        kind: "table",
+        table,
+        defaultName: shortTable(table),
+        description: parts.join(" · "),
+        sql: tableExportSql(table, filters, sort, null, null),
+        tableColumns: cols,
+        selectedColumns: cols?.filter((c) => !hidden.includes(c)),
+        pkColumns,
+      },
+      initialFormat: opts.initialFormat,
+      filters,
+      sort,
     });
-    if (!path) return;
-    setBusy(true);
-    setError("");
-    setStatus("");
-    try {
-      const sqlDump = await invoke<string>("export_table_sql", {
-        table: tab.table,
-        includeSchema,
-        includeData,
-      });
-      await invoke("write_text_file", { path, contents: sqlDump });
-      setStatus(`Exported SQL → ${path}`);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
   }
 
-  async function importCsv(mode: "append" | "replace") {
-    const tab = tabs.find((t) => t.id === active);
-    if (tab?.kind !== "data") return;
-    if (mode === "replace") {
-      if (!connection.permissions.allowDelete) {
-        setError("DELETE is disabled for this connection (needed for replace)");
-        return;
-      }
-      if (
-        !(await askNative(
-          `Replace ALL rows in ${tab.table} with the CSV contents?`,
-          "Import CSV (replace)",
-        ))
-      ) {
-        return;
-      }
+  function tableExportSql(
+    table: string,
+    filters: TableFilter[],
+    sort: TableSort | null,
+    columns: string[] | null,
+    limit: number | null,
+    page?: { offset: number; orderBy: string[] },
+  ): string {
+    const cols = columns?.length ? columns.map(quoteIdent).join(", ") : "*";
+    let out = `SELECT ${cols} FROM ${quoteIdent(table)}${buildWhere(filters)}`;
+    if (page && limit != null) {
+      const order = [
+        ...(sort ? [`${quoteIdent(sort.column)} ${sort.desc ? "DESC" : "ASC"}`] : []),
+        ...page.orderBy.filter((c) => c !== sort?.column).map(quoteIdent),
+      ];
+      out += ` ORDER BY ${order.join(", ")}`;
+      out +=
+        engine === "mssql"
+          ? ` OFFSET ${page.offset} ROWS FETCH NEXT ${limit} ROWS ONLY`
+          : ` LIMIT ${limit} OFFSET ${page.offset}`;
+      return out;
     }
-    const path = await open({
-      multiple: false,
-      filters: [{ name: "CSV", extensions: ["csv"] }],
-    });
-    if (typeof path !== "string") return;
-    setBusy(true);
-    setError("");
-    setStatus("");
-    try {
-      const csv = await invoke<string>("read_text_file", { path });
-      const n = await invoke<number>("import_table_csv", {
-        table: tab.table,
-        csv,
-        mode,
-      });
-      setStatus(`Imported ${n} row(s) (${mode})`);
-      await loadTable(tab.table, 0, tab.filters, tab.sort);
-      await loadDetails(tab.table);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
+    if (sort) out += ` ORDER BY ${quoteIdent(sort.column)} ${sort.desc ? "DESC" : "ASC"}`;
+    else if (limit != null && engine === "mssql") out += " ORDER BY (SELECT NULL)";
+    if (limit != null) out += ` ${limitClause(limit)}`;
+    return out;
   }
 
-  async function importJson() {
-    const tab = tabs.find((t) => t.id === active);
-    if (tab?.kind !== "data") return;
-    if (!connection.permissions.allowInsert) {
-      setError("INSERT is disabled for this connection");
+  /** Open the export dialog for the active data tab, or the query tab's current statement. */
+  async function openExportForActive(initialFormat?: ExportFormatId) {
+    if (activeTab?.kind === "data") {
+      void openExport(activeTab.table, activeTab.filters, activeTab.sort, {
+        initialFormat,
+        hidden: hiddenColumns,
+      });
       return;
     }
-    const path = await open({
-      multiple: false,
-      filters: [{ name: "JSON", extensions: ["json"] }],
-    });
-    if (typeof path !== "string") return;
-    setBusy(true);
-    setError("");
-    setStatus("");
-    try {
-      const text = await invoke<string>("read_text_file", { path });
-      const cols = (details?.columns ?? (await fetchDetails(tab.table)).columns).map(
-        (c) => c.name,
-      );
-      const r = jsonToInserts(tab.table, text, engine, cols);
-      for (const stmt of r.statements) {
-        await invoke("run_sql", { sql: stmt });
-      }
-      setStatus(
-        `Imported ${r.rows} row(s) from JSON` +
-          (r.ignoredKeys.length ? ` (ignored keys: ${r.ignoredKeys.join(", ")})` : ""),
-      );
-      await loadTable(tab.table, 0, tab.filters, tab.sort);
-      await loadDetails(tab.table);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
+    const id = targetSqlId();
+    const qs = queries[id];
+    let sql = qs?.script ? (qs.script[qs.scriptIdx]?.sql ?? "") : "";
+    if (!sql.trim()) {
+      sql = activeTab?.kind === "sql" ? editorStatement() : "";
     }
+    if (!sql.trim()) {
+      const text = sqlRef.current[id] ?? "";
+      const stmts = splitStatements(text).filter((x) => /\S/.test(x));
+      sql = stmts[stmts.length - 1] ?? "";
+    }
+    if (!sql.trim()) {
+      setError("No query to export — run a query first");
+      return;
+    }
+    const sub = (await resolveParams([sql.trim()], "Export…"))?.[0];
+    if (sub === undefined) return;
+    sql = sub;
+    setExportDlg({
+      source: {
+        kind: "query",
+        defaultName: "query",
+        description: "Query result",
+        sql: sql.trim().replace(/;\s*$/, ""),
+      },
+      initialFormat,
+      filters: [],
+      sort: null,
+    });
+  }
+
+  async function exportRunSql(sql: string): Promise<QueryResult> {
+    if (!connection.permissions.allowSelect) {
+      throw new Error("SELECT is disabled for this connection");
+    }
+    return invoke<QueryResult>("run_sql", { sql });
   }
 
   function copyViewToSql() {
@@ -2513,7 +2845,7 @@ export default function Workspace({
           sql: `DROP ${isView ? "VIEW" : "TABLE"} ${quoteIdent(table)}`,
         });
         closeTabsForTable(table);
-        setStatus(`Dropped ${table}`);
+        done(`Dropped ${table}`);
         await loadSchema();
       },
     });
@@ -2531,7 +2863,7 @@ export default function Workspace({
             ? `DELETE FROM ${quoteIdent(table)}`
             : `TRUNCATE TABLE ${quoteIdent(table)}`;
         await invoke("run_sql", { sql: stmt });
-        setStatus(`Truncated ${table}`);
+        done(`Truncated ${table}`);
         const tab = tabs.find((t) => t.id === `data:${table}`);
         if (tab?.kind === "data" && active === tab.id) {
           await loadTable(tab.table, 0, tab.filters, tab.sort);
@@ -2651,62 +2983,6 @@ export default function Workspace({
     }
   }
 
-  async function exportTableToFile(table: string) {
-    const path = await save({
-      defaultPath: `${shortTable(table)}.sql`,
-      filters: [{ name: "SQL", extensions: ["sql"] }],
-    });
-    if (!path) return;
-    setBusy(true);
-    setError("");
-    setStatus("");
-    try {
-      const sqlDump = await invoke<string>("export_table_sql", {
-        table,
-        includeSchema: true,
-        includeData: true,
-      });
-      await invoke("write_text_file", { path, contents: sqlDump });
-      setStatus(`Exported ${table} → ${path}`);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function importCsvIntoTable(table: string) {
-    if (!connection.permissions.allowInsert) {
-      setError("INSERT is disabled for this connection");
-      return;
-    }
-    const path = await open({
-      multiple: false,
-      filters: [{ name: "CSV", extensions: ["csv"] }],
-    });
-    if (typeof path !== "string") return;
-    setBusy(true);
-    setError("");
-    setStatus("");
-    try {
-      const csv = await invoke<string>("read_text_file", { path });
-      const n = await invoke<number>("import_table_csv", {
-        table,
-        csv,
-        mode: "append",
-      });
-      setStatus(`Imported ${n} row(s) into ${table}`);
-      const tab = tabs.find((t) => t.id === `data:${table}`);
-      if (tab?.kind === "data" && active === tab.id) {
-        await loadTable(tab.table, tab.offset, tab.filters, tab.sort);
-      }
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function sqlCreateInTab(table: string) {
     try {
       const ddl = await invoke<string>("export_table_sql", {
@@ -2760,7 +3036,7 @@ export default function Workspace({
             quoteIdent(dest),
           );
           await invoke("run_sql", { sql });
-          setStatus(`Duplicated ${table} → ${dest}`);
+          done(`Duplicated ${table} → ${dest}`);
           await loadSchema();
           openData(dest);
         } catch (e) {
@@ -2808,7 +3084,7 @@ export default function Workspace({
       } else if (tab?.kind === "structure") {
         await loadDetails(tab.table);
       }
-      setStatus("Reconnected");
+      done("Reconnected");
     } catch (e) {
       setStatus("");
       setError(`Reconnect failed: ${String(e)}`);
@@ -2931,10 +3207,10 @@ export default function Workspace({
           ),
         );
         setActive(newId);
-        setStatus(`Created table ${name}`);
+        done(`Created table ${name}`);
       } else {
         patchTableEdit(tab.id, fresh);
-        setStatus(`Updated table ${tab.table}`);
+        done(`Updated table ${tab.table}`);
       }
       await loadSchema();
     } catch (e) {
@@ -2991,9 +3267,9 @@ export default function Workspace({
           ),
         );
         setActive(newId);
-        setStatus(`Created view ${name}`);
+        done(`Created view ${name}`);
       } else {
-        setStatus(`Updated view ${name}`);
+        done(`Updated view ${name}`);
       }
       setColumnsCache((prev) => {
         const { [name]: _drop, ...rest } = prev;
@@ -3106,7 +3382,7 @@ export default function Workspace({
         );
         setActive(newId);
       }
-      setStatus(`Saved ${tab.routineKind} ${name}`);
+      done(`Saved ${tab.routineKind} ${name}`);
       await loadRoutines();
     } catch (e) {
       setError(String(e));
@@ -3123,7 +3399,7 @@ export default function Workspace({
     setStatus("");
     try {
       await invoke("run_sql", { sql: stmt });
-      setStatus(okMessage);
+      done(okMessage);
       await loadSchema();
     } catch (e) {
       setError(String(e));
@@ -3167,7 +3443,7 @@ export default function Workspace({
             node.children.map((c) => tableRef(name, c.name, engine)),
           );
         }
-        setStatus(`Dropped ${name}`);
+        done(`Dropped ${name}`);
         await loadSchema();
       },
     });
@@ -3344,8 +3620,7 @@ export default function Workspace({
       }
       if (mysql) parts.push("SET FOREIGN_KEY_CHECKS=1;\n");
       await invoke("write_text_file", { path, contents: parts.join("\n") });
-      markRan(connection.id);
-      setStatus(
+      done(
         `Dumped ${tables.length - failed}/${tables.length} table(s) → ${path}`,
       );
     } catch (e) {
@@ -3372,7 +3647,7 @@ export default function Workspace({
         setSnippetsOpen((v) => !v);
       },
       reconnect: () => void reconnect(),
-      exportQueryCsv: () => void exportQueryCsv(),
+      exportQueryCsv: () => openExportForActive("csv"),
       runScript: () => void runScript(),
       stopQuery: stopRun,
       beginTx: () => void runTx("begin"),
@@ -3382,6 +3657,7 @@ export default function Workspace({
         focusSql(targetSqlId());
         setHelpOpen((v) => !v);
       },
+      toggleResultsPane: toggleResultsOrientation,
       globalSearch: () => setSearchOpen(true),
       inspectTable: () => void inspectTable(),
       dumpSchema: (includeData = true) => void dumpSchema(includeData),
@@ -3416,26 +3692,25 @@ export default function Workspace({
       },
       openSqlInTab: (sql: string) => void newQueryTab(sql),
       openVisualizeTab: () => openVisualizeTab(),
+      openVisualizeWithSql: (sql: string) => openVisualizeWithSql(sql),
+      visualizeResult: () => visualizeActiveResult(),
       aiSqlAssist: () => {
         if (!prefs.aiAssistLocal) {
           setStatus("Enable Local AI SQL assist in Preferences first");
           return;
         }
-        const p = window.prompt(
-          "Describe the query (e.g. list tables, count users, top 10 from orders):",
-        );
-        if (!p?.trim()) return;
-        newQueryTab(suggestSql(p, engine));
+        setPrompt({
+          title: "AI SQL assist",
+          description:
+            "Describe the query (e.g. list tables, count users, top 10 from orders).",
+          label: "Query description",
+          confirmLabel: "Suggest SQL",
+          onSubmit: (value) => {
+            if (value.trim()) newQueryTab(suggestSql(value, engine));
+          },
+        });
       },
-      copyGitAddForSql: () => {
-        const tab = tabs.find((t) => t.id === active);
-        if (tab?.kind !== "sql" || !tab.filePath) {
-          setStatus("Open or save a SQL file first (File → Save)");
-          return;
-        }
-        void copyText(`git add ${JSON.stringify(tab.filePath)}`);
-        setStatus("Copied git add command for current SQL file");
-      },
+      openGitScripts: () => setGitOpen(true),
     };
   });
 
@@ -3457,6 +3732,7 @@ export default function Workspace({
       commitTx: () => actionsRef.current?.commitTx(),
       rollbackTx: () => actionsRef.current?.rollbackTx(),
       toggleHelp: () => actionsRef.current?.toggleHelp(),
+      toggleResultsPane: () => actionsRef.current?.toggleResultsPane?.(),
       globalSearch: () => actionsRef.current?.globalSearch(),
       inspectTable: () => actionsRef.current?.inspectTable(),
       dumpSchema: (includeData) => actionsRef.current?.dumpSchema(includeData),
@@ -3468,8 +3744,10 @@ export default function Workspace({
       openTable: (ref) => actionsRef.current?.openTable?.(ref),
       openSqlInTab: (sql) => actionsRef.current?.openSqlInTab?.(sql),
       openVisualizeTab: () => actionsRef.current?.openVisualizeTab?.(),
+      openVisualizeWithSql: (sql) => actionsRef.current?.openVisualizeWithSql?.(sql),
+      visualizeResult: () => actionsRef.current?.visualizeResult?.(),
       aiSqlAssist: () => actionsRef.current?.aiSqlAssist?.(),
-      copyGitAddForSql: () => actionsRef.current?.copyGitAddForSql?.(),
+      openGitScripts: () => actionsRef.current?.openGitScripts?.(),
     };
     onActionsReadyRef.current?.(stable);
 
@@ -3532,8 +3810,10 @@ export default function Workspace({
   const pendingEdits =
     pending && editCtx && pending.result === editCtx.res ? pending.edits : null;
   const pendingCount = pendingEdits ? Object.keys(pendingEdits).length : 0;
-  const queuedValue = (row: number, column: string) =>
-    pendingEdits?.[`${row}\u0000${column}`]?.value;
+  const queuedValue = (row: number, column: string) => {
+    const e = pendingEdits?.[`${row}\u0000${column}`];
+    return e ? (e.value === null ? "NULL" : e.value) : undefined;
+  };
 
   const sqlTabCount = tabs.filter((t) => t.kind === "sql").length;
   const canEditQuery =
@@ -3600,12 +3880,12 @@ export default function Workspace({
               {connection.name}
             </button>
             <div className="mt-1 flex flex-wrap items-center gap-1.5">
-              <span className="text-[10px] text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 {workspaceMode === "admin" ? "Administration" : "Objects"}
                 {adminSupported(engine) ? " · click name to switch" : ""}
               </span>
               {isRestricted(connection.permissions) ? (
-                <Badge variant="outline" className="gap-1 text-[10px]">
+                <Badge variant="outline" className="gap-1 text-xs">
                   <Shield className="size-3" />
                   restricted
                 </Badge>
@@ -3614,7 +3894,7 @@ export default function Workspace({
           </div>
 
           {workspaceMode === "admin" ? (
-            <AdminNav active={adminView} onSelect={setAdminView} />
+            <AdminNav active={adminView} onSelect={setAdminView} engine={engine} />
           ) : (
             <>
           <div className="space-y-1.5 border-b border-border px-2 py-2">
@@ -3630,12 +3910,12 @@ export default function Workspace({
             </div>
             {engine !== "sqlite" ? (
               <label className="flex items-center gap-1.5">
-                <span className="shrink-0 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+                <span className="shrink-0 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
                   {isMysqlLike(engine) ? "DB" : "Schema"}
                 </span>
                 <span className="relative min-w-0 flex-1">
-                  <select
-                    className="h-7 w-full cursor-pointer appearance-none rounded-md border border-border bg-transparent py-0 pr-7 pl-2 font-mono text-[11px] leading-none text-foreground outline-none hover:bg-muted/40 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/20"
+                  <NativeSelect
+                    className="h-7 w-full cursor-pointer appearance-none rounded-md border border-border bg-transparent py-0 pr-7 pl-2 font-mono text-xs leading-none text-foreground outline-none hover:bg-muted/40 focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/20"
                     value={selectedSchema}
                     disabled={!schemaReady || schema.length === 0}
                     onChange={(e) => void selectSchema(e.target.value)}
@@ -3651,7 +3931,7 @@ export default function Workspace({
                         {s.name}
                       </option>
                     ))}
-                  </select>
+                  </NativeSelect>
                   <ChevronDown className="pointer-events-none absolute top-1/2 right-1.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
                 </span>
               </label>
@@ -3659,7 +3939,7 @@ export default function Workspace({
           </div>
 
           <div className="flex items-center justify-between px-3 pb-1">
-            <span className="text-[10px] font-semibold tracking-wide text-muted-foreground uppercase">
+            <span className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
               Entities {schemaReady ? tableCount : "…"}
             </span>
             <div className="flex items-center">
@@ -3667,7 +3947,7 @@ export default function Workspace({
                 <button
                   type="button"
                   data-testid="btn-show-hidden"
-                  className="mr-0.5 rounded px-1 py-0.5 text-[10px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                  className="mr-0.5 rounded px-1 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
                   title="Show hidden objects"
                   onClick={showAllHidden}
                 >
@@ -3693,6 +3973,7 @@ export default function Workspace({
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
+                    aria-label="New object"
                     title="New object"
                     className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
                     disabled={!connection.permissions.allowDdl}
@@ -3701,16 +3982,23 @@ export default function Workspace({
                   </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-44">
-                  <DropdownMenuItem onSelect={() => openNewTable()}>
+                  <DropdownMenuItem disabled={!engineCaps(engine).ddlEditor} onSelect={() => openNewTable()}>
                     New table
                   </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => setTemplatesOpen(true)}>
+                  <DropdownMenuItem disabled={!engineCaps(engine).ddlEditor} onSelect={() => setTemplatesOpen(true)}>
                     New table from template…
                   </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={openNewView}>
+                  <DropdownMenuItem
+                    disabled={!connection.permissions.allowInsert}
+                    onSelect={() => setImportDlg({ table: null })}
+                  >
+                    Import file as new table…
+                  </DropdownMenuItem>
+                  <DropdownMenuItem disabled={!engineCaps(engine).ddlEditor} onSelect={openNewView}>
                     New view
                   </DropdownMenuItem>
                   <DropdownMenuItem
+                    disabled={!engineCaps(engine).ddlEditor}
                     onSelect={() => openNewRoutine()}
                   >
                     New routine
@@ -3730,6 +4018,7 @@ export default function Workspace({
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
+                    aria-label="Dump / restore"
                     title="Dump / restore"
                     className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
                   >
@@ -3784,20 +4073,24 @@ export default function Workspace({
                 filtered.map((schemaNode) => (
                   <div key={schemaNode.name}>
                     {connection.engine !== "sqlite" && !selectedSchema ? (
-                      <div className="group/schema flex items-center px-2 py-1 text-[10px] font-medium text-muted-foreground">
+                      <div className="group/schema flex items-center px-2 py-1 text-xs font-medium text-muted-foreground">
                         <span className="min-w-0 flex-1 truncate">
                           {schemaNode.name}
                         </span>
                         {!["public", "dbo"].includes(schemaNode.name) &&
                         connection.permissions.allowDdl ? (
-                          <button
-                            type="button"
-                            title={`Drop ${isMysqlLike(engine) ? "database" : "schema"} ${schemaNode.name}`}
-                            className="rounded p-0.5 opacity-0 hover:bg-background hover:text-destructive group-hover/schema:opacity-100"
-                            onClick={() => askDropSchema(schemaNode.name)}
+                          <IconTip
+                            label={`Drop ${isMysqlLike(engine) ? "database" : "schema"} ${schemaNode.name}`}
                           >
-                            <Trash2 className="size-3" />
-                          </button>
+                            <button
+                              type="button"
+                              aria-label={`Drop ${isMysqlLike(engine) ? "database" : "schema"} ${schemaNode.name}`}
+                              className="rounded p-0.5 opacity-0 hover:bg-background hover:text-destructive group-hover/schema:opacity-100"
+                              onClick={() => askDropSchema(schemaNode.name)}
+                            >
+                              <Trash2 className="size-3" />
+                            </button>
+                          </IconTip>
                         ) : null}
                       </div>
                     ) : null}
@@ -3857,7 +4150,7 @@ export default function Workspace({
                               <TooltipTrigger asChild>
                                 <button
                                   type="button"
-                                  title="Structure"
+                                  aria-label="Structure"
                                   className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
                                   onClick={() => openStructure(full)}
                                 >
@@ -3873,6 +4166,7 @@ export default function Workspace({
                               <DropdownMenuTrigger asChild>
                                 <button
                                   type="button"
+                                  aria-label="Table actions"
                                   title="Table actions"
                                   data-testid={`schema-menu-${c.name}`}
                                   className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-foreground data-[state=open]:bg-background data-[state=open]:text-foreground"
@@ -3908,9 +4202,11 @@ export default function Workspace({
                                 )}
                                 <DropdownMenuItem
                                   disabled={busy}
-                                  onSelect={() => void exportTableToFile(full)}
+                                  onSelect={() =>
+                                    void openExport(full, [], null, { whole: true })
+                                  }
                                 >
-                                  Export To File…
+                                  Export data…
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
                                   disabled={
@@ -3918,9 +4214,9 @@ export default function Workspace({
                                     !connection.permissions.allowInsert ||
                                     isView
                                   }
-                                  onSelect={() => void importCsvIntoTable(full)}
+                                  onSelect={() => setImportDlg({ table: full })}
                                 >
-                                  Import from File…
+                                  Import data…
                                 </DropdownMenuItem>
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem
@@ -3990,7 +4286,7 @@ export default function Workspace({
               )}
               {schemaReady && routines.length > 0 ? (
                 <div>
-                  <div className="px-2 py-1 text-[10px] font-medium text-muted-foreground">
+                  <div className="px-2 py-1 text-xs font-medium text-muted-foreground">
                     Routines (
                     {
                       routines.filter(
@@ -4021,7 +4317,7 @@ export default function Workspace({
                       >
                         <Code2 className="size-3.5 shrink-0 opacity-60" />
                         <span className="truncate">{r.name}</span>
-                        <span className="ml-auto text-[9px] text-muted-foreground uppercase">
+                        <span className="ml-auto text-xs text-muted-foreground uppercase">
                           {r.kind === "procedure" ? "proc" : "fn"}
                         </span>
                       </button>
@@ -4032,7 +4328,7 @@ export default function Workspace({
           </ScrollArea>
 
           {selectedTable ? (
-            <div className="shrink-0 border-t border-border px-3 py-1.5 text-[11px]">
+            <div className="shrink-0 border-t border-border px-3 py-1.5 text-xs">
               <div
                 className="truncate font-mono font-medium"
                 title={selectedTable}
@@ -4208,6 +4504,22 @@ export default function Workspace({
             </div>
           </div>
 
+          <BusyBar
+            active={busy || !!structStats?.loading}
+            label={busyAction === "run" || busyAction === "script" ? "Running query" : "Loading"}
+          />
+          {applyProg && applyProg.total > 1 ? (
+            <div className="border-b border-border bg-card px-2 py-1">
+              <Progress
+                value={applyProg.done}
+                max={applyProg.total}
+                label="Applying changes"
+                detail={`${applyProg.done}/${applyProg.total}`}
+                showPercent
+              />
+            </div>
+          ) : null}
+
           {/* SQL pane — keep mounted (single shared editor) */}
           <div
             className={
@@ -4304,6 +4616,7 @@ export default function Workspace({
                         size="sm"
                         variant="ghost"
                         className={iconBtn}
+                        aria-label="Export / copy result"
                         title="Export / copy result"
                         disabled={
                           !q.result && !q.explainResult && !q.script?.length
@@ -4313,14 +4626,9 @@ export default function Workspace({
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="start" className="w-48">
-                      {EXPORT_FORMATS.map((f) => (
-                        <DropdownMenuItem
-                          key={f.id}
-                          onSelect={() => void exportQueryAs(f.id)}
-                        >
-                          Export {f.label}…
-                        </DropdownMenuItem>
-                      ))}
+                      <DropdownMenuItem onSelect={() => openExportForActive()}>
+                        Export data…
+                      </DropdownMenuItem>
                       <DropdownMenuSeparator />
                       {EXPORT_FORMATS.filter((f) => f.id !== "csv" && f.id !== "xlsx").map((f) => (
                         <DropdownMenuItem
@@ -4349,18 +4657,19 @@ export default function Workspace({
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
-                  <span className="ml-2 truncate text-[11px] text-muted-foreground">
+                  <span className="ml-2 truncate text-xs text-muted-foreground">
                     {activeTab?.kind === "sql" && activeTab.filePath
                       ? activeTab.filePath
                       : "SQL editor"}
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
+                  {engineCaps(engine).transactions ? (
                   <div className="flex items-center gap-0.5 rounded-md border border-border px-0.5">
                     {txActive ? (
                       <Badge
                         variant="outline"
-                        className="h-5 px-1.5 text-[10px] text-amber-600"
+                        className="h-5 px-1.5 text-xs text-amber-600"
                         title="A transaction is open on this connection"
                       >
                         TX
@@ -4369,7 +4678,7 @@ export default function Workspace({
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="h-6 px-1.5 text-[11px]"
+                      className="h-6 px-1.5 text-xs"
                       disabled={busy || txActive}
                       title="Start a transaction (BEGIN)"
                       onClick={() => void runTx("begin")}
@@ -4379,7 +4688,7 @@ export default function Workspace({
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="h-6 px-1.5 text-[11px]"
+                      className="h-6 px-1.5 text-xs"
                       disabled={busy || !txActive}
                       title="COMMIT"
                       onClick={() => void runTx("commit")}
@@ -4389,7 +4698,7 @@ export default function Workspace({
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="h-6 px-1.5 text-[11px]"
+                      className="h-6 px-1.5 text-xs"
                       disabled={busy || !txActive}
                       title="ROLLBACK"
                       onClick={() => void runTx("rollback")}
@@ -4397,6 +4706,7 @@ export default function Workspace({
                       Rollback
                     </Button>
                   </div>
+                  ) : null}
                   {busy && busyAction ? (
                     <Button
                       size="sm"
@@ -4409,6 +4719,24 @@ export default function Workspace({
                       Stop
                     </Button>
                   ) : null}
+                  <IconTip
+                    label={`Results ${resultsOrientation === "bottom" ? "on the right" : "below"}`}
+                  >
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className={iconBtn}
+                      data-testid="results-orientation-toggle"
+                      aria-label="Toggle results pane (bottom/right)"
+                      onClick={toggleResultsOrientation}
+                    >
+                      {resultsOrientation === "bottom" ? (
+                        <PanelBottom className="size-3.5" />
+                      ) : (
+                        <PanelRight className="size-3.5" />
+                      )}
+                    </Button>
+                  </IconTip>
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <Button
@@ -4451,7 +4779,7 @@ export default function Workspace({
                     disabled={busy}
                     title={
                       connection.engine === "mssql"
-                        ? "Explain is not supported for SQL Server yet"
+                        ? "Show estimated execution plan (nothing is executed)"
                         : "Show query plan (EXPLAIN)"
                     }
                     onClick={() => void explainSql()}
@@ -4465,17 +4793,18 @@ export default function Workspace({
                   </Button>
                   <label
                     className={cn(
-                      "flex items-center gap-1.5 text-[11px] text-muted-foreground",
-                      connection.engine === "sqlite" ||
-                        connection.engine === "mssql"
-                        ? "opacity-50"
-                        : null,
+                      "flex items-center gap-1.5 text-xs text-muted-foreground",
+                      connection.engine === "sqlite" || !pgCaps.explainAnalyze ? "opacity-50" : null,
                     )}
                     title={
                       connection.engine === "sqlite"
                         ? "SQLite uses EXPLAIN QUERY PLAN (Analyze N/A)"
+                        : !pgCaps.explainAnalyze
+                          ? (connection.engine === "clickhouse"
+                            ? "ClickHouse has no EXPLAIN ANALYZE"
+                            : `${pgFlavorLabel(pgFlavor)} does not support EXPLAIN ANALYZE`)
                         : connection.engine === "mssql"
-                          ? "Explain not supported on SQL Server yet"
+                          ? "Actual plan — runs the SELECT (rolled back), no open transaction allowed"
                           : "EXPLAIN ANALYZE — SELECT / WITH / VALUES only"
                     }
                   >
@@ -4484,9 +4813,7 @@ export default function Workspace({
                       className="size-3.5 accent-primary"
                       checked={q.analyzeExplain}
                       disabled={
-                        busy ||
-                        connection.engine === "sqlite" ||
-                        connection.engine === "mssql"
+                        busy || connection.engine === "sqlite" || !pgCaps.explainAnalyze
                       }
                       onChange={(e) =>
                         activeTab?.kind === "sql" &&
@@ -4498,36 +4825,75 @@ export default function Workspace({
                 </div>
               </div>
               <div
+                className={cn(
+                  "flex min-h-0 flex-1 overflow-hidden",
+                  resultsOrientation === "right" ? "flex-row" : "flex-col",
+                )}
+              >
+              <div
                 ref={editorHost}
                 data-testid="sql-editor"
                 className={cn(
-                  "overflow-auto border-b border-border bg-[#0a0c10]",
+                  "overflow-auto bg-background",
+                  resultsOrientation === "right"
+                    ? "border-r border-border"
+                    : "border-b border-border",
                   (q.result || q.explainResult || q.script) && sqlVisible
                     ? "shrink-0"
-                    : "min-h-0 flex-1",
+                    : "min-h-0 min-w-0 flex-1",
                 )}
                 style={
                   (q.result || q.explainResult || q.script) && sqlVisible
-                    ? { height: editorH }
+                    ? resultsOrientation === "right"
+                      ? { width: editorW }
+                      : { height: editorH }
                     : undefined
                 }
               />
               {(q.result || q.explainResult || q.script) && sqlVisible ? (
-                <ResizeHandle
-                  axis="y"
-                  className="z-10 border-b border-border"
-                  onDelta={(d) =>
-                    setEditorH((h) => {
-                      const next = clamp(h + d, 96, 560);
-                      localStorage.setItem(
-                        "re-dbviewer.editorH",
-                        String(next),
-                      );
-                      return next;
-                    })
-                  }
-                />
+                resultsOrientation === "right" ? (
+                  <ResizeHandle
+                    axis="x"
+                    className="z-10"
+                    onDelta={(d) =>
+                      setEditorW((w) => {
+                        const max = Math.max(
+                          240,
+                          (editorHost.current?.parentElement?.clientWidth ?? 1000) - 240,
+                        );
+                        const next = clamp(w + d, 240, max);
+                        localStorage.setItem("re-dbviewer.editorW", String(next));
+                        return next;
+                      })
+                    }
+                  />
+                ) : (
+                  <ResizeHandle
+                    axis="y"
+                    className="z-10 border-b border-border"
+                    onDelta={(d) =>
+                      setEditorH((h) => {
+                        const next = clamp(h + d, 96, 560);
+                        localStorage.setItem(
+                          "re-dbviewer.editorH",
+                          String(next),
+                        );
+                        return next;
+                      })
+                    }
+                  />
+                )
               ) : null}
+              <div
+                className={cn(
+                  "flex min-h-0 min-w-0 flex-col overflow-hidden",
+                  (q.result || q.explainResult || q.script) && sqlVisible
+                    ? "flex-1"
+                    : resultsOrientation === "bottom" && !busy
+                      ? "flex-1"
+                      : "hidden",
+                )}
+              >
               {sqlVisible && q.explainResult ? (
                 <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                   <div className="flex shrink-0 items-center gap-1 border-b border-border px-3 py-1">
@@ -4573,7 +4939,7 @@ export default function Workspace({
                         const cost = (p: typeof c.prev) =>
                           p.cost == null ? "n/a" : `${p.cost}${p.costLabel ? ` (${p.costLabel})` : ""}`;
                         return (
-                          <div className="shrink-0 border-b border-border bg-muted/30 px-3 py-1.5 font-mono text-[11px]">
+                          <div className="shrink-0 border-b border-border bg-muted/30 px-3 py-1.5 font-mono text-xs">
                             previous: {c.prev.steps} step(s), cost {cost(c.prev)}
                             {"  →  "}
                             current: {c.cur.steps} step(s), cost {cost(c.cur)}
@@ -4587,13 +4953,26 @@ export default function Workspace({
                   {q.explainView === "table" ? (
                     <ResultGrid result={q.explainResult} />
                   ) : (
-                    <div className="min-h-0 flex-1 overflow-hidden">
-                      <VisualExplain result={q.explainResult} />
+                    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                      <div className="min-h-0 flex-1 overflow-hidden">
+                        <VisualExplain result={q.explainResult} />
+                      </div>
+                      {engine === "mssql" ? (
+                        <MssqlMissingIndexNote
+                          missing={mssqlMissing}
+                          onOpenInEditor={(sql) => insertAtCursor(sql)}
+                        />
+                      ) : null}
                     </div>
                   )}
                 </div>
               ) : null}
-              {sqlVisible && !q.result && !q.explainResult && !q.script && !busy ? (
+              {sqlVisible &&
+              !q.result &&
+              !q.explainResult &&
+              !q.script &&
+              !busy &&
+              resultsOrientation === "bottom" ? (
                 <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-muted-foreground">
                   <div className="grid gap-2 font-mono text-xs">
                     <div className="flex justify-between gap-10">
@@ -4650,7 +5029,7 @@ export default function Workspace({
                     if (!r) return null;
                     return r.ok && r.result ? (
                       <>
-                        <div className="shrink-0 truncate border-b border-border bg-muted/30 px-3 py-1 font-mono text-[11px] text-muted-foreground">
+                        <div className="shrink-0 truncate border-b border-border bg-muted/30 px-3 py-1 font-mono text-xs text-muted-foreground">
                           {r.sql.replace(/\s+/g, " ")} · {r.durationMs}ms
                         </div>
                         <ResultGrid
@@ -4679,7 +5058,13 @@ export default function Workspace({
                   onPin={() => {
                     if (q.result) setPinned({ sql: q.lastSql, result: q.result });
                   }}
-                  onUnpin={() => setPinned(null)}
+                  onUnpin={() => {
+                    setPinned(null);
+                    setSideBySide(false);
+                  }}
+                  onSideBySide={() => setSideBySide(true)}
+                  orientation={resultsOrientation}
+                  onToggleOrientation={toggleResultsOrientation}
                 />
               ) : null}
               {sqlVisible && q.result && !q.explainResult ? (
@@ -4688,7 +5073,7 @@ export default function Workspace({
                     <button
                       type="button"
                       className={cn(
-                        "flex h-6 items-center gap-1 rounded-l-md px-2 text-[11px]",
+                        "flex h-6 items-center gap-1 rounded-l-md px-2 text-xs",
                         dataView === "grid"
                           ? "bg-muted text-foreground"
                           : "text-muted-foreground hover:text-foreground",
@@ -4701,7 +5086,7 @@ export default function Workspace({
                     <button
                       type="button"
                       className={cn(
-                        "flex h-6 items-center gap-1 rounded-r-md px-2 text-[11px]",
+                        "flex h-6 items-center gap-1 rounded-r-md px-2 text-xs",
                         dataView === "json"
                           ? "bg-muted text-foreground"
                           : "text-muted-foreground hover:text-foreground",
@@ -4728,7 +5113,9 @@ export default function Workspace({
                 />
               ) : null}
               {sqlVisible && q.result && !q.explainResult ? (
-                dataView === "json" ? (
+                <div className="flex min-h-0 flex-1 overflow-hidden">
+                  <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                {dataView === "json" ? (
                   <JsonResultView
                     result={q.result}
                     onCellEdit={
@@ -4742,6 +5129,7 @@ export default function Workspace({
                 ) : (
                   <ResultGrid
                     result={q.result}
+                    banner={q.stream ? <StreamBanner s={q.stream} /> : undefined}
                     exportContext={{
                       table: q.editMeta?.table ?? "table_name",
                       engine,
@@ -4755,8 +5143,34 @@ export default function Workspace({
                     }
                     cellOverride={queuedValue}
                   />
-                )
+                )}
+                  </div>
+                  {pinned && sideBySide ? (
+                    <div
+                      data-testid="pinned-pane"
+                      className="flex min-h-0 w-1/2 shrink-0 flex-col overflow-hidden border-l border-border"
+                    >
+                      <div className="flex shrink-0 items-center gap-1 border-b border-border bg-muted/30 px-3 py-1 text-xs">
+                        <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground">
+                          Pinned · {oneLine(pinned.sql)}
+                        </span>
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          data-testid="pinned-pane-close"
+                          aria-label="Close pinned result"
+                          onClick={() => setSideBySide(false)}
+                        >
+                          Close
+                        </Button>
+                      </div>
+                      <ResultGrid result={pinned.result} />
+                    </div>
+                  ) : null}
+                </div>
               ) : null}
+              </div>
+              </div>
             </div>
             {helpOpen ? (
               <ContextHelpPanel
@@ -4808,7 +5222,7 @@ export default function Workspace({
                         ) : (
                           <button
                             type="button"
-                            className="text-[10px] font-semibold tracking-wide text-muted-foreground hover:text-foreground"
+                            className="text-xs font-semibold tracking-wide text-muted-foreground hover:text-foreground"
                             title="Toggle AND / OR"
                             onClick={() =>
                               patchFilterRow(i, {
@@ -4820,8 +5234,7 @@ export default function Workspace({
                           </button>
                         )}
                       </div>
-                      <select
-                        className={selectClass}
+                      <NativeSelect
                         value={f.column}
                         onChange={(e) =>
                           patchFilterRow(i, { column: e.target.value })
@@ -4832,9 +5245,8 @@ export default function Workspace({
                             {c.name}
                           </option>
                         ))}
-                      </select>
-                      <select
-                        className={selectClass}
+                      </NativeSelect>
+                      <NativeSelect
                         value={f.op}
                         onChange={(e) =>
                           patchFilterRow(i, {
@@ -4847,11 +5259,12 @@ export default function Workspace({
                             {o.label}
                           </option>
                         ))}
-                      </select>
+                      </NativeSelect>
                       {needsValue ? (
                         <Input
                           className="h-8 min-w-[8rem] flex-1 font-mono text-xs"
                           placeholder="Enter Value"
+                          data-testid={`filter-value-${i}`}
                           value={f.value ?? ""}
                           onChange={(e) =>
                             patchFilterRow(i, { value: e.target.value })
@@ -4863,38 +5276,44 @@ export default function Workspace({
                       ) : (
                         <div className="h-8 min-w-[8rem] flex-1" />
                       )}
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-8 w-8 shrink-0 p-0 text-muted-foreground"
-                        disabled={busy}
-                        onClick={() => removeFilterRow(i)}
-                        title="Remove filter"
-                      >
-                        <Minus className="size-3.5" />
-                      </Button>
+                      <IconTip label="Remove filter">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-8 w-8 shrink-0 p-0 text-muted-foreground"
+                          disabled={busy}
+                          onClick={() => removeFilterRow(i)}
+                          aria-label="Remove filter"
+                        >
+                          <Minus className="size-3.5" />
+                        </Button>
+                      </IconTip>
                       {i === 0 ? (
                         <>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="h-8 w-8 shrink-0 p-0 text-muted-foreground"
-                            disabled={busy}
-                            onClick={addFilterRow}
-                            title="Add filter"
-                          >
-                            <Plus className="size-3.5" />
-                          </Button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={applyFilters}
-                            title="Apply filters"
-                            className="flex size-8 shrink-0 items-center justify-center rounded-full text-black shadow-sm disabled:opacity-50"
-                            style={{ backgroundColor: accent }}
-                          >
-                            <Search className="size-3.5" />
-                          </button>
+                          <IconTip label="Add filter">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-8 w-8 shrink-0 p-0 text-muted-foreground"
+                              disabled={busy}
+                              onClick={addFilterRow}
+                              aria-label="Add filter"
+                            >
+                              <Plus className="size-3.5" />
+                            </Button>
+                          </IconTip>
+                          <IconTip label="Apply filters">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={applyFilters}
+                              aria-label="Apply filters"
+                              className="flex size-8 shrink-0 items-center justify-center rounded-full text-black shadow-sm disabled:opacity-50"
+                              style={{ backgroundColor: accent }}
+                            >
+                              <Search className="size-3.5" />
+                            </button>
+                          </IconTip>
                         </>
                       ) : (
                         <div className="w-[4.5rem] shrink-0" aria-hidden />
@@ -4916,7 +5335,7 @@ export default function Workspace({
                   />
                 </div>
                 {findText.trim() && dataResult ? (
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-xs text-muted-foreground">
                     {findView?.result.rows.length ?? 0} / {dataResult.rows.length}
                   </span>
                 ) : null}
@@ -4924,7 +5343,7 @@ export default function Workspace({
                   <button
                     type="button"
                     className={cn(
-                      "flex h-6 items-center gap-1 rounded-l-md px-2 text-[11px]",
+                      "flex h-6 items-center gap-1 rounded-l-md px-2 text-xs",
                       dataView === "grid"
                         ? "bg-muted text-foreground"
                         : "text-muted-foreground hover:text-foreground",
@@ -4937,7 +5356,7 @@ export default function Workspace({
                   <button
                     type="button"
                     className={cn(
-                      "flex h-6 items-center gap-1 rounded-r-md px-2 text-[11px]",
+                      "flex h-6 items-center gap-1 rounded-r-md px-2 text-xs",
                       dataView === "json"
                         ? "bg-muted text-foreground"
                         : "text-muted-foreground hover:text-foreground",
@@ -4977,6 +5396,45 @@ export default function Workspace({
                   <ResultGrid
                     key={`data-grid:${activeTab.table}`}
                     result={findView.result}
+                    onLoadMore={
+                      dataExhausted
+                        ? undefined
+                        : () => void loadMore()
+                    }
+                    loadingMore={loadingMore}
+                    banner={
+                      dataExhausted && (activeTab.loaded ?? 0) > 0 ? (
+                        <div className="shrink-0 border-b border-border px-3 py-1 text-xs text-muted-foreground">
+                          {`All ${(dataResult?.rows.length ?? 0).toLocaleString()} loaded rows shown`}
+                        </div>
+                      ) : undefined
+                    }
+                    onLoadUnique={(column) =>
+                      loadUnique(activeTab.table, activeTab.filters, column)
+                    }
+                    onLoadColumnValues={(column, mode, limit) =>
+                      loadColumnValues(activeTab.table, activeTab.filters, column, mode, limit)
+                    }
+                    onSortTo={(column, dir) =>
+                      updateActiveData({
+                        sort: dir ? { column, desc: dir === "desc" } : null,
+                        offset: 0,
+                      })
+                    }
+                    onHideColumn={toggleColumnHidden}
+                    onResetLayout={() => setHiddenColumns([])}
+                    onFilterColumn={focusFilterColumn}
+                    onSetNull={(rowIndex, column) =>
+                      handleCellEdit(mapIdx(rowIndex), column, null)
+                    }
+                    onAddFilterValue={(column, value) =>
+                      openData(activeTab.table, [
+                        ...activeTab.filters,
+                        value === null
+                          ? { column, op: "is_null", join: "and" }
+                          : { column, op: "eq", value: String(value), join: "and" },
+                      ])
+                    }
                     exportContext={{ table: activeTab.table, engine }}
                     columnsMeta={details?.columns}
                     foreignKeys={details?.foreignKeys ?? []}
@@ -5056,7 +5514,7 @@ export default function Workspace({
                   </button>
                 ))}
                 <span
-                  className="ml-auto max-w-[55%] truncate font-mono text-[11px] text-muted-foreground"
+                  className="ml-auto max-w-[55%] truncate font-mono text-xs text-muted-foreground"
                   title={formatTableStatsLine({
                     table: activeTab.table,
                     columns: details?.columns.length,
@@ -5110,26 +5568,20 @@ export default function Workspace({
                     >
                       <RefreshCw className="size-3.5" />
                     </Button>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button size="sm" variant="outline" className="h-8">
-                          <Download className="size-3.5" />
-                          Export
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem
-                          onClick={() => void exportSql(true, false)}
-                        >
-                          SQL schema
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() => void exportSql(true, true)}
-                        >
-                          SQL schema + data
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8"
+                      onClick={() =>
+                        void openExport(activeTab.table, [], null, {
+                          whole: true,
+                          initialFormat: "sqldump",
+                        })
+                      }
+                    >
+                      <Download className="size-3.5" />
+                      Export data…
+                    </Button>
                   </div>
                   <div className="min-h-0 flex-1 overflow-auto">
                     <Table>
@@ -5342,7 +5794,9 @@ export default function Workspace({
               data-testid="visualize-tab-pane"
               className="flex min-h-0 flex-1 flex-col overflow-hidden p-2"
             >
-              <VisualizeData connection={connection} embedded />
+              <Suspense fallback={null}>
+                <VisualizeData key={activeTab.id} connection={connection} embedded initialSql={activeTab.sql} />
+              </Suspense>
             </div>
           ) : null}
 
@@ -5358,7 +5812,7 @@ export default function Workspace({
         </main>
       </div>
 
-      <footer className="relative flex h-8 shrink-0 items-center border-t border-border bg-card px-2 text-[11px]">
+      <footer className="relative flex h-8 shrink-0 items-center border-t border-border bg-card px-2 text-xs">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <span
             data-testid="connection-health"
@@ -5422,7 +5876,9 @@ export default function Workspace({
             )}
           >
             {busy
-              ? "Working…"
+              ? busyAction && elapsed >= 1
+                ? `Running… ${elapsed}s`
+                : "Working…"
               : footerMsg ||
                 (footerResult
                   ? (footerResult.rowsAffected != null
@@ -5434,8 +5890,20 @@ export default function Workspace({
                     (activeTab?.kind === "sql" && q.editMeta
                       ? ` · editable (${shortTable(q.editMeta.table)})`
                       : "")
-                  : "No Data")}
+                  : activeTab?.kind === "structure" && details
+                    ? `${shortTable(activeTab.table)} · ${details.columns.length} columns`
+                    : "No Data")}
           </span>
+          {busy && busyAction ? (
+            <button
+              type="button"
+              data-testid="status-cancel"
+              className="shrink-0 rounded px-1.5 text-xs text-destructive hover:bg-destructive/10"
+              onClick={stopRun}
+            >
+              Cancel
+            </button>
+          ) : null}
         </div>
 
         {activeTab?.kind === "data" ? (
@@ -5457,12 +5925,17 @@ export default function Workspace({
               <span className="min-w-6 text-center font-mono text-muted-foreground">
                 {Math.floor(activeTab.offset / pageSize) + 1}
               </span>
+              {engine === "clickhouse" ? (
+                <span className="text-xs text-muted-foreground" data-testid="ch-unordered-hint">
+                  unordered, add a sort for stable paging
+                </span>
+              ) : null}
 
               <Button
                 size="sm"
                 variant="ghost"
                 className="h-6 w-6 p-0"
-                disabled={busy || (dataResult?.rows.length ?? 0) < pageSize}
+                disabled={busy || (activeTab.loaded ?? 0) > 0 || (dataResult?.rows.length ?? 0) < pageSize}
                 onClick={() =>
                   updateActiveData({ offset: activeTab.offset + pageSize })
                 }
@@ -5477,7 +5950,7 @@ export default function Workspace({
           {connection.config.safeMode ? (
             <span
               data-testid="safe-mode-badge"
-              className="rounded border border-amber-600/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-200"
+              className="rounded border border-amber-600/40 bg-amber-500/15 px-1.5 py-0.5 text-xs font-medium text-amber-800 dark:text-amber-200"
               title="Safe mode: write and destructive SQL require confirmation"
             >
               Safe mode
@@ -5489,8 +5962,8 @@ export default function Workspace({
           />
           {activeTab?.kind === "data" ? (
           <div className="flex items-center gap-0.5">
-            <select
-              className="mr-1 h-6 rounded border border-input bg-background px-1 text-[11px] text-foreground outline-none dark:[color-scheme:dark]"
+            <NativeSelect
+              className="mr-1 h-6 px-1"
               value={pageSize}
               disabled={busy}
               title="Rows per page"
@@ -5503,7 +5976,7 @@ export default function Workspace({
                   {n} / page
                 </option>
               ))}
-            </select>
+            </NativeSelect>
             <Button
               size="sm"
               variant="ghost"
@@ -5513,11 +5986,13 @@ export default function Workspace({
             >
               <RefreshCw className={cn("size-3.5", busy && "animate-spin")} />
             </Button>
+            <IconTip label={draftRow ? "Cancel add row (Esc)" : "Add row"}>
             <Button
               size="sm"
               variant="ghost"
               className="h-6 w-6 p-0"
               disabled={busy}
+              aria-label={draftRow ? "Cancel add row (Esc)" : "Add row"}
               onClick={() => {
                 if (draftRow) {
                   setDraftRow(null);
@@ -5526,7 +6001,6 @@ export default function Workspace({
                 }
                 startAddRow();
               }}
-              title={draftRow ? "Cancel add row (Esc)" : "Add row"}
             >
               {draftRow ? (
                 <X className="size-3.5" />
@@ -5534,6 +6008,7 @@ export default function Workspace({
                 <Plus className="size-3.5" />
               )}
             </Button>
+            </IconTip>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -5541,6 +6016,7 @@ export default function Workspace({
                   variant="ghost"
                   className="h-6 w-6 p-0"
                   disabled={busy}
+                  aria-label="Table actions"
                   title="Table actions"
                 >
                   <Settings className="size-3.5" />
@@ -5554,28 +6030,9 @@ export default function Workspace({
                 collisionPadding={12}
                 className="w-52"
               >
-                <DropdownMenuItem onClick={() => void exportCsv(false)}>
-                  Export whole table
+                <DropdownMenuItem onClick={() => openExportForActive()}>
+                  Export data…
                 </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => void exportCsv(true)}>
-                  Export filtered view
-                </DropdownMenuItem>
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>Export loaded rows</DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent
-                    collisionPadding={12}
-                    className="w-40"
-                  >
-                    {EXPORT_FORMATS.map((f) => (
-                      <DropdownMenuItem
-                        key={f.id}
-                        onClick={() => void exportQueryAs(f.id)}
-                      >
-                        {f.label}
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger>
                     Hide columns
@@ -5612,18 +6069,14 @@ export default function Workspace({
                   </DropdownMenuSubContent>
                 </DropdownMenuSub>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => void importCsv("append")}>
-                  Import CSV (append)
-                </DropdownMenuItem>
                 <DropdownMenuItem
-                  variant="destructive"
-                  disabled={!connection.permissions.allowDelete}
-                  onClick={() => void importCsv("replace")}
+                  disabled={!connection.permissions.allowInsert}
+                  onClick={() => {
+                    const t = tabs.find((x) => x.id === active);
+                    if (t?.kind === "data") setImportDlg({ table: t.table });
+                  }}
                 >
-                  Import CSV (replace all rows)…
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => void importJson()}>
-                  Import JSON (array of objects)
+                  Import data…
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   onClick={() => {
@@ -5664,7 +6117,7 @@ export default function Workspace({
         engine={engine}
         connectionId={connection.id}
         onClose={() => setEventOpen(false)}
-        onCreated={() => setStatus("Event created")}
+        onCreated={() => done("Event created")}
       />
       <TriggerDialog
         open={triggerOpen}
@@ -5673,7 +6126,7 @@ export default function Workspace({
         tables={Object.keys(tableKinds).filter((t) => tableKinds[t] !== "view")}
         defaultTable={selectedTable}
         onClose={() => setTriggerOpen(false)}
-        onCreated={() => setStatus("Trigger created")}
+        onCreated={() => done("Trigger created")}
       />
       <SchemaInspectorDialog
         open={schemaInspectOpen}
@@ -5682,6 +6135,65 @@ export default function Workspace({
         schema={schema}
         onClose={() => setSchemaInspectOpen(false)}
         onOpenTable={(ref) => openData(ref)}
+      />
+      <QueryParamsDialog
+        request={paramsReq?.request ?? null}
+        onSubmit={(v) => paramsReq?.resolve(v)}
+        onCancel={() => paramsReq?.resolve(null)}
+      />
+      <ExportDataDialog
+        open={exportDlg !== null}
+        onClose={() => setExportDlg(null)}
+        source={exportDlg?.source ?? null}
+        engine={engine}
+        initialFormat={exportDlg?.initialFormat}
+        runSql={exportRunSql}
+        buildTableSql={
+          exportDlg?.source.table
+            ? (cols, limit, page) =>
+                tableExportSql(exportDlg.source.table!, exportDlg.filters, exportDlg.sort, cols, limit, page)
+            : undefined
+        }
+        buildCountSql={
+          exportDlg?.source.table
+            ? () => `SELECT COUNT(*) FROM ${quoteIdent(exportDlg.source.table!)}${buildWhere(exportDlg.filters)}`
+            : undefined
+        }
+        loadSqlDump={
+          exportDlg?.source.table
+            ? () =>
+                invoke<string>("export_table_sql", {
+                  table: exportDlg.source.table,
+                  includeSchema: true,
+                  includeData: true,
+                })
+            : undefined
+        }
+        onExported={({ path, rows }) => setStatus(`Exported ${rows} rows → ${path}`)}
+      />
+      <ImportDataDialog
+        open={importDlg !== null}
+        onClose={() => setImportDlg(null)}
+        engine={engine}
+        connectionId={connection.id}
+        table={importDlg?.table ?? null}
+        tables={Object.keys(tableKinds).filter((t) => tableKinds[t] !== "view")}
+        permissions={connection.permissions}
+        safeMode={!!connection.config.safeMode}
+        confirmDestructive={loadPreferences().confirmDestructive}
+        txActive={txActive}
+        runSql={(sql) => invoke<QueryResult>("run_sql", { sql })}
+        describe={fetchDetails}
+        confirm={askNative}
+        onImported={({ table, rows, created }) => {
+          setStatus(`Imported ${rows} rows into ${table}`);
+          if (created) void loadSchema();
+          const tab = tabs.find((t) => t.id === `data:${table}`);
+          if (tab?.kind === "data" && active === tab.id) {
+            void loadTable(tab.table, 0, tab.filters, tab.sort);
+            void loadDetails(tab.table);
+          }
+        }}
       />
       <DumpTablesDialog
         open={dumpOpen}
@@ -5693,8 +6205,7 @@ export default function Workspace({
         onClose={() => setDumpOpen(false)}
         onDone={(m) => {
           setError("");
-          setStatus(m);
-          markRan(connection.id);
+          done(m);
           void loadSchema();
         }}
       />
@@ -5718,6 +6229,19 @@ export default function Workspace({
               {confirm?.confirmLabel}
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={gitOpen} onOpenChange={setGitOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Git: Scripts</DialogTitle>
+          </DialogHeader>
+          <GitScriptsPanel
+            folder={prefs.scriptsFolder || null}
+            onPickFolder={() => void pickScriptsFolder()}
+            onOpenFile={(p) => void openScriptFile(p)}
+          />
         </DialogContent>
       </Dialog>
 

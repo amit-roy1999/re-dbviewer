@@ -7,7 +7,28 @@ use super::super::types::{
     IndexInfo, PlaceholderStyle, QueryResult, SchemaNode, TableDetails, TableFilter, TableSort,
 };
 
-fn opts(config: &ConnectionConfig) -> mysql_async::OptsBuilder {
+const P12_HINT: &str = "MySQL client certificates must be a PKCS#12 (.p12/.pfx) file - convert with: openssl pkcs12 -export -in client.pem -inkey client.key -out client.p12";
+
+/// Client identity (mTLS) from the saved cert path; PKCS#12 only. Never echoes file contents.
+fn client_identity(config: &ConnectionConfig) -> Result<Option<mysql_async::ClientIdentity>, String> {
+    let Some(cert) = config.ssl_cert_path() else {
+        return Ok(None);
+    };
+    let lower = cert.to_ascii_lowercase();
+    if !(lower.ends_with(".p12") || lower.ends_with(".pfx")) {
+        return Err(P12_HINT.to_string());
+    }
+    if !std::path::Path::new(cert).is_file() {
+        return Err(format!("client identity file not found: {cert}"));
+    }
+    let mut id = mysql_async::ClientIdentity::new(std::path::PathBuf::from(cert).into());
+    if let Some(pw) = config.ssl_key_password_opt() {
+        id = id.with_password(pw.to_string());
+    }
+    Ok(Some(id))
+}
+
+fn opts(config: &ConnectionConfig) -> Result<mysql_async::OptsBuilder, String> {
     let mut b = mysql_async::OptsBuilder::default()
         .ip_or_hostname(config.host_or("127.0.0.1"))
         .tcp_port(config.port.unwrap_or(3306))
@@ -29,13 +50,18 @@ fn opts(config: &ConnectionConfig) -> mysql_async::OptsBuilder {
         if mode == "verify-ca" {
             ssl = ssl.with_danger_skip_domain_validation(true);
         }
+        ssl = ssl.with_client_identity(client_identity(config)?);
         b = b.ssl_opts(Some(ssl));
     }
-    b
+    // Cloud IAM tokens are sent in cleartext inside the (forced) TLS channel.
+    if config.uses_cloud_auth() {
+        b = b.enable_cleartext_plugin(true);
+    }
+    Ok(b)
 }
 
 pub async fn test(config: &ConnectionConfig) -> Result<String, String> {
-    let pool = mysql_async::Pool::new(opts(config));
+    let pool = mysql_async::Pool::new(opts(config)?);
     let mut conn = pool.get_conn().await.map_err(|e| e.to_string())?;
     let v: Option<String> = conn
         .query_first("SELECT VERSION()")
@@ -47,7 +73,7 @@ pub async fn test(config: &ConnectionConfig) -> Result<String, String> {
 }
 
 pub async fn open(config: &ConnectionConfig) -> Result<mysql_async::Conn, String> {
-    let pool = mysql_async::Pool::new(opts(config));
+    let pool = mysql_async::Pool::new(opts(config)?);
     pool.get_conn().await.map_err(|e| e.to_string())
 }
 
@@ -280,6 +306,20 @@ pub async fn create_sql(conn: &mut mysql_async::Conn, table: &str) -> Result<Str
     .ok_or_else(|| format!("no CREATE SQL for table {table}"))
 }
 
+/// COM_STMT_PREPARE then close (never executes). `Some(message)` = server rejected the statement;
+/// ER_UNSUPPORTED_PS (1295) means "cannot be prepared", treated as no result.
+pub async fn check_sql(conn: &mut mysql_async::Conn, sql: &str) -> Result<Option<String>, String> {
+    match conn.prep(sql).await {
+        Ok(stmt) => {
+            let _ = conn.close(stmt).await;
+            Ok(None)
+        }
+        Err(mysql_async::Error::Server(e)) if e.code == 1295 => Ok(None),
+        Err(e @ mysql_async::Error::Server(_)) => Ok(Some(e.to_string())),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 pub async fn run_sql(conn: &mut mysql_async::Conn, sql: &str) -> Result<QueryResult, String> {
     if is_result_query(sql) {
         let mut result = conn.query_iter(sql).await.map_err(|e| e.to_string())?;
@@ -313,7 +353,7 @@ fn mysql_value_to_json(v: &Value) -> serde_json::Value {
         Value::NULL => serde_json::Value::Null,
         Value::Bytes(b) => match std::str::from_utf8(b) {
             Ok(s) => serde_json::Value::String(s.to_owned()),
-            Err(_) => serde_json::Value::String(format!("<blob {} bytes>", b.len())),
+            Err(_) => serde_json::Value::String(super::blob_to_text(&b)),
         },
         Value::Int(n) => serde_json::json!(n),
         Value::UInt(n) => serde_json::json!(n),
@@ -348,8 +388,50 @@ fn format_mysql_time(neg: bool, days: u32, h: u8, min: u8, s: u8, micros: u32) -
     }
 }
 
-fn mysql_row_to_json(row: &Row, ncols: usize) -> Vec<serde_json::Value> {
+pub(crate) fn mysql_row_to_json(row: &Row, ncols: usize) -> Vec<serde_json::Value> {
     (0..ncols)
         .map(|i| mysql_value_to_json(row.as_ref(i).unwrap_or(&Value::NULL)))
         .collect()
+}
+
+#[cfg(test)]
+mod tls_tests {
+    use super::*;
+
+    fn cfg(cert: &str) -> ConnectionConfig {
+        ConnectionConfig {
+            ssl_mode: Some("require".into()),
+            ssl_cert: Some(cert.into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn pem_cert_gives_conversion_hint() {
+        let e = client_identity(&cfg("/x/client-cert.pem")).unwrap_err();
+        assert!(e.contains("openssl pkcs12 -export"));
+        assert!(opts(&cfg("/x/client-cert.pem")).is_err());
+    }
+
+    #[test]
+    fn missing_p12_errors_without_secrets() {
+        let mut c = cfg("/nonexistent/c.P12");
+        c.ssl_key_password = Some("sekret".into());
+        let e = client_identity(&c).unwrap_err();
+        assert!(e.contains("not found") && !e.contains("sekret"));
+    }
+
+    #[test]
+    fn p12_gives_identity_and_no_cert_none() {
+        let dir = std::env::temp_dir().join(format!("redbv-p12-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("c.p12");
+        std::fs::write(&f, b"x").unwrap();
+        let mut c = cfg(f.to_str().unwrap());
+        c.ssl_key_password = Some("pw".into());
+        let id = client_identity(&c).unwrap().unwrap();
+        assert_eq!(id.password(), Some("pw"));
+        assert!(client_identity(&ConnectionConfig::default()).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

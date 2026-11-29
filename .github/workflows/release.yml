@@ -19,7 +19,7 @@ jobs:
           - platform: macos-latest
             args: ""
           - platform: ubuntu-22.04
-            args: "--bundles appimage,deb"
+            args: "--bundles appimage,deb,rpm"
           - platform: windows-latest
             args: ""
 
@@ -51,6 +51,7 @@ jobs:
         run: npm ci
 
       - uses: tauri-apps/tauri-action@v1
+        id: tauri
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
@@ -63,16 +64,42 @@ jobs:
 
             | Platform | Asset |
             |----------|--------|
-            | **Linux** | `.AppImage` or `.deb` |
+            | **Linux** | one-line installer (below), or `.AppImage` / `.deb` / `.rpm` |
             | **Windows** | NSIS `.exe` / `.msi` |
             | **macOS** | `.dmg` |
 
+            ### Linux one-liner
+            Detects your distro and installs a native package (pacman / apt / dnf / zypper) or an AppImage:
+            ```
+            curl -fsSL https://raw.githubusercontent.com/amit-roy1999/re-dbviewer/main/install.sh | sh
+            ```
+            Remove with `curl -fsSL https://raw.githubusercontent.com/amit-roy1999/re-dbviewer/main/install.sh | sh -s -- --uninstall`.
+
             ### Highlights
-            - Multi-engine SQL workbench (SQLite, PostgreSQL, MySQL/MariaDB, SQL Server)
+            - Multi-engine SQL workbench (SQLite, PostgreSQL, MySQL/MariaDB, SQL Server, DuckDB, ClickHouse, plus MongoDB and Redis workspaces)
             - Relation builder, Visualize Data, Visual Query Builder, Search Data
             - FK navigate/peek, vault/keyring passwords, safe mode, admin tools
 
-            Full notes: [docs/RELEASE_NOTES_v0.1.0.md](https://github.com/amit-roy1999/re-dbviewer/blob/main/docs/RELEASE_NOTES_v0.1.0.md) · [User guide](https://github.com/amit-roy1999/re-dbviewer/blob/main/docs/USER_GUIDE.md)
+            Full notes: [docs/RELEASE_NOTES_v__VERSION__.md](https://github.com/amit-roy1999/re-dbviewer/blob/main/docs/RELEASE_NOTES_v__VERSION__.md) · [User guide](https://github.com/amit-roy1999/re-dbviewer/blob/main/docs/USER_GUIDE.md)
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+
+      # Stable-named Linux assets + checksums for install.sh (same script the local install test uses).
+      - name: Package Linux assets for install.sh
+        if: matrix.platform == 'ubuntu-22.04'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ steps.tauri.outputs.releaseId }}
+        run: |
+          set -eu
+          VER=$(node -p "require('./package.json').version")
+          scripts/package-linux.sh src-tauri/target/release/bundle "$VER" dist-linux
+          for f in dist-linux/*; do
+            name=$(basename "$f")
+            gh api --method POST \
+              -H "Content-Type: application/octet-stream" \
+              "https://uploads.github.com/repos/${{ github.repository }}/releases/${RELEASE_ID}/assets?name=${name}" \
+              --input "$f" >/dev/null
+            echo "uploaded $name"
+          done

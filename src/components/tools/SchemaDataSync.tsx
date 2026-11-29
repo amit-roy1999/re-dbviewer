@@ -1,3 +1,5 @@
+import { notify } from "@/lib/notify";
+import { NativeSelect } from "@/components/ui/native-select";
 import { useEffect, useState } from "react";
 import type { SavedConnection } from "@/types";
 import {
@@ -9,7 +11,8 @@ import {
 import { loadEerModel } from "@/lib/eerModel";
 import { snapshotFromModel } from "@/lib/schemaCompare";
 import { buildSyncPlan, type SyncPlan } from "@/lib/schemaDataSync";
-import { migrateTables } from "@/lib/migrate";
+import { migrateTables, migrationPercent } from "@/lib/migrate";
+import { Progress } from "@/components/ui/progress";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Label } from "@/components/ui/label";
@@ -36,7 +39,12 @@ export function SchemaDataSync({ connection }: { connection: SavedConnection }) 
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [log, setLog] = useState<string[]>([]);
-  const [progress, setProgress] = useState("");
+  const [progress, setProgress] = useState<{
+    text: string;
+    done: number;
+    total: number;
+    pct: number | null;
+  } | null>(null);
 
   useEffect(() => {
     listSavedConnections()
@@ -97,6 +105,7 @@ export function SchemaDataSync({ connection }: { connection: SavedConnection }) 
       }
     } catch (e) {
       setError(String(e));
+      notify.error(String(e));
     } finally {
       setBusy(false);
     }
@@ -135,18 +144,27 @@ export function SchemaDataSync({ connection }: { connection: SavedConnection }) 
           },
           (line) => lines.push(line),
           () => false,
-          (m) => setProgress(m),
+          (m) =>
+            setProgress({
+              text: m.text,
+              done: m.tablesDone,
+              total: m.tablesTotal,
+              pct: migrationPercent(m),
+            }),
         );
         setLog(lines);
-        setProgress("");
+        setProgress(null);
+        notify.success("Sync complete");
         await analyze();
       } finally {
         for (const c of closers.reverse()) await c();
       }
     } catch (e) {
       setError(String(e));
+      notify.error(String(e));
     } finally {
       setBusy(false);
+      setProgress(null);
     }
   }
 
@@ -163,7 +181,7 @@ export function SchemaDataSync({ connection }: { connection: SavedConnection }) 
       <div className="flex flex-wrap items-end gap-2">
         <div className="grid gap-1">
           <Label>Target (B) — push missing from this connection (A)</Label>
-          <select
+          <NativeSelect
             data-testid="schema-sync-target"
             className="h-8 rounded-lg border border-input bg-transparent px-2 text-sm"
             value={targetId}
@@ -175,7 +193,7 @@ export function SchemaDataSync({ connection }: { connection: SavedConnection }) 
                 {c.name} ({c.engine})
               </option>
             ))}
-          </select>
+          </NativeSelect>
         </div>
         <Button
           size="sm"
@@ -194,8 +212,15 @@ export function SchemaDataSync({ connection }: { connection: SavedConnection }) 
           Push missing tables + data
         </Button>
       </div>
-      {progress ? (
-        <p className="text-xs text-muted-foreground">{progress}</p>
+      {busy && progress ? (
+        <Progress
+          value={progress.pct}
+          max={100}
+          label={progress.text}
+          detail={`${progress.done}/${progress.total} tables`}
+        />
+      ) : busy ? (
+        <Progress indeterminate label="Working…" />
       ) : null}
       {plan ? (
         <div className="min-h-0 flex-1 space-y-2 overflow-auto text-xs">

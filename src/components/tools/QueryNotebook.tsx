@@ -94,7 +94,7 @@ export function QueryNotebook({ connection }: { connection: SavedConnection }) {
             Run cell
           </Button>
           {c.out ? (
-            <pre className="max-h-40 overflow-auto rounded bg-muted/40 p-2 font-mono text-[11px]">
+            <pre className="max-h-40 overflow-auto rounded bg-muted/40 p-2 font-mono text-xs">
               {c.out}
             </pre>
           ) : null}

@@ -66,18 +66,18 @@ export function QueryHistoryPanel({
     >
       <button
         type="button"
-        className="flex h-7 shrink-0 items-center justify-between px-3 text-[11px] text-muted-foreground hover:bg-muted/50 hover:text-foreground"
+        className="flex h-7 shrink-0 items-center justify-between px-3 text-xs text-muted-foreground hover:bg-muted/50 hover:text-foreground"
         onClick={onToggle}
       >
         <span className="flex items-center gap-3">
           Output / History ({entries.length})
           {entries.length > 0 ? <TimingHistogram entries={entries} /> : null}
         </span>
-        <span className="font-mono text-[10px]">{open ? "▾" : "▸"}</span>
+        <span className="font-mono text-xs">{open ? "▾" : "▸"}</span>
       </button>
       {open ? (
         <div className="flex min-h-0 flex-1 flex-col">
-          <div className="flex shrink-0 items-center gap-1 px-2 pb-1 text-[11px]">
+          <div className="flex shrink-0 items-center gap-1 px-2 pb-1 text-xs">
             {(["history", "text"] as const).map((m) => (
               <button
                 key={m}
@@ -106,7 +106,7 @@ export function QueryHistoryPanel({
           {mode === "text" ? (
             <pre
               ref={logRef}
-              className="min-h-0 flex-1 overflow-auto px-3 pb-2 font-mono text-[11px] whitespace-pre-wrap text-foreground"
+              className="min-h-0 flex-1 overflow-auto px-3 pb-2 font-mono text-xs whitespace-pre-wrap text-foreground"
             >
               {textLog.length
                 ? textLog.join("\n")
@@ -115,7 +115,7 @@ export function QueryHistoryPanel({
           ) : (
         <div className="min-h-0 flex-1 overflow-auto px-2 pb-2">
           {entries.length === 0 ? (
-            <p className="px-1 py-2 text-[11px] text-muted-foreground">
+            <p className="px-1 py-2 text-xs text-muted-foreground">
               Run or Explain a query to see history here.
             </p>
           ) : (
@@ -128,7 +128,7 @@ export function QueryHistoryPanel({
                     onClick={() => onReuse(e.sql)}
                     title="Insert into editor"
                   >
-                    <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
+                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
                       <span
                         className={cn(
                           "font-mono",
@@ -141,7 +141,7 @@ export function QueryHistoryPanel({
                       <span>{new Date(e.at).toLocaleTimeString()}</span>
                       <span className="truncate">{e.message}</span>
                     </div>
-                    <div className="truncate font-mono text-[11px] text-foreground">
+                    <div className="truncate font-mono text-xs text-foreground">
                       {e.sql.replace(/\s+/g, " ")}
                     </div>
                   </button>

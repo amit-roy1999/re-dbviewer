@@ -35,8 +35,6 @@ function conn(perms: Partial<typeof FULL_PERMISSIONS> = {}): SavedConnection {
     id: "c1",
     name: "Demo",
     engine: "sqlite",
-    categoryId: null,
-    categoryName: null,
     isFavorite: false,
     accentColor: "#2563eb",
     config: { path: "/tmp/t.sqlite" },
