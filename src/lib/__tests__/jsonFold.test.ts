@@ -4,7 +4,6 @@ import { json } from "@codemirror/lang-json";
 import { foldedRanges } from "@codemirror/language";
 import { parseJsonCell } from "@/lib/jsonCell";
 import { foldAllRanges, foldLargeRanges, unfoldAllRanges } from "@/lib/jsonFold";
-// @ts-expect-error node builtin, no @types/node
 import { execSync } from "node:child_process";
 
 const emptyRects = () => ({ length: 0, item: () => null, [Symbol.iterator]: function* () {} }) as unknown as DOMRectList;

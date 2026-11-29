@@ -506,6 +506,11 @@ export default function Home({ onOpen, mcpConnectionIds = [] }: Props) {
     try {
       await invoke("delete_connection", { id });
       deleteStoredSqlTabs(id);
+      try {
+        localStorage.removeItem(`re-dbviewer:vqb-draft:${id}`);
+      } catch {
+        /* storage unavailable */
+      }
       setStatus("Connection deleted.");
       await reload();
     } catch (e) {

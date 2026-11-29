@@ -21,7 +21,7 @@ Tracks competitive gaps vs DBeaver / DataGrip / TablePlus / Beekeeper / Workbenc
 |----|---------|--------|
 | P0.1 | True query cancel (server-side) | done |
 | P0.2 | Deeper SQL autocomplete | done |
-| P0.3 | Visual query builder (MVP) | done |
+| P0.3 | Visual query builder (MVP; v2 in v0.2.0) | done |
 | P0.4 | Safe / production mode | done |
 | P0.5 | SSH/SSL polish | done |
 | P0.6 | Richer cells + Excel | done |

@@ -360,6 +360,7 @@ export function tauriInitScriptSource(): string {
           { id: 1, at: 1700000000000, client: "cursor", tool: "list_tables", connectionId: "conn-mysql-1", connectionName: "Demo MySQL", target: "", rows: 2, truncated: false, durationMs: 4, status: "denied", message: "not enabled" },
         ],
       },
+      builder: [],
       jobs: [],
       runs: [],
       runSeq: 0,
@@ -590,6 +591,7 @@ export function tauriInitScriptSource(): string {
             errors: [],
           };
         case "read_text_file":
+          if (typeof e2e.readText === "string") return e2e.readText;
           if (args && /e2e-connections\\.json$/.test(String(args.path || ""))) {
             return '{"format":"re-dbviewer-connections","version":1,"connections":[]}';
           }
@@ -598,9 +600,45 @@ export function tauriInitScriptSource(): string {
           return new TextEncoder().encode("id,name\\n3,Linus\\n4,Ken\\n").buffer;
         case "read_diagnostics":
           return "re-dbviewer diagnostics\\nversion=e2e\\n";
+        case "builder_list":
+          return structuredClone(store.builder.filter((b) => b.connectionId === args.connectionId && b.kind === args.kind));
+        case "builder_save": {
+          const it = structuredClone(args.item);
+          if (!it.name || it.name.trim().length < 1 || it.name.length > 120) throw "name must be 1..120 characters";
+          const old = it.id ? store.builder.find((b) => b.id === it.id) : null;
+          if (old && (old.connectionId !== it.connectionId || old.kind !== it.kind)) throw "item belongs to another connection";
+          const what = it.kind === "query" ? "saved query" : "relation";
+          const id = old ? old.id : "";
+          if (store.builder.some((b) => b.connectionId === it.connectionId && b.kind === it.kind && b.id !== id && b.name.toLowerCase() === it.name.toLowerCase())) {
+            throw 'a ' + what + ' named "' + it.name + '" already exists';
+          }
+          const now = Date.now();
+          if (old) {
+            old.name = it.name; old.json = it.json; old.updatedAt = now;
+            return structuredClone(old);
+          }
+          it.id = "b" + (++idSeq); it.createdAt = now; it.updatedAt = now;
+          store.builder.push(it);
+          return structuredClone(it);
+        }
+        case "builder_delete":
+          store.builder = store.builder.filter((b) => b.id !== args.id);
+          return null;
         case "list_schema":
+          if (flags.vqb) {
+            const sc = structuredClone(SCHEMA);
+            const ch = sc[0] && sc[0].children;
+            if (ch && !ch.some((c) => c.name === "comments")) ch.push({ name: "comments", kind: "table", children: [] });
+            return sc;
+          }
           return structuredClone(SCHEMA);
         case "describe_table":
+          if (flags.vqb) {
+            const t = String((args && args.table) || "").replace(/^.*\\./, "");
+            const col = (name, pk) => ({ name, dataType: pk ? "INT" : "VARCHAR", nullable: !pk, defaultValue: null, isPk: !!pk });
+            if (t === "orders") return { columns: [col("id", 1), { ...col("user_id"), dataType: "INT" }, col("total")], foreignKeys: [{ name: "fk_orders_user", columns: ["user_id"], refTable: "demo.users", refColumns: ["id"] }], indexes: [] };
+            if (t === "comments") return { columns: [col("id", 1), col("commentable_type"), { ...col("commentable_id"), dataType: "INT" }, col("body")], foreignKeys: [], indexes: [] };
+          }
           return {
             columns: [
               { name: "id", dataType: "INT", nullable: false, defaultValue: null, isPk: true },

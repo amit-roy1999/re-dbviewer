@@ -1,0 +1,639 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "postgres/has/exists",
+      "engine": "postgres",
+      "group": "postgres/has",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"public\".\"products\" t0\nWHERE EXISTS (\n    SELECT 1\n    FROM \"public\".\"comments\" s1\n    WHERE s1.\"commentable_id\" = t0.\"id\"\n      AND s1.\"commentable_type\" = 'product'\n  )",
+      "minRows": 1
+    },
+    {
+      "id": "postgres/has/in",
+      "engine": "postgres",
+      "group": "postgres/has",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"public\".\"products\" t0\nWHERE t0.\"id\" IN (\n    SELECT s1.\"commentable_id\"\n    FROM \"public\".\"comments\" s1\n    WHERE s1.\"commentable_type\" = 'product'\n  )",
+      "minRows": 1
+    },
+    {
+      "id": "postgres/has/join",
+      "engine": "postgres",
+      "group": "postgres/has",
+      "sql": "SELECT DISTINCT\n  t0.\"id\"\nFROM \"public\".\"products\" t0\nINNER JOIN \"public\".\"comments\" h1 ON h1.\"commentable_id\" = t0.\"id\" AND h1.\"commentable_type\" = 'product'",
+      "minRows": 1
+    },
+    {
+      "id": "postgres/has/derived",
+      "engine": "postgres",
+      "group": "postgres/has",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"public\".\"products\" t0\nLEFT JOIN (\n    SELECT d1.\"commentable_id\" AS k0, COUNT(*) AS n\n    FROM \"public\".\"comments\" d1\n    WHERE d1.\"commentable_type\" = 'product'\n    GROUP BY d1.\"commentable_id\"\n  ) a1 ON a1.k0 = t0.\"id\"\nWHERE COALESCE(a1.n, 0) >= 1",
+      "minRows": 1
+    },
+    {
+      "id": "postgres/not/exists",
+      "engine": "postgres",
+      "group": "postgres/not",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"public\".\"products\" t0\nWHERE NOT EXISTS (\n    SELECT 1\n    FROM \"public\".\"comments\" s1\n    WHERE s1.\"commentable_id\" = t0.\"id\"\n      AND s1.\"commentable_type\" = 'product'\n  )"
+    },
+    {
+      "id": "postgres/not/in",
+      "engine": "postgres",
+      "group": "postgres/not",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"public\".\"products\" t0\nWHERE (t0.\"id\" IS NULL OR t0.\"id\" NOT IN (\n    SELECT s1.\"commentable_id\"\n    FROM \"public\".\"comments\" s1\n    WHERE s1.\"commentable_type\" = 'product'\n      AND s1.\"commentable_id\" IS NOT NULL\n  ))"
+    },
+    {
+      "id": "postgres/not/join",
+      "engine": "postgres",
+      "group": "postgres/not",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"public\".\"products\" t0\nLEFT JOIN \"public\".\"comments\" h1 ON h1.\"commentable_id\" = t0.\"id\" AND h1.\"commentable_type\" = 'product'\nWHERE h1.\"commentable_id\" IS NULL"
+    },
+    {
+      "id": "postgres/not/derived",
+      "engine": "postgres",
+      "group": "postgres/not",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"public\".\"products\" t0\nLEFT JOIN (\n    SELECT d1.\"commentable_id\" AS k0, COUNT(*) AS n\n    FROM \"public\".\"comments\" d1\n    WHERE d1.\"commentable_type\" = 'product'\n    GROUP BY d1.\"commentable_id\"\n  ) a1 ON a1.k0 = t0.\"id\"\nWHERE COALESCE(a1.n, 0) = 0"
+    },
+    {
+      "id": "postgres/ge5/exists",
+      "engine": "postgres",
+      "group": "postgres/ge5",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"public\".\"products\" t0\nWHERE (\n    SELECT COUNT(*)\n    FROM \"public\".\"comments\" s1\n    WHERE s1.\"commentable_id\" = t0.\"id\"\n      AND s1.\"commentable_type\" = 'product'\n  ) >= 5",
+      "minRows": 1
+    },
+    {
+      "id": "postgres/ge5/in",
+      "engine": "postgres",
+      "group": "postgres/ge5",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"public\".\"products\" t0\nWHERE t0.\"id\" IN (\n    SELECT s1.\"commentable_id\"\n    FROM \"public\".\"comments\" s1\n    WHERE s1.\"commentable_type\" = 'product'\n    GROUP BY s1.\"commentable_id\"\n    HAVING COUNT(*) >= 5\n  )",
+      "minRows": 1
+    },
+    {
+      "id": "postgres/ge5/derived",
+      "engine": "postgres",
+      "group": "postgres/ge5",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"public\".\"products\" t0\nLEFT JOIN (\n    SELECT d1.\"commentable_id\" AS k0, COUNT(*) AS n\n    FROM \"public\".\"comments\" d1\n    WHERE d1.\"commentable_type\" = 'product'\n    GROUP BY d1.\"commentable_id\"\n  ) a1 ON a1.k0 = t0.\"id\"\nWHERE COALESCE(a1.n, 0) >= 5",
+      "minRows": 1
+    },
+    {
+      "id": "postgres/lt2/exists",
+      "engine": "postgres",
+      "group": "postgres/lt2",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"public\".\"products\" t0\nWHERE (\n    SELECT COUNT(*)\n    FROM \"public\".\"comments\" s1\n    WHERE s1.\"commentable_id\" = t0.\"id\"\n      AND s1.\"commentable_type\" = 'product'\n  ) < 2",
+      "minRows": 1
+    },
+    {
+      "id": "postgres/lt2/in",
+      "engine": "postgres",
+      "group": "postgres/lt2",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"public\".\"products\" t0\nWHERE (t0.\"id\" IS NULL OR t0.\"id\" NOT IN (\n    SELECT s1.\"commentable_id\"\n    FROM \"public\".\"comments\" s1\n    WHERE s1.\"commentable_type\" = 'product'\n      AND s1.\"commentable_id\" IS NOT NULL\n    GROUP BY s1.\"commentable_id\"\n    HAVING COUNT(*) >= 2\n  ))",
+      "minRows": 1
+    },
+    {
+      "id": "postgres/lt2/derived",
+      "engine": "postgres",
+      "group": "postgres/lt2",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"public\".\"products\" t0\nLEFT JOIN (\n    SELECT d1.\"commentable_id\" AS k0, COUNT(*) AS n\n    FROM \"public\".\"comments\" d1\n    WHERE d1.\"commentable_type\" = 'product'\n    GROUP BY d1.\"commentable_id\"\n  ) a1 ON a1.k0 = t0.\"id\"\nWHERE COALESCE(a1.n, 0) < 2",
+      "minRows": 1
+    },
+    {
+      "id": "postgres/tagsLike/exists",
+      "engine": "postgres",
+      "group": "postgres/tagsLike",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"public\".\"products\" t0\nWHERE EXISTS (\n    SELECT 1\n    FROM \"public\".\"product_tags\" s1\n    INNER JOIN \"public\".\"tags\" s2 ON s2.\"id\" = s1.\"tag_id\"\n    WHERE s1.\"product_id\" = t0.\"id\"\n      AND s2.\"name\" LIKE 'a%'\n  )",
+      "minRows": 1
+    },
+    {
+      "id": "postgres/tagsLike/in",
+      "engine": "postgres",
+      "group": "postgres/tagsLike",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"public\".\"products\" t0\nWHERE t0.\"id\" IN (\n    SELECT s1.\"product_id\"\n    FROM \"public\".\"product_tags\" s1\n    INNER JOIN \"public\".\"tags\" s2 ON s2.\"id\" = s1.\"tag_id\"\n    WHERE s2.\"name\" LIKE 'a%'\n  )",
+      "minRows": 1
+    },
+    {
+      "id": "postgres/tagsLike/join",
+      "engine": "postgres",
+      "group": "postgres/tagsLike",
+      "sql": "SELECT DISTINCT\n  t0.\"id\"\nFROM \"public\".\"products\" t0\nINNER JOIN \"public\".\"product_tags\" h1 ON h1.\"product_id\" = t0.\"id\"\nINNER JOIN \"public\".\"tags\" h2 ON h2.\"id\" = h1.\"tag_id\" AND h2.\"name\" LIKE 'a%'",
+      "minRows": 1
+    },
+    {
+      "id": "postgres/audit/exists",
+      "engine": "postgres",
+      "group": "postgres/audit",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"public\".\"users\" t0\nWHERE EXISTS (\n    SELECT 1\n    FROM \"audit\".\"audit_log\" s1\n    WHERE s1.\"row_id\" = t0.\"id\"\n      AND s1.\"table_name\" = 'users'\n  )",
+      "minRows": 1
+    },
+    {
+      "id": "postgres/audit/in",
+      "engine": "postgres",
+      "group": "postgres/audit",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"public\".\"users\" t0\nWHERE t0.\"id\" IN (\n    SELECT s1.\"row_id\"\n    FROM \"audit\".\"audit_log\" s1\n    WHERE s1.\"table_name\" = 'users'\n  )",
+      "minRows": 1
+    },
+    {
+      "id": "postgres/audit/join",
+      "engine": "postgres",
+      "group": "postgres/audit",
+      "sql": "SELECT DISTINCT\n  t0.\"id\"\nFROM \"public\".\"users\" t0\nINNER JOIN \"audit\".\"audit_log\" h1 ON h1.\"row_id\" = t0.\"id\" AND h1.\"table_name\" = 'users'",
+      "minRows": 1
+    },
+    {
+      "id": "postgres/total",
+      "engine": "postgres",
+      "group": "postgres/total",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"public\".\"products\" t0",
+      "minRows": 1
+    },
+    {
+      "id": "postgres/ownerAll",
+      "engine": "postgres",
+      "group": "postgres/ownerAll",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"public\".\"comments\" t0\nLEFT JOIN \"public\".\"products\" t1 ON t0.\"commentable_type\" = 'product' AND t1.\"id\" = t0.\"commentable_id\"\nLEFT JOIN \"public\".\"users\" t2 ON t0.\"commentable_type\" = 'user' AND t2.\"id\" = t0.\"commentable_id\"",
+      "minRows": 1,
+      "countSql": "SELECT COUNT(*) FROM comments"
+    },
+    {
+      "id": "postgres/inject0",
+      "engine": "postgres",
+      "group": "postgres/inject0",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"public\".\"products\" t0\nWHERE t0.\"name\" = 'x'' OR ''1''=''1'",
+      "rows": 0
+    },
+    {
+      "id": "postgres/inject1",
+      "engine": "postgres",
+      "group": "postgres/inject1",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"public\".\"products\" t0\nWHERE t0.\"name\" = '''; DROP TABLE products; --'",
+      "rows": 0
+    },
+    {
+      "id": "postgres/inject2",
+      "engine": "postgres",
+      "group": "postgres/inject2",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"public\".\"products\" t0\nWHERE t0.\"name\" = '\\'' OR 1=1 --'",
+      "rows": 0
+    },
+    {
+      "id": "postgres/inject3",
+      "engine": "postgres",
+      "group": "postgres/inject3",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"public\".\"products\" t0\nWHERE t0.\"name\" = 'a\\'",
+      "rows": 0
+    },
+    {
+      "id": "postgres/inject4",
+      "engine": "postgres",
+      "group": "postgres/inject4",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"public\".\"products\" t0\nWHERE t0.\"name\" = '%'' OR 1=1 OR '''",
+      "rows": 0
+    },
+    {
+      "id": "mysql/has/exists",
+      "engine": "mysql",
+      "group": "mysql/has",
+      "sql": "SELECT\n  t0.`id`\nFROM `products` t0\nWHERE EXISTS (\n    SELECT 1\n    FROM `comments` s1\n    WHERE s1.`commentable_id` = t0.`id`\n      AND s1.`commentable_type` = 'product'\n  )",
+      "minRows": 1
+    },
+    {
+      "id": "mysql/has/in",
+      "engine": "mysql",
+      "group": "mysql/has",
+      "sql": "SELECT\n  t0.`id`\nFROM `products` t0\nWHERE t0.`id` IN (\n    SELECT s1.`commentable_id`\n    FROM `comments` s1\n    WHERE s1.`commentable_type` = 'product'\n  )",
+      "minRows": 1
+    },
+    {
+      "id": "mysql/has/join",
+      "engine": "mysql",
+      "group": "mysql/has",
+      "sql": "SELECT DISTINCT\n  t0.`id`\nFROM `products` t0\nINNER JOIN `comments` h1 ON h1.`commentable_id` = t0.`id` AND h1.`commentable_type` = 'product'",
+      "minRows": 1
+    },
+    {
+      "id": "mysql/has/derived",
+      "engine": "mysql",
+      "group": "mysql/has",
+      "sql": "SELECT\n  t0.`id`\nFROM `products` t0\nLEFT JOIN (\n    SELECT d1.`commentable_id` AS k0, COUNT(*) AS n\n    FROM `comments` d1\n    WHERE d1.`commentable_type` = 'product'\n    GROUP BY d1.`commentable_id`\n  ) a1 ON a1.k0 = t0.`id`\nWHERE COALESCE(a1.n, 0) >= 1",
+      "minRows": 1
+    },
+    {
+      "id": "mysql/not/exists",
+      "engine": "mysql",
+      "group": "mysql/not",
+      "sql": "SELECT\n  t0.`id`\nFROM `products` t0\nWHERE NOT EXISTS (\n    SELECT 1\n    FROM `comments` s1\n    WHERE s1.`commentable_id` = t0.`id`\n      AND s1.`commentable_type` = 'product'\n  )"
+    },
+    {
+      "id": "mysql/not/in",
+      "engine": "mysql",
+      "group": "mysql/not",
+      "sql": "SELECT\n  t0.`id`\nFROM `products` t0\nWHERE (t0.`id` IS NULL OR t0.`id` NOT IN (\n    SELECT s1.`commentable_id`\n    FROM `comments` s1\n    WHERE s1.`commentable_type` = 'product'\n      AND s1.`commentable_id` IS NOT NULL\n  ))"
+    },
+    {
+      "id": "mysql/not/join",
+      "engine": "mysql",
+      "group": "mysql/not",
+      "sql": "SELECT\n  t0.`id`\nFROM `products` t0\nLEFT JOIN `comments` h1 ON h1.`commentable_id` = t0.`id` AND h1.`commentable_type` = 'product'\nWHERE h1.`commentable_id` IS NULL"
+    },
+    {
+      "id": "mysql/not/derived",
+      "engine": "mysql",
+      "group": "mysql/not",
+      "sql": "SELECT\n  t0.`id`\nFROM `products` t0\nLEFT JOIN (\n    SELECT d1.`commentable_id` AS k0, COUNT(*) AS n\n    FROM `comments` d1\n    WHERE d1.`commentable_type` = 'product'\n    GROUP BY d1.`commentable_id`\n  ) a1 ON a1.k0 = t0.`id`\nWHERE COALESCE(a1.n, 0) = 0"
+    },
+    {
+      "id": "mysql/ge5/exists",
+      "engine": "mysql",
+      "group": "mysql/ge5",
+      "sql": "SELECT\n  t0.`id`\nFROM `products` t0\nWHERE (\n    SELECT COUNT(*)\n    FROM `comments` s1\n    WHERE s1.`commentable_id` = t0.`id`\n      AND s1.`commentable_type` = 'product'\n  ) >= 5",
+      "minRows": 1
+    },
+    {
+      "id": "mysql/ge5/in",
+      "engine": "mysql",
+      "group": "mysql/ge5",
+      "sql": "SELECT\n  t0.`id`\nFROM `products` t0\nWHERE t0.`id` IN (\n    SELECT s1.`commentable_id`\n    FROM `comments` s1\n    WHERE s1.`commentable_type` = 'product'\n    GROUP BY s1.`commentable_id`\n    HAVING COUNT(*) >= 5\n  )",
+      "minRows": 1
+    },
+    {
+      "id": "mysql/ge5/derived",
+      "engine": "mysql",
+      "group": "mysql/ge5",
+      "sql": "SELECT\n  t0.`id`\nFROM `products` t0\nLEFT JOIN (\n    SELECT d1.`commentable_id` AS k0, COUNT(*) AS n\n    FROM `comments` d1\n    WHERE d1.`commentable_type` = 'product'\n    GROUP BY d1.`commentable_id`\n  ) a1 ON a1.k0 = t0.`id`\nWHERE COALESCE(a1.n, 0) >= 5",
+      "minRows": 1
+    },
+    {
+      "id": "mysql/lt2/exists",
+      "engine": "mysql",
+      "group": "mysql/lt2",
+      "sql": "SELECT\n  t0.`id`\nFROM `products` t0\nWHERE (\n    SELECT COUNT(*)\n    FROM `comments` s1\n    WHERE s1.`commentable_id` = t0.`id`\n      AND s1.`commentable_type` = 'product'\n  ) < 2",
+      "minRows": 1
+    },
+    {
+      "id": "mysql/lt2/in",
+      "engine": "mysql",
+      "group": "mysql/lt2",
+      "sql": "SELECT\n  t0.`id`\nFROM `products` t0\nWHERE (t0.`id` IS NULL OR t0.`id` NOT IN (\n    SELECT s1.`commentable_id`\n    FROM `comments` s1\n    WHERE s1.`commentable_type` = 'product'\n      AND s1.`commentable_id` IS NOT NULL\n    GROUP BY s1.`commentable_id`\n    HAVING COUNT(*) >= 2\n  ))",
+      "minRows": 1
+    },
+    {
+      "id": "mysql/lt2/derived",
+      "engine": "mysql",
+      "group": "mysql/lt2",
+      "sql": "SELECT\n  t0.`id`\nFROM `products` t0\nLEFT JOIN (\n    SELECT d1.`commentable_id` AS k0, COUNT(*) AS n\n    FROM `comments` d1\n    WHERE d1.`commentable_type` = 'product'\n    GROUP BY d1.`commentable_id`\n  ) a1 ON a1.k0 = t0.`id`\nWHERE COALESCE(a1.n, 0) < 2",
+      "minRows": 1
+    },
+    {
+      "id": "mysql/tagsLike/exists",
+      "engine": "mysql",
+      "group": "mysql/tagsLike",
+      "sql": "SELECT\n  t0.`id`\nFROM `products` t0\nWHERE EXISTS (\n    SELECT 1\n    FROM `product_tags` s1\n    INNER JOIN `tags` s2 ON s2.`id` = s1.`tag_id`\n    WHERE s1.`product_id` = t0.`id`\n      AND s2.`name` LIKE 'a%'\n  )",
+      "minRows": 1
+    },
+    {
+      "id": "mysql/tagsLike/in",
+      "engine": "mysql",
+      "group": "mysql/tagsLike",
+      "sql": "SELECT\n  t0.`id`\nFROM `products` t0\nWHERE t0.`id` IN (\n    SELECT s1.`product_id`\n    FROM `product_tags` s1\n    INNER JOIN `tags` s2 ON s2.`id` = s1.`tag_id`\n    WHERE s2.`name` LIKE 'a%'\n  )",
+      "minRows": 1
+    },
+    {
+      "id": "mysql/tagsLike/join",
+      "engine": "mysql",
+      "group": "mysql/tagsLike",
+      "sql": "SELECT DISTINCT\n  t0.`id`\nFROM `products` t0\nINNER JOIN `product_tags` h1 ON h1.`product_id` = t0.`id`\nINNER JOIN `tags` h2 ON h2.`id` = h1.`tag_id` AND h2.`name` LIKE 'a%'",
+      "minRows": 1
+    },
+    {
+      "id": "mysql/audit/exists",
+      "engine": "mysql",
+      "group": "mysql/audit",
+      "sql": "SELECT\n  t0.`id`\nFROM `users` t0\nWHERE EXISTS (\n    SELECT 1\n    FROM `audit_log` s1\n    WHERE s1.`row_id` = t0.`id`\n      AND s1.`table_name` = 'users'\n  )",
+      "minRows": 1
+    },
+    {
+      "id": "mysql/audit/in",
+      "engine": "mysql",
+      "group": "mysql/audit",
+      "sql": "SELECT\n  t0.`id`\nFROM `users` t0\nWHERE t0.`id` IN (\n    SELECT s1.`row_id`\n    FROM `audit_log` s1\n    WHERE s1.`table_name` = 'users'\n  )",
+      "minRows": 1
+    },
+    {
+      "id": "mysql/audit/join",
+      "engine": "mysql",
+      "group": "mysql/audit",
+      "sql": "SELECT DISTINCT\n  t0.`id`\nFROM `users` t0\nINNER JOIN `audit_log` h1 ON h1.`row_id` = t0.`id` AND h1.`table_name` = 'users'",
+      "minRows": 1
+    },
+    {
+      "id": "mysql/total",
+      "engine": "mysql",
+      "group": "mysql/total",
+      "sql": "SELECT\n  t0.`id`\nFROM `products` t0",
+      "minRows": 1
+    },
+    {
+      "id": "mysql/ownerAll",
+      "engine": "mysql",
+      "group": "mysql/ownerAll",
+      "sql": "SELECT\n  t0.`id`\nFROM `comments` t0\nLEFT JOIN `products` t1 ON t0.`commentable_type` = 'product' AND t1.`id` = t0.`commentable_id`\nLEFT JOIN `users` t2 ON t0.`commentable_type` = 'user' AND t2.`id` = t0.`commentable_id`",
+      "minRows": 1,
+      "countSql": "SELECT COUNT(*) FROM comments"
+    },
+    {
+      "id": "mysql/inject0",
+      "engine": "mysql",
+      "group": "mysql/inject0",
+      "sql": "SELECT\n  t0.`id`\nFROM `products` t0\nWHERE t0.`name` = 'x'' OR ''1''=''1'",
+      "rows": 0
+    },
+    {
+      "id": "mysql/inject1",
+      "engine": "mysql",
+      "group": "mysql/inject1",
+      "sql": "SELECT\n  t0.`id`\nFROM `products` t0\nWHERE t0.`name` = '''; DROP TABLE products; --'",
+      "rows": 0
+    },
+    {
+      "id": "mysql/inject2",
+      "engine": "mysql",
+      "group": "mysql/inject2",
+      "sql": "SELECT\n  t0.`id`\nFROM `products` t0\nWHERE t0.`name` = '\\\\'' OR 1=1 --'",
+      "rows": 0
+    },
+    {
+      "id": "mysql/inject3",
+      "engine": "mysql",
+      "group": "mysql/inject3",
+      "sql": "SELECT\n  t0.`id`\nFROM `products` t0\nWHERE t0.`name` = 'a\\\\'",
+      "rows": 0
+    },
+    {
+      "id": "mysql/inject4",
+      "engine": "mysql",
+      "group": "mysql/inject4",
+      "sql": "SELECT\n  t0.`id`\nFROM `products` t0\nWHERE t0.`name` = '%'' OR 1=1 OR '''",
+      "rows": 0
+    },
+    {
+      "id": "clickhouse/has/in",
+      "engine": "clickhouse",
+      "group": "clickhouse/has",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"app_demo\".\"users\" t0\nWHERE t0.\"id\" IN (\n    SELECT s1.\"user_id\"\n    FROM \"app_demo\".\"orders\" s1\n  )",
+      "minRows": 1
+    },
+    {
+      "id": "clickhouse/has/derived",
+      "engine": "clickhouse",
+      "group": "clickhouse/has",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"app_demo\".\"users\" t0\nLEFT JOIN (\n    SELECT d1.\"user_id\" AS k0, COUNT(*) AS n\n    FROM \"app_demo\".\"orders\" d1\n    GROUP BY d1.\"user_id\"\n  ) a1 ON a1.k0 = t0.\"id\"\nWHERE COALESCE(a1.n, 0) >= 1\nSETTINGS join_use_nulls = 1",
+      "minRows": 1
+    },
+    {
+      "id": "clickhouse/has/join",
+      "engine": "clickhouse",
+      "group": "clickhouse/has",
+      "sql": "SELECT DISTINCT\n  t0.\"id\"\nFROM \"app_demo\".\"users\" t0\nINNER JOIN \"app_demo\".\"orders\" h1 ON h1.\"user_id\" = t0.\"id\"",
+      "minRows": 1
+    },
+    {
+      "id": "clickhouse/not/in",
+      "engine": "clickhouse",
+      "group": "clickhouse/not",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"app_demo\".\"users\" t0\nWHERE (t0.\"id\" IS NULL OR t0.\"id\" NOT IN (\n    SELECT s1.\"user_id\"\n    FROM \"app_demo\".\"orders\" s1\n    WHERE s1.\"user_id\" IS NOT NULL\n  ))",
+      "minRows": 1
+    },
+    {
+      "id": "clickhouse/not/derived",
+      "engine": "clickhouse",
+      "group": "clickhouse/not",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"app_demo\".\"users\" t0\nLEFT JOIN (\n    SELECT d1.\"user_id\" AS k0, COUNT(*) AS n\n    FROM \"app_demo\".\"orders\" d1\n    GROUP BY d1.\"user_id\"\n  ) a1 ON a1.k0 = t0.\"id\"\nWHERE COALESCE(a1.n, 0) = 0\nSETTINGS join_use_nulls = 1",
+      "minRows": 1
+    },
+    {
+      "id": "clickhouse/not/join",
+      "engine": "clickhouse",
+      "group": "clickhouse/not",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"app_demo\".\"users\" t0\nLEFT JOIN \"app_demo\".\"orders\" h1 ON h1.\"user_id\" = t0.\"id\"\nWHERE h1.\"user_id\" IS NULL\nSETTINGS join_use_nulls = 1",
+      "minRows": 1
+    },
+    {
+      "id": "clickhouse/ge5/in",
+      "engine": "clickhouse",
+      "group": "clickhouse/ge5",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"app_demo\".\"users\" t0\nWHERE t0.\"id\" IN (\n    SELECT s1.\"user_id\"\n    FROM \"app_demo\".\"orders\" s1\n    GROUP BY s1.\"user_id\"\n    HAVING COUNT(*) >= 5\n  )",
+      "minRows": 1
+    },
+    {
+      "id": "clickhouse/ge5/derived",
+      "engine": "clickhouse",
+      "group": "clickhouse/ge5",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"app_demo\".\"users\" t0\nLEFT JOIN (\n    SELECT d1.\"user_id\" AS k0, COUNT(*) AS n\n    FROM \"app_demo\".\"orders\" d1\n    GROUP BY d1.\"user_id\"\n  ) a1 ON a1.k0 = t0.\"id\"\nWHERE COALESCE(a1.n, 0) >= 5\nSETTINGS join_use_nulls = 1",
+      "minRows": 1
+    },
+    {
+      "id": "clickhouse/total",
+      "engine": "clickhouse",
+      "group": "clickhouse/total",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"app_demo\".\"users\" t0",
+      "minRows": 1
+    },
+    {
+      "id": "clickhouse/inject0",
+      "engine": "clickhouse",
+      "group": "clickhouse/inject0",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"app_demo\".\"users\" t0\nWHERE t0.\"name\" = 'x'' OR 1=1 --\\\\'",
+      "rows": 0
+    },
+    {
+      "id": "sqlite/postTags/exists",
+      "engine": "sqlite",
+      "group": "sqlite/postTags",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"posts\" t0\nWHERE EXISTS (\n    SELECT 1\n    FROM \"taggables\" s1\n    INNER JOIN \"tags\" s2 ON s2.\"id\" = s1.\"tag_id\"\n    WHERE s1.\"taggable_id\" = t0.\"id\"\n      AND s1.\"taggable_type\" = 'App\\Models\\Post'\n  )",
+      "rows": 2
+    },
+    {
+      "id": "sqlite/postTags/in",
+      "engine": "sqlite",
+      "group": "sqlite/postTags",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"posts\" t0\nWHERE t0.\"id\" IN (\n    SELECT s1.\"taggable_id\"\n    FROM \"taggables\" s1\n    INNER JOIN \"tags\" s2 ON s2.\"id\" = s1.\"tag_id\"\n    WHERE s1.\"taggable_type\" = 'App\\Models\\Post'\n  )",
+      "rows": 2
+    },
+    {
+      "id": "sqlite/postTags/join",
+      "engine": "sqlite",
+      "group": "sqlite/postTags",
+      "sql": "SELECT DISTINCT\n  t0.\"id\"\nFROM \"posts\" t0\nINNER JOIN \"taggables\" h1 ON h1.\"taggable_id\" = t0.\"id\" AND h1.\"taggable_type\" = 'App\\Models\\Post'\nINNER JOIN \"tags\" h2 ON h2.\"id\" = h1.\"tag_id\"",
+      "rows": 2
+    },
+    {
+      "id": "sqlite/postTags/derived",
+      "engine": "sqlite",
+      "group": "sqlite/postTags",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"posts\" t0\nLEFT JOIN (\n    SELECT d1.\"taggable_id\" AS k0, COUNT(*) AS n\n    FROM \"taggables\" d1\n    INNER JOIN \"tags\" d2 ON d2.\"id\" = d1.\"tag_id\"\n    WHERE d1.\"taggable_type\" = 'App\\Models\\Post'\n    GROUP BY d1.\"taggable_id\"\n  ) a1 ON a1.k0 = t0.\"id\"\nWHERE COALESCE(a1.n, 0) >= 1",
+      "rows": 2
+    },
+    {
+      "id": "sqlite/postNoTags/exists",
+      "engine": "sqlite",
+      "group": "sqlite/postNoTags",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"posts\" t0\nWHERE NOT EXISTS (\n    SELECT 1\n    FROM \"taggables\" s1\n    INNER JOIN \"tags\" s2 ON s2.\"id\" = s1.\"tag_id\"\n    WHERE s1.\"taggable_id\" = t0.\"id\"\n      AND s1.\"taggable_type\" = 'App\\Models\\Post'\n  )",
+      "rows": 1
+    },
+    {
+      "id": "sqlite/postNoTags/in",
+      "engine": "sqlite",
+      "group": "sqlite/postNoTags",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"posts\" t0\nWHERE (t0.\"id\" IS NULL OR t0.\"id\" NOT IN (\n    SELECT s1.\"taggable_id\"\n    FROM \"taggables\" s1\n    INNER JOIN \"tags\" s2 ON s2.\"id\" = s1.\"tag_id\"\n    WHERE s1.\"taggable_type\" = 'App\\Models\\Post'\n      AND s1.\"taggable_id\" IS NOT NULL\n  ))",
+      "rows": 1
+    },
+    {
+      "id": "sqlite/postNoTags/join",
+      "engine": "sqlite",
+      "group": "sqlite/postNoTags",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"posts\" t0\nLEFT JOIN (\n    SELECT d1.\"taggable_id\" AS k0, COUNT(*) AS n\n    FROM \"taggables\" d1\n    INNER JOIN \"tags\" d2 ON d2.\"id\" = d1.\"tag_id\"\n    WHERE d1.\"taggable_type\" = 'App\\Models\\Post'\n    GROUP BY d1.\"taggable_id\"\n  ) a1 ON a1.k0 = t0.\"id\"\nWHERE COALESCE(a1.n, 0) = 0",
+      "rows": 1
+    },
+    {
+      "id": "sqlite/postNoTags/derived",
+      "engine": "sqlite",
+      "group": "sqlite/postNoTags",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"posts\" t0\nLEFT JOIN (\n    SELECT d1.\"taggable_id\" AS k0, COUNT(*) AS n\n    FROM \"taggables\" d1\n    INNER JOIN \"tags\" d2 ON d2.\"id\" = d1.\"tag_id\"\n    WHERE d1.\"taggable_type\" = 'App\\Models\\Post'\n    GROUP BY d1.\"taggable_id\"\n  ) a1 ON a1.k0 = t0.\"id\"\nWHERE COALESCE(a1.n, 0) = 0",
+      "rows": 1
+    },
+    {
+      "id": "sqlite/videoTags/exists",
+      "engine": "sqlite",
+      "group": "sqlite/videoTags",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"videos\" t0\nWHERE EXISTS (\n    SELECT 1\n    FROM \"taggables\" s1\n    INNER JOIN \"tags\" s2 ON s2.\"id\" = s1.\"tag_id\"\n    WHERE s1.\"taggable_id\" = t0.\"id\"\n      AND s1.\"taggable_type\" = 'App\\Models\\Video'\n  )",
+      "rows": 2
+    },
+    {
+      "id": "sqlite/videoTags/in",
+      "engine": "sqlite",
+      "group": "sqlite/videoTags",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"videos\" t0\nWHERE t0.\"id\" IN (\n    SELECT s1.\"taggable_id\"\n    FROM \"taggables\" s1\n    INNER JOIN \"tags\" s2 ON s2.\"id\" = s1.\"tag_id\"\n    WHERE s1.\"taggable_type\" = 'App\\Models\\Video'\n  )",
+      "rows": 2
+    },
+    {
+      "id": "sqlite/videoTags/join",
+      "engine": "sqlite",
+      "group": "sqlite/videoTags",
+      "sql": "SELECT DISTINCT\n  t0.\"id\"\nFROM \"videos\" t0\nINNER JOIN \"taggables\" h1 ON h1.\"taggable_id\" = t0.\"id\" AND h1.\"taggable_type\" = 'App\\Models\\Video'\nINNER JOIN \"tags\" h2 ON h2.\"id\" = h1.\"tag_id\"",
+      "rows": 2
+    },
+    {
+      "id": "sqlite/videoTags/derived",
+      "engine": "sqlite",
+      "group": "sqlite/videoTags",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"videos\" t0\nLEFT JOIN (\n    SELECT d1.\"taggable_id\" AS k0, COUNT(*) AS n\n    FROM \"taggables\" d1\n    INNER JOIN \"tags\" d2 ON d2.\"id\" = d1.\"tag_id\"\n    WHERE d1.\"taggable_type\" = 'App\\Models\\Video'\n    GROUP BY d1.\"taggable_id\"\n  ) a1 ON a1.k0 = t0.\"id\"\nWHERE COALESCE(a1.n, 0) >= 1",
+      "rows": 2
+    },
+    {
+      "id": "sqlite/postNotes/exists",
+      "engine": "sqlite",
+      "group": "sqlite/postNotes",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"posts\" t0\nWHERE EXISTS (\n    SELECT 1\n    FROM \"notes\" s1\n    WHERE s1.\"object_id\" = t0.\"id\"\n      AND s1.\"content_type_id\" = 1\n  )",
+      "rows": 2
+    },
+    {
+      "id": "sqlite/postNotes/in",
+      "engine": "sqlite",
+      "group": "sqlite/postNotes",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"posts\" t0\nWHERE t0.\"id\" IN (\n    SELECT s1.\"object_id\"\n    FROM \"notes\" s1\n    WHERE s1.\"content_type_id\" = 1\n  )",
+      "rows": 2
+    },
+    {
+      "id": "sqlite/postNotes/join",
+      "engine": "sqlite",
+      "group": "sqlite/postNotes",
+      "sql": "SELECT DISTINCT\n  t0.\"id\"\nFROM \"posts\" t0\nINNER JOIN \"notes\" h1 ON h1.\"object_id\" = t0.\"id\" AND h1.\"content_type_id\" = 1",
+      "rows": 2
+    },
+    {
+      "id": "sqlite/postNotes/derived",
+      "engine": "sqlite",
+      "group": "sqlite/postNotes",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"posts\" t0\nLEFT JOIN (\n    SELECT d1.\"object_id\" AS k0, COUNT(*) AS n\n    FROM \"notes\" d1\n    WHERE d1.\"content_type_id\" = 1\n    GROUP BY d1.\"object_id\"\n  ) a1 ON a1.k0 = t0.\"id\"\nWHERE COALESCE(a1.n, 0) >= 1",
+      "rows": 2
+    },
+    {
+      "id": "sqlite/postNotes2/exists",
+      "engine": "sqlite",
+      "group": "sqlite/postNotes2",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"posts\" t0\nWHERE (\n    SELECT COUNT(*)\n    FROM \"notes\" s1\n    WHERE s1.\"object_id\" = t0.\"id\"\n      AND s1.\"content_type_id\" = 1\n  ) >= 2",
+      "rows": 1
+    },
+    {
+      "id": "sqlite/postNotes2/in",
+      "engine": "sqlite",
+      "group": "sqlite/postNotes2",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"posts\" t0\nWHERE t0.\"id\" IN (\n    SELECT s1.\"object_id\"\n    FROM \"notes\" s1\n    WHERE s1.\"content_type_id\" = 1\n    GROUP BY s1.\"object_id\"\n    HAVING COUNT(*) >= 2\n  )",
+      "rows": 1
+    },
+    {
+      "id": "sqlite/postNotes2/derived",
+      "engine": "sqlite",
+      "group": "sqlite/postNotes2",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"posts\" t0\nLEFT JOIN (\n    SELECT d1.\"object_id\" AS k0, COUNT(*) AS n\n    FROM \"notes\" d1\n    WHERE d1.\"content_type_id\" = 1\n    GROUP BY d1.\"object_id\"\n  ) a1 ON a1.k0 = t0.\"id\"\nWHERE COALESCE(a1.n, 0) >= 2",
+      "rows": 1
+    },
+    {
+      "id": "sqlite/total",
+      "engine": "sqlite",
+      "group": "sqlite/total",
+      "sql": "SELECT\n  t0.\"id\"\nFROM \"posts\" t0",
+      "rows": 3
+    }
+  ],
+  "scalarTrue": [
+    {
+      "engine": "postgres",
+      "sql": "SELECT 'App\\Models\\Post' = 'App' || chr(92) || 'Models' || chr(92) || 'Post'"
+    },
+    {
+      "engine": "postgres",
+      "sql": "SELECT 'O''Brien' = 'O' || chr(39) || 'Brien'"
+    },
+    {
+      "engine": "mysql",
+      "sql": "SELECT 'App\\\\Models\\\\Post' = CONCAT('App', CHAR(92), 'Models', CHAR(92), 'Post')"
+    },
+    {
+      "engine": "mysql",
+      "sql": "SELECT 'O''Brien' = CONCAT('O', CHAR(39), 'Brien')"
+    },
+    {
+      "engine": "clickhouse",
+      "sql": "SELECT 'App\\\\Models\\\\Post' = concat('App', char(92), 'Models', char(92), 'Post')"
+    },
+    {
+      "engine": "sqlite",
+      "sql": "SELECT 'App\\Models\\Post' = 'App' || char(92) || 'Models' || char(92) || 'Post'"
+    }
+  ],
+  "complements": [
+    {
+      "engine": "postgres",
+      "has": "postgres/has/exists",
+      "doesnt": "postgres/not/exists",
+      "total": "postgres/total"
+    },
+    {
+      "engine": "mysql",
+      "has": "mysql/has/exists",
+      "doesnt": "mysql/not/exists",
+      "total": "mysql/total"
+    },
+    {
+      "engine": "clickhouse",
+      "has": "clickhouse/has/in",
+      "doesnt": "clickhouse/not/in",
+      "total": "clickhouse/total"
+    },
+    {
+      "engine": "sqlite",
+      "has": "sqlite/postTags/exists",
+      "doesnt": "sqlite/postNoTags/exists",
+      "total": "sqlite/total"
+    }
+  ]
+}

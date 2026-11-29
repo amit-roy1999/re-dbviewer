@@ -18,9 +18,10 @@ Written 2026-11-27 from a competitive review (DBeaver, DataGrip, TablePlus, Beek
 | 12 | [Mongo extras](12-mongo-extras.md) (GridFS, change streams) | P2 | M |
 | 13 | [Plugin API](13-plugin-api.md) (decision doc) — **Dropped (replaced by 14)** | — | — |
 | 14 | [MCP server](14-mcp-server.md) (read-only AI access for Claude / Cursor; per-connection opt-in, 300-row hard cap, no write tools) | P1 | M–L |
+| 15 | [Visual Query Builder v2](15-visual-query-builder-v2.md) (FK + custom/polymorphic relations, has / doesn't have / count with EXISTS·JOIN·IN·derived strategies, saved queries per connection) — **Planned** | P1 | L |
 
 ## Implementation order (one plan at a time, Sonnet agents, lead verifies and logs)
-`01 → 02 → 03 → 05 → 06 → 04 → 09 → 08 → 07 → 12 → 11 → 14`; plans 10 and 13 dropped (replaced by 14).
+`01 → 02 → 03 → 05 → 06 → 04 → 09 → 08 → 07 → 12 → 11 → 14 → 15`; plans 10 and 13 dropped (replaced by 14).
 Rules driving the order: plans that edit `Workspace.tsx`/`ResultGrid.tsx` never run in parallel (02 before 06; 05 task 7 before 06 task 5; 01 before 03); 08 lands before 11 (`db/session.rs`); security fixes in 08/09 are small and may be pulled forward.
 
 ## Defaults adopted for the open decisions (owner may override)

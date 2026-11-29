@@ -1,6 +1,7 @@
 #[doc(hidden)]
 pub mod db;
 mod diagnostics;
+mod builder_store;
 mod connections_io;
 mod mongo_cmds;
 mod mongo_extra_cmds;
@@ -330,7 +331,7 @@ fn set_favorite(
 }
 
 #[tauri::command]
-fn delete_connection(state: State<'_, AppState>, mcp: State<'_, mcp::Mcp>, id: String) -> Result<(), String> {
+fn delete_connection(state: State<'_, AppState>, mcp: State<'_, mcp::Mcp>, builder: State<'_, builder_store::BuilderStore>, id: String) -> Result<(), String> {
     for s in &SLOTS {
         let key = slot_key(&id, s);
         keyring_store::delete(&key);
@@ -342,6 +343,7 @@ fn delete_connection(state: State<'_, AppState>, mcp: State<'_, mcp::Mcp>, id: S
     }
     let _ = state.session.close_id(Some(&id));
     mcp.forget_deleted(&id);
+    builder.forget_connection(&id);
     state.store.lock().map_err(|e| e.to_string())?.delete(&id)
 }
 
@@ -705,6 +707,8 @@ pub fn run() {
             let mcp = mcp::Mcp::new(&data_dir.join("mcp.sqlite"))?;
             app.manage(mcp.clone());
             mcp.start(app.handle().clone());
+            let bs = builder_store::BuilderStore::open(&data_dir.join("builder.sqlite"))?;
+            app.manage(bs);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -824,6 +828,9 @@ pub fn run() {
             redis_cmds::redis_bulk,
             redis_cmds::redis_monitor,
             redis_cmds::redis_job_cancel,
+            builder_store::builder_list,
+            builder_store::builder_save,
+            builder_store::builder_delete,
             scheduler::scheduler_list_jobs,
             scheduler::scheduler_save_job,
             scheduler::scheduler_delete_job,

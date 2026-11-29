@@ -80,7 +80,10 @@ test("capture demo media for README", async ({ page }) => {
   await page.waitForTimeout(400);
   await shot(page, "03-visual-query-builder.png");
 
-  await page.keyboard.press("Escape").catch(() => {});
+  await expect(async () => {
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("visual-query-builder")).toHaveCount(0, { timeout: 500 });
+  }).toPass();
   await page.getByTestId("menubar-tools").click();
   await page.getByRole("menuitem", { name: /Visualize Data/i }).click();
   await expect(page.getByTestId("visualize-data")).toBeVisible();

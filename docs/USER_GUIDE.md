@@ -374,6 +374,7 @@ Structure tab sections (Columns include a **Generated** expression when the engi
   - Graph of the current table plus related tables in **both** directions (FKs from this table, and tables that reference it).
   - Click a related card to **include** it in the query; check columns in the side list.
   - **Expand** on a related card loads that table’s further relations for nested joins.
+  - Custom relations defined in the Visual Query Builder appear only there, not here.
   - Choose **LEFT** or **INNER** join; preview SQL updates live.
   - **Filters** — optional `WHERE` rows (table, column, operator, value; AND/OR). Operators match the data grid (`=`, `≠`, `>`, `LIKE`, `IS NULL`, …). Excluding a table drops its filters.
   - **Open in query tab** (or Copy) sends the generated `SELECT` to the editor so you can run or edit it.
@@ -477,7 +478,7 @@ Open from the **Tools** menu; they act on the connection tab in front.
 - **Data Compare**: pick tables on this connection (A) and another saved connection (B), choose key columns, and list only-in-A / only-in-B / value differences (capped rows per side).
 - **Schema Sync**: one-way A→B plan — tables missing on B, column conflicts, row-count mismatches (sample); optionally **Push missing tables + data** (uses the migration engine).
 - **Migration Wizard**: choose source and target saved connections, list and tick tables, then create tables and/or copy data in batches. Same-engine pairs copy the source DDL. For different engines, tables are created from mapped column types (editable **Type mapping** rules; only NOT NULL and primary keys carry over). A progress line shows `table i/n, rows copied`. Sessions the wizard opens are closed afterwards.
-- **Visual Query Builder**: pick a root table, include related tables via FKs (same graph as Structure → Relations), choose columns/filters/join type, **Open in query tab**.
+- **Visual Query Builder**: see [Visual Query Builder](#visual-query-builder).
 - **Pivot / Crosstab**: run SQL, pick row/column/value fields and aggregation.
 - **Query Notebook**: multi-cell SQL buffer with per-cell / run-all.
 - **Table editor → Review DDL diff**: line diff vs DDL at open. **Rename…** opens dependent-aware SQL preview. Result toolbar → **Print / PDF…**. Preferences: local AI assist.
@@ -494,6 +495,39 @@ Open from the **Tools** menu; they act on the connection tab in front.
 - **Explain**: the **Visual** tab is a Workbench-style color-coded plan diagram (not a bar chart).
 
 ---
+
+### Visual Query Builder
+
+Tools → Visual Query Builder (SQL engines only) builds a SELECT from a root table, joins, relation conditions, columns, aggregates, grouping and ordering, and shows the generated SQL live. It only ever produces SELECT statements.
+
+- **Relations.** Foreign keys are offered automatically (and their inverse). The **Relations manager** adds **custom (virtual) relations** for schemas without FKs, including composite keys. Custom relations are stored per connection and appear only in this builder (not in FK peek, Structure → Relations or the EER diagram). Kinds, with ORM equivalents:
+
+| Kind | Laravel | Rails | Django |
+|---|---|---|---|
+| Many-to-one | `belongsTo` | `belongs_to` | `ForeignKey` |
+| One-to-one | `hasOne` | `has_one` | `OneToOneField` (reverse) |
+| One-to-many | `hasMany` | `has_many` | reverse FK (`_set`) |
+| Many-to-many (pivot) | `belongsToMany` | `has_and_belongs_to_many` | `ManyToManyField` |
+| Through | `hasOneThrough` / `hasManyThrough` | `has_many :through` | n/a |
+| Polymorphic owner | `morphTo` | `belongs_to, polymorphic: true` | `GenericForeignKey` |
+| Polymorphic children | `morphOne` / `morphMany` | `has_many, as:` | `GenericRelation` |
+| Polymorphic many-to-many | `morphToMany` / `morphedByMany` | `has_many :through` (polymorphic) | n/a |
+
+- **Polymorphic relations.** Pick the type column and id column. The discriminator value for each target comes from a preset: Laravel class (`App\Models\Product`, namespace editable), singular alias (`product`), table name, schema-qualified table name, or custom (numeric allowed, for example a Django `content_type_id`). **Detect values** lists the distinct values in the type column. The value stays editable.
+- **Conditions.** Per relation: **has** (at least one), **doesn't have**, or **count** with `>=`, `>`, `=`, `<>`, `<=`, `<`. Conditions can be nested and combined with AND/OR, and can carry their own filter on the related rows. Each condition has a **strategy**:
+
+| Strategy | Use when |
+|---|---|
+| `exists` (default) | Correlated `EXISTS`; best general choice, no duplicate rows. |
+| `in` | Key `IN (subquery)`; default on ClickHouse. |
+| `join` | Joins and adds `SELECT DISTINCT` (warned: fails on PG `json` / SQL Server `text` columns, collapses duplicate rows on tables without a PK). |
+| `derived` | Joins a grouped derived table; good for counts. |
+
+  Unavailable strategies are disabled with a reason. ClickHouse has no correlated subqueries (no `EXISTS`, no count via exists, no `subquery` aggregates). SQL Server has no row-value `IN`, so composite-key `IN` is disabled, and row caps use `TOP (n)`. ClickHouse LEFT JOINs add `SETTINGS join_use_nulls = 1`. Doesn't-have through two hops is emitted as a derived join (with a warning).
+- **Columns, aggregates, group by, having, order, limit.** Choose columns from the root and joined tables, add aggregates (count, sum, avg, min, max, including over a relation), group by, having, order by and a limit. Each join step is LEFT or INNER.
+- **SQL preview.** The SQL pane updates as you edit. **Copy**, **Open in query tab**, or **Run preview**: runs only when you click it, returns at most 100 rows, goes through the normal permission checks, can be cancelled, and shows a progress bar and elapsed time.
+- **Saved queries.** Stored per connection in the app (`builder.sqlite` in the app data folder), not in connection export, and deleted with the connection. **Save**, **Update**, **Save as**, **Duplicate**, **Rename**, **Delete**, and **Export / Import JSON** (ids are remapped on import). An unsaved **draft** is kept per connection in the browser and restored on reopen. If the schema changed so a saved query references a missing table, column or relation, it opens in a **broken** state listing the problems instead of failing.
+- **Limits and known gaps.** Polymorphic id type mismatch (text id vs integer key) raises a PostgreSQL error; MySQL with `NO_BACKSLASH_ESCAPES` breaks backslash values such as Laravel classes; importing into a connection with different schema names gives broken references; SQLite composite FKs appear as several single-column relations (define a custom composite one instead); not supported: UNION, window functions, CTEs, raw SQL fragments, `:name` parameters, writing views, SQL-to-model, drag-and-drop canvas, MongoDB/Redis. SQL Server and DuckDB are covered by golden tests only, not verified live.
 
 ## Scheduler
 
