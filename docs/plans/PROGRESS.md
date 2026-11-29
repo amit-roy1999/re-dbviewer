@@ -15,7 +15,7 @@ Legend: Planned · In progress · Done · Blocked · Deferred. Verification = ts
 | 07 Scheduler & Git | **Done** | 2026-11-29 | 2026-11-29 | see git log | tsc clean · vitest 719 · build · cargo 170 + live PG export job · e2e full run (5 new) · follow-ups: SQL field is a textarea not CodeMirror; no MySQL live scheduler test; ticker thread untested; app must be open for tasks to run |
 | 10 AI assistant | Planned | | | | |
 | 12 Mongo extras | **Done** (T8 AI hook blocked on plan 10) | 2026-11-29 | 2026-11-29 | see git log | tsc clean · vitest 739 · build · cargo + live Mongo GridFS round-trip/cancel/create-collection · change streams verified on a temporary one-node replica set (seeded mongo is standalone) · e2e 156/156 (9 new) |
-| 11 New engines | Planned | | | | |
+| 11 New engines (DuckDB, ClickHouse) | **Done** (installer-size delta not yet measured) | 2026-11-29 | 2026-11-29 | 6606d04 | tsc clean · vitest 754 · build · cargo 197 + live ClickHouse (5) + DuckDB file/parquet/CSV tests · e2e 161/161 (5 new) · permission gating for ClickHouse table functions + DuckDB PRAGMA writes · follow-ups: Redshift/Cockroach/Yugabyte unverified, scheduler/fake-data not enabled for new engines, playwright first-load timeout flake under load, release-size measurement |
 | 13 Plugin API | Deferred (decision doc) | | | | |
 
 ## Log
