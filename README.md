@@ -38,6 +38,16 @@ curl -fsSL https://raw.githubusercontent.com/amit-roy1999/re-dbviewer/main/insta
 
 Options: `--version X.Y.Z`, `--appimage`, `--dry-run`, `--purge-data` (with `--uninstall`). Downloads are verified against the release's `SHA256SUMS`.
 
+### Arch / Omarchy: build from source
+
+No release needed — compile it yourself and let pacman own the result:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/amit-roy1999/re-dbviewer/main/build-from-source.sh | sh
+```
+
+It installs the build dependencies, clones the newest `v*` tag (or `--ref main`, a branch, or a commit), builds with `npm` + `cargo`, and installs a local pacman package (`pacman -Qi re-dbviewer`, remove with `sudo pacman -Rns re-dbviewer` or `… | sh -s -- --uninstall`). Takes 10–25 minutes and about 8 GB of disk; use `--jobs N` to limit CPU use, `--dry-run` to preview.
+
 ### Get the latest build
 
 | Platform | What to download |

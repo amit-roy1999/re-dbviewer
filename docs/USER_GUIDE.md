@@ -40,6 +40,17 @@ curl -fsSL https://raw.githubusercontent.com/amit-roy1999/re-dbviewer/main/insta
 - **Other options:** `--appimage` (force the portable install), `--dry-run` (print what would happen).
 - **Limits:** x86_64 only for now; musl systems such as Alpine are not supported (the app needs glibc); NixOS users should run the AppImage with `appimage-run`; the packages are not signed (integrity comes from the checksum over HTTPS); the script needs `curl` or `wget`, and `sudo` for the native package managers.
 
+### Build from source on Arch / Omarchy
+
+`build-from-source.sh` compiles the app on your machine and installs it as a pacman package — no GitHub release or CI involved:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/amit-roy1999/re-dbviewer/main/build-from-source.sh | sh
+# options: --ref v0.2.0 | main | <commit>   --jobs N   --keep-build   --dry-run   --uninstall
+```
+
+It runs `sudo pacman -S --needed` for the build dependencies (base-devel, git, nodejs, npm, webkit2gtk-4.1, gtk3, librsvg, openssl, and `rust` unless you already have `cargo`, for example from rustup), clones the repository, runs `npm ci` and `tauri build --no-bundle`, then `makepkg -si`. Run it as your normal user. Needs about 8 GB of free disk and 10–25 minutes (the bundled DuckDB is the slow part). Remove with `sudo pacman -Rns re-dbviewer`. Other distros: use the one-line installer above, or build by hand with `npm ci && npm run tauri build`.
+
 ### Linux AppImage (local)
 
 ```bash
