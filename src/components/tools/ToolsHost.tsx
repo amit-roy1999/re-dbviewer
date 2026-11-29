@@ -81,7 +81,7 @@ export function ToolsHost({
     <Dialog open={tool != null && connection != null} onOpenChange={(o) => !o && onClose()}>
       <DialogContent
         data-testid={tool ? `tool-host-${tool}` : "tool-host"}
-        className={cn("flex! flex-col gap-2 overflow-hidden", tool === "vqb" ? "h-[96vh] max-h-[96vh] sm:max-w-[98vw]" : "h-[88vh] max-h-[88vh] sm:max-w-[min(1200px,94vw)]")}
+        className={cn("flex! flex-col gap-2 overflow-hidden", tool === "vqb" ? "h-[88vh] max-h-[88vh] sm:max-w-[95vw]" : "h-[88vh] max-h-[88vh] sm:max-w-[min(1200px,94vw)]")}
       >
         <DialogHeader className="shrink-0">
           <DialogTitle>
