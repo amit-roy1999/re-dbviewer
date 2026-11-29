@@ -30,6 +30,7 @@ jobs:
       # The release is named after the version in the files; a tag that disagrees would upload into the wrong release.
       - name: Tag must match the app version
         if: github.ref_type == 'tag'
+        shell: bash
         run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
 
       - name: Install Linux dependencies
