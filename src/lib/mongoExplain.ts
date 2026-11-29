@@ -68,3 +68,35 @@ export function summarizeExplain(raw: unknown): ExplainSummary {
     collScan: stages.includes("COLLSCAN"),
   };
 }
+
+type Dir = 1 | -1;
+const RANGE_OPS = new Set(["$gt", "$gte", "$lt", "$lte", "$ne", "$nin", "$exists"]);
+
+/** Lowest-effort ESR-style index (equality, sort, range); null when the plan already uses an index. */
+export function suggestIndex(
+  summary: ExplainSummary,
+  req: { filter?: unknown; sort?: unknown },
+): Record<string, Dir> | null {
+  if (!summary.collScan && !summary.stages.includes("SORT")) return null;
+  const eq: string[] = [];
+  const range: string[] = [];
+  for (const [k, v] of Object.entries(asObj(req.filter) ?? {})) {
+    if (k.startsWith("$") || k === "_id") continue; // logical/$text ops and _id are already indexed or not coverable
+    const o = asObj(v);
+    const ops = o ? Object.keys(o) : [];
+    if (!o || ops.length === 0 || !ops[0].startsWith("$")) eq.push(k);
+    else if (ops.includes("$regex")) {
+      const re = o.$regex;
+      if (typeof re === "string" && re.startsWith("^") && !/^\^[.\\]/.test(re)) range.push(k);
+    } else if (ops.every((x) => x === "$eq" || x === "$in")) eq.push(k);
+    else if (ops.every((x) => RANGE_OPS.has(x) || x === "$eq" || x === "$in")) range.push(k);
+  }
+  const keys: Record<string, Dir> = {};
+  for (const k of eq) keys[k] = 1;
+  const sort = asObj(req.sort) ?? {};
+  for (const [k, d] of Object.entries(sort)) {
+    if (!(k in keys)) keys[k] = Number(d) < 0 ? -1 : 1;
+  }
+  for (const k of range) if (!(k in keys)) keys[k] = 1;
+  return Object.keys(keys).length ? keys : null;
+}

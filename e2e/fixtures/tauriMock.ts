@@ -199,7 +199,18 @@ export function tauriInitScriptSource(): string {
     const MSSQL = ${mssqlConn};
     const PGC = ${pgConn};
     const SHOWPLAN_XML = ${showplanXml};
-    const MONGO_DOCS = { "shop.users": ${mongoUsers}, "shop.orders": [] };
+    const MONGO_DOCS = {
+      "shop.users": ${mongoUsers},
+      "shop.orders": [],
+      "shop.fs.files": [
+        { _id: { $oid: "65a1b2c3d4e5f60718294a01" }, filename: "logo.png", length: 2048, chunkSize: 261120, uploadDate: "2026-01-02T03:04:05Z", contentType: "image/png", metadata: null },
+        { _id: { $oid: "65a1b2c3d4e5f60718294a02" }, filename: "report.pdf", length: 5242880, chunkSize: 261120, uploadDate: "2026-02-03T04:05:06Z", contentType: "application/pdf", metadata: null },
+      ],
+      "shop.fs.chunks": [],
+    };
+    const MONGO_COLL_OPTS = {};
+    const mongoCancelled = new Set();
+    const mongoWatches = new Map();
     const MONGO_DBS = [
       { name: "admin", sizeOnDisk: 40960, empty: false },
       { name: "shop", sizeOnDisk: 81920, empty: false },
@@ -264,6 +275,12 @@ export function tauriInitScriptSource(): string {
         }));
     }
     function mongoAggregate(args) {
+      const first = Object.keys((args.pipeline || [])[0] || {})[0];
+      if (first === "$indexStats") {
+        const ixs = MONGO_INDEXES[args.db + "." + args.coll] || [{ name: "_id_" }];
+        const docs = ixs.map((ix) => ({ name: ix.name, accesses: { ops: ix.name === "_id_" ? 42 : 0, since: { $date: "2026-01-01T00:00:00Z" } } }));
+        return { docs, total: null, elapsedMs: 1, summary: null };
+      }
       let docs = mongoColl(args).slice();
       for (const stage of args.pipeline || []) {
         const [op, body] = Object.entries(stage)[0];
@@ -353,6 +370,19 @@ export function tauriInitScriptSource(): string {
     }
 
     // Sends job events on the Tauri Channel (same technique as runStream), then closes it.
+    // GridFS transfer progress: 10 steps; flags.slowTransfer = ms per step; mongo_transfer_cancel aborts.
+    async function mongoTransfer(args, total, flags) {
+      const ch = () => callbacks.get(args.onProgress.id);
+      const step = Number(flags.slowTransfer || 0);
+      for (let i = 1; i <= 10; i++) {
+        if (mongoCancelled.has(args.transferId)) throw "transfer cancelled";
+        if (ch()) ch().callback({ index: i - 1, message: { done: (total * i) / 10, total } });
+        await new Promise((r) => setTimeout(r, step));
+      }
+      if (mongoCancelled.has(args.transferId)) throw "transfer cancelled";
+      if (ch()) ch().callback({ index: 10, end: true });
+    }
+
     async function emitJob(args, events) {
       const cb = () => callbacks.get(args.onEvent.id);
       for (let i = 0; i < events.length; i++) {
@@ -785,7 +815,69 @@ export function tauriInitScriptSource(): string {
           return null;
         case "mongo_create_collection":
           MONGO_DOCS[args.db + "." + args.name] = [];
+          if (args.options) MONGO_COLL_OPTS[args.db + "." + args.name] = args.options;
           return null;
+        case "mongo_gridfs_list": {
+          const f = String(args.nameFilter || "").toLowerCase();
+          const all = mongoColl({ db: args.db, coll: args.bucket + ".files" }).filter((d) => !f || d.filename.toLowerCase().includes(f));
+          return {
+            files: all.slice(args.skip, args.skip + args.limit).map((d) => ({ id: d._id, filename: d.filename, length: d.length, chunkSize: d.chunkSize, uploadDate: d.uploadDate, contentType: d.contentType, metadata: d.metadata })),
+            total: all.length,
+          };
+        }
+        case "mongo_gridfs_upload": {
+          mongoCancelled.delete(args.transferId);
+          await mongoTransfer(args, 4096, flags);
+          const list = mongoColl({ db: args.db, coll: args.bucket + ".files" });
+          const id = { $oid: "65a1b2c3d4e5f60718295b" + String(list.length).padStart(2, "0") };
+          list.push({ _id: id, filename: args.filename || String(args.path).split("/").pop(), length: 4096, chunkSize: 261120, uploadDate: "2026-03-04T05:06:07Z", contentType: args.contentType || null, metadata: null });
+          return id;
+        }
+        case "mongo_gridfs_download": {
+          mongoCancelled.delete(args.transferId);
+          await mongoTransfer(args, 2048, flags);
+          return 2048;
+        }
+        case "mongo_gridfs_delete": {
+          const key = args.db + "." + args.bucket + ".files";
+          MONGO_DOCS[key] = mongoColl({ db: args.db, coll: args.bucket + ".files" }).filter((d) => JSON.stringify(d._id) !== JSON.stringify(args.id));
+          return null;
+        }
+        case "mongo_gridfs_rename": {
+          const d = mongoColl({ db: args.db, coll: args.bucket + ".files" }).find((x) => JSON.stringify(x._id) === JSON.stringify(args.id));
+          if (d) d.filename = args.newName;
+          return null;
+        }
+        case "mongo_transfer_cancel":
+          mongoCancelled.add(args.transferId);
+          return true;
+        case "mongo_watch_start": {
+          const ch = () => callbacks.get(args.onEvent.id);
+          const send = (i, message) => ch() && ch().callback({ index: i, message });
+          if (flags.watchStandalone) {
+            send(0, { type: "error", message: "Change streams need a replica set or sharded cluster" });
+            send(1, { type: "ended", reason: "error" });
+            return null;
+          }
+          const ns = { db: args.req.db, coll: args.req.coll || "users" };
+          send(0, {
+            type: "batch",
+            events: [
+              { operationType: "insert", ns, documentKey: { _id: 1 }, wallTime: { $date: "2026-01-01T00:00:01Z" } },
+              { operationType: "update", ns, documentKey: { _id: 1 }, updateDescription: { updatedFields: { age: 2 }, removedFields: [] }, wallTime: { $date: "2026-01-01T00:00:02Z" } },
+              { operationType: "delete", ns, documentKey: { _id: 1 }, wallTime: { $date: "2026-01-01T00:00:03Z" } },
+            ],
+          });
+          await new Promise((r) => mongoWatches.set(args.req.watchId, r));
+          send(1, { type: "ended", reason: "stopped" });
+          return null;
+        }
+        case "mongo_watch_stop": {
+          const r = mongoWatches.get(args.watchId);
+          if (r) r();
+          mongoWatches.delete(args.watchId);
+          return !!r;
+        }
         case "mongo_drop_collection":
           delete MONGO_DOCS[args.db + "." + args.coll];
           return null;
@@ -831,7 +923,7 @@ export function tauriInitScriptSource(): string {
         }
         case "mongo_coll_stats": {
           const docs = mongoColl(args);
-          return { count: docs.length, size: docs.length * 80, avgObjSize: 80, storageSize: 4096, totalIndexSize: 100, nindexes: 1, capped: false, indexSizes: { _id_: 100 } };
+          return { count: docs.length, size: docs.length * 80, avgObjSize: 80, storageSize: 4096, totalIndexSize: 100, nindexes: 1, capped: false, ...(MONGO_COLL_OPTS[args.db + "." + args.coll] && MONGO_COLL_OPTS[args.db + "." + args.coll].kind === "capped" ? { capped: true, maxSize: MONGO_COLL_OPTS[args.db + "." + args.coll].sizeBytes, max: MONGO_COLL_OPTS[args.db + "." + args.coll].maxDocs || 0 } : {}), indexSizes: { _id_: 100 } };
         }
         case "mongo_db_stats":
           return { collections: mongoColls(args.db).length, views: 0, objects: 3, avgObjSize: 80, dataSize: 240, storageSize: 4096, indexes: 1, indexSize: 100 };

@@ -567,8 +567,9 @@ Pick **MongoDB** (default port 27017) on the connection form, or paste a URL. Th
 ### Layout
 
 - **Sidebar:** databases (with on-disk size), then collections, views, and GridFS buckets, each with an estimated document count. Use the filter box to narrow it down.
-  - Database context menu: *Database stats*, *Create collection…*, *Drop database…*.
-  - Collection context menu: *Open documents*, *Aggregate…*, *Schema*, *Indexes*, *Stats*, *Export…*, *Import…*, *Rename…*, *Drop…*.
+  - A `<name>.files` + `<name>.chunks` pair is shown once as a **GridFS bucket** under a *GridFS buckets* heading. Database menu → *Show raw collections* lists the underlying collections too.
+  - Database context menu: *Database stats*, *Watch changes*, *Show / Hide raw collections*, *Create collection…*, *New bucket…*, *Drop database…*.
+  - Collection context menu: *Open documents*, *Aggregate…*, *Schema*, *Indexes*, *Stats*, *Watch changes*, *Export…*, *Import…*, *Rename…*, *Drop…*.
 - **Tabs:** console tabs, collection tabs, pipeline tabs, structure tabs, and the Server admin tab. `Ctrl+T` opens a new console and `Ctrl+W` closes the active tab. Console text is restored after a restart.
 - **Footer:** heartbeat dot (pinged every 30 s), host / user / database / server version, a safe-mode badge, and the status line.
 
@@ -604,6 +605,27 @@ Views:
 - Returned / keys examined / docs examined counts and the time in ms.
 - A hint when the plan is a collection scan.
 - The raw explain JSON.
+- **Index suggestion:** for a collection scan or an in-memory sort, a suggested index (equality fields first, then sort fields, then range fields) with a **Create index** button. Safe mode confirms it. Filters on `_id` only, `$text`, or a regex with a leading wildcard get no suggestion.
+
+### GridFS files
+
+Click a bucket in the sidebar to open its file list (name, size, type, upload date, 50 per page, with a name filter).
+
+- **Upload…** picks a file (up to 2 GB) and streams it in 256 KB chunks. A progress bar shows real bytes sent and elapsed time; **Cancel** aborts and removes the chunks already written.
+- **Download** saves the file to a path you choose, with the same progress and Cancel.
+- **Rename** (pencil icon, Enter to save) and **Delete** (removes the file and its chunks).
+- Needs INSERT (upload), UPDATE (rename), DELETE (delete). Safe mode confirms upload and rename; delete always confirms while *Confirm destructive* is on.
+- *New bucket…* on a database simply starts a bucket by uploading its first file.
+
+### Watch changes (change streams)
+
+Right-click a collection or database → **Watch changes**. Click **Start** to tail inserts, updates, deletes, replaces, drops, and renames live.
+
+- **Requires a replica set or sharded cluster.** On a standalone server the tab shows "Change streams need a replica set or sharded cluster". For local testing run a one-node set: `docker run -d -p 27018:27017 mongo:7 --replSet rs0` then `rs.initiate()`.
+- Options: *Full document on update* (adds the post-update document), and an optional pipeline (JSON array, e.g. `[{"$match":{"operationType":"insert"}}]`; `$out` / `$merge` are rejected).
+- The table shows time, operation, namespace, `_id`, and detail; click a row for the full event JSON. Filter by operation or text.
+- **Pause** freezes the display while events still buffer; **Clear** empties it; **Stop** ends the watch. The buffer keeps the latest 1000 events and shows how many were dropped.
+- Up to 3 watches can run at once. Resume tokens are not saved, so a restarted watch begins at "now". Needs SELECT permission.
 
 ### Console
 
@@ -651,14 +673,23 @@ Open it from **Tools → Aggregation Pipeline Builder…**, a collection's *Aggr
 - **Copy** puts `db.<coll>.aggregate([...])` on the clipboard. **Console** opens it in a new console tab.
 - A broken stage is outlined and the error names the stage.
 
+### Creating collections
+
+Database menu → **Create collection…** opens a dialog with a type:
+- **Standard** (no options).
+- **Capped:** size in bytes (at least 4096) and optional max documents.
+- **Time series:** time field (required), optional meta field, granularity (seconds / minutes / hours), and optional expire-after seconds.
+
+Needs DDL permission; safe mode confirms.
+
 ### Structure tab
 
 | Sub-tab | What it shows |
 |---------|---------------|
 | **Schema** | Samples N documents (default 1000) with `$sample`. Lists every field path (nested and array-element fields included) with a presence bar and a type mix such as `int 50% · string 50%`. |
-| **Indexes** | Key, name, and properties (unique, sparse, TTL, partial). **Create index** takes keys (`{ a: 1, b: -1 }` or `{ title: "text" }`), an optional name, unique, sparse, and TTL seconds. Indexes can be dropped, except `_id_`. |
+| **Indexes** | Key, name, and properties (unique, sparse, TTL, partial). **Create index** takes keys (`{ a: 1, b: -1 }` or `{ title: "text" }`), an optional name, unique, sparse, and TTL seconds. Indexes can be dropped, except `_id_`. A **Usage** column shows `$indexStats` access counts since the server last started; indexes with 0 ops are highlighted as candidates to drop (best effort, hidden where unsupported). |
 | **Validation** | The `$jsonSchema` / query validator with its level (`off`, `strict`, `moderate`) and action (`error`, `warn`). Saving applies it with `collMod`. |
-| **Stats** | Document count, data size, average document size, storage size, total index size, index count, capped flag, and size per index. |
+| **Stats** | Document count, data size, average document size, storage size, total index size, index count, capped flag, and size per index. Capped and time-series collections also get a *Collection options* block (capped size / max documents, time-series fields). |
 
 ### Import / export
 
@@ -689,10 +720,10 @@ Connection permissions map to MongoDB operations. The backend enforces them, so 
 
 | Permission | MongoDB operations |
 |------------|--------------------|
-| SELECT | `find`, counts, `distinct`, `aggregate` (without `$out` / `$merge`), explain, schema sample, indexes / validator / stats reads, `serverStatus`, `currentOp`, `usersInfo`, export, search |
-| INSERT | `insertOne` / `insertMany`, import, `aggregate` with `$out` / `$merge` |
-| UPDATE | Document edits (`replaceOne` by `_id`), `updateOne` / `updateMany`, `findAndModify` |
-| DELETE | Document deletes, `deleteOne` / `deleteMany`, import *replace* |
+| SELECT | GridFS list / download, change streams, `find`, counts, `distinct`, `aggregate` (without `$out` / `$merge`), explain, schema sample, indexes / validator / stats reads, `serverStatus`, `currentOp`, `usersInfo`, export, search |
+| INSERT | GridFS upload, `insertOne` / `insertMany`, import, `aggregate` with `$out` / `$merge` |
+| UPDATE | GridFS rename, document edits (`replaceOne` by `_id`), `updateOne` / `updateMany`, `findAndModify` |
+| DELETE | GridFS file delete, document deletes, `deleteOne` / `deleteMany`, import *replace* |
 | DDL | Create / drop / rename collections and databases, indexes, validators, users, `killOp`, and any other `runCommand` |
 
 Confirmations:
@@ -718,8 +749,7 @@ REDBV_MONGO_URL='mongodb://root:redev@localhost:27017/?authSource=admin' npm run
 ### Not yet supported
 
 - Sharded-cluster admin (balancer, chunks).
-- A change streams UI.
-- GridFS file upload / download (buckets are listed and browsable as collections).
+- Change stream resume tokens (a stopped watch starts fresh).
 - Client-side field-level encryption.
 - mongosh JavaScript beyond the subset above.
 
@@ -779,8 +809,7 @@ REDBV_MONGO_URL='mongodb://root:redev@localhost:27017/?authSource=admin' npm run
 ### Not yet supported
 
 - Sharded-cluster admin (balancer, chunks).
-- A change streams UI.
-- GridFS file upload / download (buckets are listed and browsable as collections).
+- Change stream resume tokens (a stopped watch starts fresh).
 - Client-side field-level encryption.
 - mongosh JavaScript beyond the subset above.
 

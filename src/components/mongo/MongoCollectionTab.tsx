@@ -64,6 +64,7 @@ export function MongoCollectionTab({
   const [mode, setMode] = useState<ResultMode>("table");
   const [edit, setEdit] = useState<DocEditRequest | null>(null);
   const [explain, setExplain] = useState<Record<string, unknown> | null>(null);
+  const [explainReq, setExplainReq] = useState<{ filter?: unknown; sort?: unknown }>({});
   const gen = useRef(0);
   const canWrite = !readOnly;
 
@@ -115,6 +116,7 @@ export function MongoCollectionTab({
   async function doExplain() {
     try {
       const p = parseQuery(query);
+      setExplainReq({ filter: p.filter, sort: p.sort });
       setExplain(await api.explain({ db, coll, kind: "find", filter: p.filter, projection: p.projection, sort: p.sort }));
     } catch (e) {
       setError(String(e));
@@ -333,7 +335,16 @@ export function MongoCollectionTab({
         onReplace={writable && permissions.allowUpdate ? (d) => void replaceInline(d) : undefined}
       />
       <MongoDocEditor request={edit} onClose={() => setEdit(null)} onSave={saveDocs} />
-      <MongoExplainDialog explain={explain} onClose={() => setExplain(null)} />
+      <MongoExplainDialog
+        explain={explain}
+        onClose={() => setExplain(null)}
+        request={explainReq}
+        api={api}
+        db={db}
+        coll={coll}
+        canCreateIndex={permissions.allowDdl}
+        safeMode={safeMode}
+      />
     </div>
   );
 }

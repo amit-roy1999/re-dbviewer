@@ -75,7 +75,9 @@ MongoDB and Redis get native equivalents of the SQL features (see [USER_GUIDE.md
 | N1.8 | MongoDB import / export (JSON, NDJSON, CSV) | done |
 | N1.9 | MongoDB server admin (status, ops + kill, users, replica set, db stats) | done |
 | N1.10 | MongoDB search data + command palette entries | done |
-| N1.11 | MongoDB sharding admin, change streams, GridFS files, CSFLE | todo |
+| N1.11a | MongoDB GridFS files (list / upload / download / rename / delete, progress + cancel) | done |
+| N1.11b | MongoDB change streams viewer, index advice + usage, capped / time-series create | done |
+| N1.11c | MongoDB sharding admin, CSFLE, change stream resume tokens | todo |
 | N2 | Redis support (connect, SCAN, string edit, console) | done |
 
 ## Plan 09 (SQL Server explain + admin depth)

@@ -3,6 +3,7 @@ pub mod db;
 mod diagnostics;
 mod connections_io;
 mod mongo_cmds;
+mod mongo_extra_cmds;
 mod redis_cmds;
 mod redis_jobs;
 mod scheduler;
@@ -757,6 +758,14 @@ pub fn run() {
             mongo_cmds::mongo_get_validator,
             mongo_cmds::mongo_set_validator,
             mongo_cmds::mongo_create_collection,
+            mongo_extra_cmds::mongo_gridfs_list,
+            mongo_extra_cmds::mongo_gridfs_upload,
+            mongo_extra_cmds::mongo_gridfs_download,
+            mongo_extra_cmds::mongo_gridfs_delete,
+            mongo_extra_cmds::mongo_gridfs_rename,
+            mongo_extra_cmds::mongo_transfer_cancel,
+            mongo_extra_cmds::mongo_watch_start,
+            mongo_extra_cmds::mongo_watch_stop,
             mongo_cmds::mongo_drop_collection,
             mongo_cmds::mongo_rename_collection,
             mongo_cmds::mongo_create_database,

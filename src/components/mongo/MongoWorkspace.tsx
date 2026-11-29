@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Activity, Plus, SquareTerminal, Workflow, X } from "lucide-react";
+import { Activity, Eye, FileBox, Plus, SquareTerminal, Workflow, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PromptDialog, type PromptRequest } from "@/components/PromptDialog";
 import { SessionInfoStrip } from "@/components/SessionInfoStrip";
@@ -10,6 +10,9 @@ import { MongoAggregationBuilder } from "@/components/mongo/MongoAggregationBuil
 import { MongoStructure, type StructureView } from "@/components/mongo/MongoStructure";
 import { MongoAdmin, type MongoAdminView } from "@/components/mongo/MongoAdmin";
 import { MongoImportExportDialog, type TransferRequest } from "@/components/mongo/MongoImportExportDialog";
+import { MongoGridFsTab } from "@/components/mongo/MongoGridFsTab";
+import { MongoWatchTab } from "@/components/mongo/MongoWatchTab";
+import { MongoCreateCollectionDialog } from "@/components/mongo/MongoCreateCollectionDialog";
 import { MongoSearchDialog } from "@/components/mongo/MongoSearchDialog";
 import type { CommandTableEntry } from "@/lib/appCommands";
 import { mongoApi, type MongoCollection, type MongoDatabase } from "@/lib/mongoApi";
@@ -25,7 +28,9 @@ type Tab =
   | { id: string; kind: "console"; title: string; text: string }
   | { id: string; kind: "agg"; db: string; coll: string; stages: PipelineStage[] }
   | { id: string; kind: "structure"; db: string; coll: string; view: StructureView }
-  | { id: string; kind: "admin"; view: MongoAdminView };
+  | { id: string; kind: "admin"; view: MongoAdminView }
+  | { id: string; kind: "gridfs"; db: string; bucket: string }
+  | { id: string; kind: "watch"; db: string; coll?: string };
 
 type Props = {
   connection: SavedConnection;
@@ -50,6 +55,10 @@ function tabTitle(t: Tab): string {
       return `${t.coll} · ${t.view}`;
     case "admin":
       return "Server admin";
+    case "gridfs":
+      return `${t.bucket} · files`;
+    case "watch":
+      return `${t.coll ?? t.db} · watch`;
   }
 }
 
@@ -80,6 +89,7 @@ export default function MongoWorkspace({ connection, visible, onBack, onActionsR
   const [prompt, setPrompt] = useState<PromptRequest | null>(null);
   const [transfer, setTransfer] = useState<TransferRequest | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [createIn, setCreateIn] = useState<string | null>(null);
   const lastQuery = useRef<Record<string, { filter: unknown; sort: unknown }>>({});
   // App passes inline callbacks; refs keep the effects below from re-firing every render.
   const callbacks = useRef({ onActionsReady, onCollections });
@@ -189,6 +199,22 @@ export default function MongoWorkspace({ connection, visible, onBack, onActionsR
     [collections, openTab],
   );
 
+  const openBucket = useCallback(
+    (d: string, bucket: string) => {
+      setDb(d);
+      openTab({ id: tid("gridfs"), kind: "gridfs", db: d, bucket }, (x) => x.kind === "gridfs" && x.db === d && x.bucket === bucket);
+    },
+    [openTab],
+  );
+
+  const openWatch = useCallback(
+    (d: string, coll?: string) => {
+      setDb(d);
+      openTab({ id: tid("watch"), kind: "watch", db: d, coll }, (x) => x.kind === "watch" && x.db === d && x.coll === coll);
+    },
+    [openTab],
+  );
+
   const newConsole = useCallback(
     (text = "") => {
       const n = tabs.filter((t) => t.kind === "console").length + 1;
@@ -240,6 +266,7 @@ export default function MongoWorkspace({ connection, visible, onBack, onActionsR
         (x) => x.kind === "structure" && x.db === d && x.coll === c.name,
       );
     }
+    if (action === "watch") return openWatch(d, c.name);
     if (action === "export" || action === "import") return openTransfer(action, d, c.name);
     if (action === "rename") {
       return setPrompt({
@@ -347,7 +374,7 @@ export default function MongoWorkspace({ connection, visible, onBack, onActionsR
             collections={collections}
             expanded={expanded}
             activeDb={db}
-            activeColl={active && "coll" in active ? active.coll : null}
+            activeColl={active && "coll" in active ? (active.coll ?? null) : null}
             canDdl={perms.allowDdl}
             onToggleDb={(d) => {
               setExpanded((prev) => {
@@ -363,18 +390,18 @@ export default function MongoWorkspace({ connection, visible, onBack, onActionsR
             }}
             onRefresh={() => void refresh()}
             onCollection={(a, d, c) => void onCollectionAction(a, d, c)}
-            onCreateCollection={(d) =>
+            onCreateCollection={setCreateIn}
+            onBucket={openBucket}
+            onWatchDb={(d) => openWatch(d)}
+            onNewBucket={(d) =>
               setPrompt({
-                title: `Create collection in ${d}`,
-                label: "Collection name",
-                confirmLabel: "Create",
+                title: `New GridFS bucket in ${d}`,
+                description: "A bucket is created by its first upload; open it and use Upload.",
+                label: "Bucket name",
+                initial: "fs",
+                confirmLabel: "Open",
                 onSubmit: async (name) => {
-                  try {
-                    await api.createCollection(d, name);
-                    await loadCollections(d);
-                  } catch (e) {
-                    setStatus(String(e));
-                  }
+                  if (name.trim()) openBucket(d, name.trim());
                 },
               })
             }
@@ -436,6 +463,8 @@ export default function MongoWorkspace({ connection, visible, onBack, onActionsR
                 {t.kind === "console" ? <SquareTerminal className="size-3" /> : null}
                 {t.kind === "agg" ? <Workflow className="size-3" /> : null}
                 {t.kind === "admin" ? <Activity className="size-3" /> : null}
+                {t.kind === "gridfs" ? <FileBox className="size-3" /> : null}
+                {t.kind === "watch" ? <Eye className="size-3" /> : null}
                 <span className="truncate">{tabTitle(t)}</span>
                 <button
                   type="button"
@@ -507,6 +536,10 @@ export default function MongoWorkspace({ connection, visible, onBack, onActionsR
                     safeMode={safeMode}
                   />
                 ) : null}
+                {t.kind === "gridfs" ? (
+                  <MongoGridFsTab api={api} db={t.db} bucket={t.bucket} permissions={perms} safeMode={safeMode} />
+                ) : null}
+                {t.kind === "watch" ? <MongoWatchTab api={api} db={t.db} coll={t.coll} /> : null}
                 {t.kind === "admin" ? (
                   <MongoAdmin
                     api={api}
@@ -534,6 +567,17 @@ export default function MongoWorkspace({ connection, visible, onBack, onActionsR
           Disconnect
         </button>
       </div>
+      <MongoCreateCollectionDialog
+        open={createIn !== null}
+        db={createIn ?? ""}
+        api={api}
+        permissions={perms}
+        safeMode={safeMode}
+        onClose={() => setCreateIn(null)}
+        onCreated={() => {
+          if (createIn) void loadCollections(createIn);
+        }}
+      />
       <PromptDialog request={prompt} onClose={() => setPrompt(null)} />
       <MongoImportExportDialog
         request={transfer}

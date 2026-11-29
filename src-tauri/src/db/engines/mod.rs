@@ -3,6 +3,8 @@ pub mod mysql;
 pub mod postgres;
 pub mod sqlite;
 pub mod mongo;
+pub mod mongo_gridfs;
+pub mod mongo_watch;
 pub mod redis;
 
 /// Binary cell text: `\x<lowercase hex>` up to 64 KiB, else `<blob N bytes>`.

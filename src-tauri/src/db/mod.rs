@@ -16,6 +16,7 @@ pub use app_store::{AppStore, SavedConnection};
 pub use config::ConnectionConfig;
 pub use secrets as keyring_store;
 pub use engines::mongo;
+pub use engines::{mongo_gridfs, mongo_watch};
 pub use engines::redis;
 pub use permissions::{assert_op_allowed, classify_sql, OpKind, Permissions, SqlKind};
 pub use transfer::{rows_to_csv, rows_to_inserts, EXPORT_ROW_CAP};

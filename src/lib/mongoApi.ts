@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import type { ShellRequest } from "@/lib/mongoShell";
 import type { MongoDoc } from "@/lib/mongoDocs";
 
@@ -51,6 +51,50 @@ export type MongoSearchHit = { db: string; coll: string; docs: MongoDoc[] };
 
 export type ExportFormat = "json" | "ndjson" | "csv";
 
+export type GridFsFile = {
+  id: unknown;
+  filename: string;
+  length: number;
+  chunkSize: number;
+  uploadDate: string;
+  contentType: string | null;
+  metadata: Record<string, unknown> | null;
+};
+export type TransferProgress = { done: number; total: number };
+export type WatchEvent =
+  | { type: "batch"; events: Record<string, unknown>[] }
+  | { type: "error"; message: string }
+  | { type: "ended"; reason: string };
+export type CreateCollectionOptions =
+  | { kind: "capped"; sizeBytes: number; maxDocs?: number }
+  | {
+      kind: "timeseries";
+      timeField: string;
+      metaField?: string;
+      granularity?: "seconds" | "minutes" | "hours";
+      expireAfterSeconds?: number;
+    };
+export type Transfer<T> = { transferId: string; done: Promise<T>; cancel(): Promise<boolean> };
+
+const MIME: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  pdf: "application/pdf",
+  json: "application/json",
+  csv: "text/csv",
+  txt: "text/plain",
+  zip: "application/zip",
+};
+
+/** Content type from the file extension; undefined when unknown. */
+export function guessContentType(path: string): string | undefined {
+  const m = /\.([A-Za-z0-9]+)$/.exec(path);
+  return m ? MIME[m[1].toLowerCase()] : undefined;
+}
+
 /** Every call takes the connection id so background workspaces never hit the front one. */
 export function mongoApi(connectionId: string) {
   const call = <T>(cmd: string, args: Record<string, unknown> = {}) =>
@@ -93,7 +137,73 @@ export function mongoApi(connectionId: string) {
     getValidator: (db: string, coll: string) => call<ValidatorInfo>("mongo_get_validator", { db, coll }),
     setValidator: (db: string, coll: string, validator: unknown, level: string, action: string) =>
       call<void>("mongo_set_validator", { db, coll, validator, level, action }),
-    createCollection: (db: string, name: string) => call<void>("mongo_create_collection", { db, name }),
+    createCollection: (db: string, name: string, options?: CreateCollectionOptions) =>
+      call<void>("mongo_create_collection", { db, name, options: options ?? null }),
+    gridfsList: (db: string, bucket: string, nameFilter: string | null, skip: number, limit: number) =>
+      call<{ files: GridFsFile[]; total: number }>("mongo_gridfs_list", {
+        db,
+        bucket,
+        nameFilter: nameFilter || null,
+        skip,
+        limit,
+      }),
+    gridfsUpload: (
+      db: string,
+      bucket: string,
+      path: string,
+      onProgress: (p: TransferProgress) => void,
+      opts?: { filename?: string; contentType?: string },
+    ): Transfer<unknown> => {
+      const transferId = crypto.randomUUID();
+      const ch = new Channel<TransferProgress>();
+      ch.onmessage = onProgress;
+      return {
+        transferId,
+        done: call<unknown>("mongo_gridfs_upload", {
+          db,
+          bucket,
+          path,
+          filename: opts?.filename ?? null,
+          contentType: opts?.contentType ?? guessContentType(path) ?? null,
+          transferId,
+          onProgress: ch,
+        }),
+        cancel: () => invoke<boolean>("mongo_transfer_cancel", { transferId }),
+      };
+    },
+    gridfsDownload: (
+      db: string,
+      bucket: string,
+      id: unknown,
+      path: string,
+      onProgress: (p: TransferProgress) => void,
+    ): Transfer<number> => {
+      const transferId = crypto.randomUUID();
+      const ch = new Channel<TransferProgress>();
+      ch.onmessage = onProgress;
+      return {
+        transferId,
+        done: call<number>("mongo_gridfs_download", { db, bucket, id, path, transferId, onProgress: ch }),
+        cancel: () => invoke<boolean>("mongo_transfer_cancel", { transferId }),
+      };
+    },
+    gridfsDelete: (db: string, bucket: string, id: unknown) =>
+      call<void>("mongo_gridfs_delete", { db, bucket, id }),
+    gridfsRename: (db: string, bucket: string, id: unknown, newName: string) =>
+      call<void>("mongo_gridfs_rename", { db, bucket, id, newName }),
+    watchStart: (
+      req: { db: string; coll?: string; pipeline?: unknown[]; fullDocument: boolean },
+      onEvent: (e: WatchEvent) => void,
+    ): { watchId: string; done: Promise<void>; stop(): Promise<boolean> } => {
+      const watchId = crypto.randomUUID();
+      const ch = new Channel<WatchEvent>();
+      ch.onmessage = onEvent;
+      return {
+        watchId,
+        done: call<void>("mongo_watch_start", { req: { ...req, watchId }, onEvent: ch }),
+        stop: () => invoke<boolean>("mongo_watch_stop", { watchId }),
+      };
+    },
     dropCollection: (db: string, coll: string) => call<void>("mongo_drop_collection", { db, coll }),
     renameCollection: (db: string, from: string, to: string) =>
       call<void>("mongo_rename_collection", { db, from, to }),

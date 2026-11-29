@@ -47,6 +47,12 @@ function fmtNum(v: unknown) {
   return v == null ? "—" : String(v);
 }
 
+function fmtSince(v: unknown) {
+  const raw = v && typeof v === "object" && "$date" in v ? (v as { $date: unknown }).$date : v;
+  const d = new Date(typeof raw === "object" && raw && "$numberLong" in raw ? Number((raw as { $numberLong: string }).$numberLong) : (raw as string | number));
+  return Number.isNaN(d.getTime()) ? String(raw) : d.toISOString().slice(0, 10);
+}
+
 function SchemaView({ api, db, coll }: { api: MongoApi; db: string; coll: string }) {
   const [sample, setSample] = useState<SchemaSample | null>(null);
   const [size, setSize] = useState(1000);
@@ -129,10 +135,16 @@ function IndexesView({ api, db, coll, canDdl, safeMode }: { api: MongoApi; db: s
   const [unique, setUnique] = useState(false);
   const [sparse, setSparse] = useState(false);
   const [ttl, setTtl] = useState("");
+  const [usage, setUsage] = useState<Record<string, { ops: unknown; since: unknown }>>({});
   const [error, setError] = useState("");
   const load = useCallback(async () => {
     try {
       setIndexes(await api.listIndexes(db, coll));
+      // usage is best-effort ($indexStats is unavailable on some views/servers)
+      api.aggregate(db, coll, [{ $indexStats: {} }]).then(
+        (r) => setUsage(Object.fromEntries(r.docs.map((d) => [String(d.name), (d.accesses ?? {}) as { ops: unknown; since: unknown }]))),
+        () => setUsage({}),
+      );
     } catch (e) {
       setError(String(e));
     }
@@ -172,6 +184,7 @@ function IndexesView({ api, db, coll, canDdl, safeMode }: { api: MongoApi; db: s
             <th className="px-2 py-1 font-medium">Name</th>
             <th className="px-2 py-1 font-medium">Keys</th>
             <th className="px-2 py-1 font-medium">Properties</th>
+            <th className="px-2 py-1 font-medium">Usage</th>
             <th />
           </tr>
         </thead>
@@ -189,6 +202,16 @@ function IndexesView({ api, db, coll, canDdl, safeMode }: { api: MongoApi; db: s
                 <td className="px-2 py-1 font-mono">{n}</td>
                 <td className="px-2 py-1 font-mono">{toShellInline(ix.key)}</td>
                 <td className="px-2 py-1 text-muted-foreground">{props.join(", ")}</td>
+                <td className="px-2 py-1 text-muted-foreground" data-testid={`mongo-index-usage-${n}`}>
+                  {usage[n] ? (
+                    <span className={Number(fmtNum(usage[n].ops).replace(/,/g, "")) === 0 ? "text-amber-600 dark:text-amber-400" : ""}>
+                      {fmtNum(usage[n].ops)} ops
+                      {usage[n].since ? ` since ${fmtSince(usage[n].since)}` : ""}
+                    </span>
+                  ) : (
+                    "—"
+                  )}
+                </td>
                 <td className="px-2 py-1 text-right">
                   {canDdl && n !== "_id_" ? (
                     <Button size="icon-xs" variant="ghost" aria-label={`Drop index ${n}`} onClick={() => void drop(n)}>
@@ -328,6 +351,22 @@ function StatsView({ api, db, coll }: { api: MongoApi; db: string; coll: string 
           </div>
         ))}
       </div>
+      {stats?.capped || stats?.timeseries ? (
+        <div className="mt-3" data-testid="mongo-stats-options">
+          <div className="mb-1 font-medium">Collection options</div>
+          {[
+            ...(stats.capped ? [["Capped size (bytes)", fmtNum(stats.maxSize)], ["Capped max docs", stats.max ? fmtNum(stats.max) : "unlimited"]] : []),
+            ...Object.entries((stats.timeseries ?? {}) as Record<string, unknown>)
+              .filter(([, v]) => typeof v !== "object")
+              .map(([k, v]) => [`Time series ${k}`, fmtNum(v)]),
+          ].map(([k, v]) => (
+            <div key={k} className="flex justify-between border-t border-border/60 py-0.5 font-mono">
+              <span>{k}</span>
+              <span>{v}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
       {stats?.indexSizes ? (
         <div className="mt-3">
           <div className="mb-1 font-medium">Index sizes</div>

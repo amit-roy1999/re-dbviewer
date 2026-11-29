@@ -749,7 +749,7 @@ pub async fn run_shell(client: &Client, req: ShellRequest, tag: &str) -> Result<
         "stats" => summary(coll_stats(client, &req.db, &need_coll()?).await?),
         "createCollection" => {
             let name = arg(0).and_then(Value::as_str).ok_or("createCollection needs a name")?;
-            create_collection(client, &req.db, name).await?;
+            create_collection(client, &req.db, name, None).await?;
             summary(json!({ "ok": 1 }))
         }
         "getCollectionNames" => DocsResult {
@@ -1003,15 +1003,106 @@ pub async fn set_validator(
         .map_err(|e| e.to_string())
 }
 
-pub async fn create_collection(client: &Client, db: &str, name: &str) -> Result<(), String> {
+/// Options for `create_collection` (plan 12 §3.3). `None` = plain collection.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum CreateCollectionOptions {
+    #[serde(rename_all = "camelCase")]
+    Capped { size_bytes: u64, max_docs: Option<u64> },
+    #[serde(rename_all = "camelCase")]
+    Timeseries {
+        time_field: String,
+        meta_field: Option<String>,
+        granularity: Option<String>,
+        expire_after_seconds: Option<u64>,
+    },
+}
+
+fn check_field(label: &str, f: &str) -> Result<(), String> {
+    if f.trim().is_empty() || f.contains('$') || f.contains('\0') {
+        return Err(format!("{label} must be a non-empty field name without '$'"));
+    }
+    Ok(())
+}
+
+impl CreateCollectionOptions {
+    pub fn validate(&self) -> Result<(), String> {
+        match self {
+            Self::Capped { size_bytes, max_docs } => {
+                if *size_bytes < 4096 {
+                    return Err("capped size must be at least 4096 bytes".into());
+                }
+                if *max_docs == Some(0) {
+                    return Err("max documents must be positive".into());
+                }
+            }
+            Self::Timeseries { time_field, meta_field, granularity, expire_after_seconds } => {
+                check_field("timeField", time_field)?;
+                if let Some(m) = meta_field {
+                    check_field("metaField", m)?;
+                    if m == time_field || m == "_id" {
+                        return Err("metaField must differ from timeField and _id".into());
+                    }
+                }
+                if let Some(g) = granularity {
+                    if !["seconds", "minutes", "hours"].contains(&g.as_str()) {
+                        return Err("granularity must be seconds, minutes or hours".into());
+                    }
+                }
+                if *expire_after_seconds == Some(0) {
+                    return Err("expireAfterSeconds must be positive".into());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+pub async fn create_collection(
+    client: &Client,
+    db: &str,
+    name: &str,
+    options: Option<&CreateCollectionOptions>,
+) -> Result<(), String> {
+    use mongodb::options::{TimeseriesGranularity, TimeseriesOptions};
     if name.trim().is_empty() {
         return Err("collection name is required".into());
     }
-    client
-        .database(db)
-        .create_collection(name.trim())
-        .await
-        .map_err(|e| e.to_string())
+    let d = client.database(db);
+    let act = d.create_collection(name.trim());
+    let res = match options {
+        None => act.await,
+        Some(o) => {
+            o.validate()?;
+            match o {
+                CreateCollectionOptions::Capped { size_bytes, max_docs } => {
+                    let a = act.capped(true).size(*size_bytes);
+                    match max_docs {
+                        Some(m) => a.max(*m).await,
+                        None => a.await,
+                    }
+                }
+                CreateCollectionOptions::Timeseries { time_field, meta_field, granularity, expire_after_seconds } => {
+                    let g = granularity.as_deref().map(|g| match g {
+                        "minutes" => TimeseriesGranularity::Minutes,
+                        "hours" => TimeseriesGranularity::Hours,
+                        _ => TimeseriesGranularity::Seconds,
+                    });
+                    let ts = TimeseriesOptions::builder()
+                        .time_field(time_field.clone())
+                        .meta_field(meta_field.clone())
+                        .granularity(g)
+                        .build();
+                    let a = act.timeseries(ts);
+                    match expire_after_seconds {
+                        Some(e) => a.expire_after_seconds(Duration::from_secs(*e)).await,
+                        None => a.await,
+                    }
+                }
+            }
+        }
+    };
+    res.map_err(|e| e.to_string())
 }
 
 pub async fn drop_collection(client: &Client, db: &str, coll: &str) -> Result<(), String> {

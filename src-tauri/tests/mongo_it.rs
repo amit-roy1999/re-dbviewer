@@ -55,7 +55,7 @@ async fn mongo_end_to_end() {
     let db = scratch_db();
     mongo::ping(&c).await.unwrap();
 
-    mongo::create_collection(&c, &db, "people").await.unwrap();
+    mongo::create_collection(&c, &db, "people", None).await.unwrap();
     let ins = mongo::insert(
         &c,
         &db,
@@ -202,4 +202,136 @@ async fn mongo_end_to_end() {
     assert!(stats.get("size").is_some() || stats.get("count").is_some());
 
     mongo::run_command(&c, &db, doc! { "dropDatabase": 1 }).await.unwrap();
+}
+
+// ---------- plan 12: GridFS + change streams ----------
+
+use re_dbviewer_lib::db::{mongo_gridfs, mongo_watch};
+use std::sync::{Arc, Mutex};
+use tokio_util::sync::CancellationToken;
+
+#[tokio::test]
+async fn gridfs_round_trip_and_cancel() {
+    let Some(c) = client().await else {
+        eprintln!("REDBV_MONGO_URL not set; skipping");
+        return;
+    };
+    let db = format!("redbv_it_gfs_{}", std::process::id());
+    let bucket = "itbucket";
+    let dir = std::env::temp_dir().join(format!("redbv_gfs_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("src.bin");
+    let data: Vec<u8> = (0..3 * 1024 * 1024u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&src, &data).unwrap();
+
+    let progress = Arc::new(Mutex::new(Vec::new()));
+    let p2 = progress.clone();
+    let tok = CancellationToken::new();
+    let id = mongo_gridfs::upload(&c, &db, bucket, src.to_str().unwrap(), Some("it file.bin"), Some("application/octet-stream"), &tok,
+        move |p| p2.lock().unwrap().push(p.done))
+        .await.unwrap();
+    {
+        let p = progress.lock().unwrap();
+        assert_eq!(*p.last().unwrap(), data.len() as u64);
+    }
+    let (files, total) = mongo_gridfs::list(&c, &db, bucket, Some("IT.FILE"), 0, 100).await.unwrap();
+    assert_eq!((files.len(), total), (0, 0)); // '.' is escaped, so no match
+    let (files, total) = mongo_gridfs::list(&c, &db, bucket, Some("IT FILE"), 0, 100).await.unwrap();
+    assert_eq!(total, 1);
+    assert_eq!(files[0].length, data.len() as u64);
+    assert_eq!(files[0].content_type.as_deref(), Some("application/octet-stream"));
+
+    let dst = dir.join("dst.bin");
+    let n = mongo_gridfs::download(&c, &db, bucket, &id, dst.to_str().unwrap(), &CancellationToken::new(), |_| {}).await.unwrap();
+    assert_eq!(n, data.len() as u64);
+    assert_eq!(std::fs::read(&dst).unwrap(), data);
+
+    // cancelled download removes the partial file
+    let dst2 = dir.join("dst2.bin");
+    let t = CancellationToken::new();
+    t.cancel();
+    assert!(mongo_gridfs::download(&c, &db, bucket, &id, dst2.to_str().unwrap(), &t, |_| {}).await.is_err());
+    assert!(!dst2.exists());
+
+    // cancelled upload leaves no chunks
+    let t = CancellationToken::new();
+    t.cancel();
+    let e = mongo_gridfs::upload(&c, &db, bucket, src.to_str().unwrap(), None, None, &t, |_| {}).await.unwrap_err();
+    assert_eq!(e, "cancelled");
+    let chunks = c.database(&db).collection::<mongodb::bson::Document>("itbucket.chunks");
+    assert_eq!(chunks.count_documents(doc! {}).await.unwrap(), (data.len() as u64).div_ceil(255 * 1024));
+
+    // relative / directory paths rejected
+    assert!(mongo_gridfs::upload(&c, &db, bucket, "rel.bin", None, None, &CancellationToken::new(), |_| {}).await.is_err());
+    assert!(mongo_gridfs::upload(&c, &db, bucket, dir.to_str().unwrap(), None, None, &CancellationToken::new(), |_| {}).await.is_err());
+    assert!(mongo_gridfs::download(&c, &db, bucket, &id, dir.to_str().unwrap(), &CancellationToken::new(), |_| {}).await.is_err());
+
+    mongo_gridfs::rename(&c, &db, bucket, &id, "renamed.bin").await.unwrap();
+    let (files, _) = mongo_gridfs::list(&c, &db, bucket, None, 0, 10).await.unwrap();
+    assert_eq!(files[0].filename, "renamed.bin");
+    mongo_gridfs::delete(&c, &db, bucket, &id).await.unwrap();
+    assert_eq!(chunks.count_documents(doc! {}).await.unwrap(), 0);
+    assert_eq!(mongo_gridfs::list(&c, &db, bucket, None, 0, 10).await.unwrap().1, 0);
+
+    c.database(&db).drop().await.unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn change_stream_events_or_standalone_message() {
+    let Ok(url) = std::env::var("REDBV_MONGO_RS_URL").or_else(|_| std::env::var("REDBV_MONGO_URL")) else {
+        eprintln!("no mongo url; skipping");
+        return;
+    };
+    let c = Client::with_uri_str(url).await.unwrap();
+    let db = format!("redbv_it_watch_{}", std::process::id());
+    let events = Arc::new(Mutex::new(Vec::<mongo_watch::WatchEvent>::new()));
+    let (e2, c2) = (events.clone(), c.clone());
+    let req = mongo_watch::WatchRequest {
+        watch_id: format!("it-{}", std::process::id()),
+        db: db.clone(),
+        coll: Some("w".into()),
+        pipeline: None,
+        full_document: true,
+        max_batch: None,
+    };
+    let wid = req.watch_id.clone();
+    let h = tokio::spawn(async move { mongo_watch::run(&c2, req, move |e| e2.lock().unwrap().push(e)).await });
+    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    let w = c.database(&db).collection::<mongodb::bson::Document>("w");
+    let _ = w.insert_one(doc! { "_id": 1, "a": 1 }).await;
+    let _ = w.update_one(doc! { "_id": 1 }, doc! { "$set": { "a": 2 } }).await;
+    let _ = w.delete_one(doc! { "_id": 1 }).await;
+    tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+    let t = std::time::Instant::now();
+    mongo_watch::stop(&wid);
+    h.await.unwrap().unwrap();
+    assert!(t.elapsed() < std::time::Duration::from_secs(1));
+    let _ = c.database(&db).drop().await;
+    let evs = events.lock().unwrap().clone();
+    if let Some(mongo_watch::WatchEvent::Error { message }) = evs.iter().find(|e| matches!(e, mongo_watch::WatchEvent::Error { .. })) {
+        assert_eq!(message, mongo_watch::NEED_REPLICA_SET);
+        eprintln!("standalone server: change stream test skipped (got the fixed replica-set message)");
+        return;
+    }
+    let ops: Vec<String> = evs.iter().filter_map(|e| match e {
+        mongo_watch::WatchEvent::Batch { events } => Some(events.iter().map(|d| d["operationType"].as_str().unwrap().to_string()).collect::<Vec<_>>()),
+        _ => None,
+    }).flatten().collect();
+    assert_eq!(ops, ["insert", "update", "delete"]);
+    assert!(matches!(evs.last(), Some(mongo_watch::WatchEvent::Ended { reason }) if reason == "stopped"));
+}
+
+#[tokio::test]
+async fn create_capped_and_timeseries() {
+    let Some(c) = client().await else { return };
+    let db = format!("redbv_it_cc_{}", std::process::id());
+    use mongo::CreateCollectionOptions as O;
+    mongo::create_collection(&c, &db, "cap", Some(&O::Capped { size_bytes: 8192, max_docs: Some(10) })).await.unwrap();
+    mongo::create_collection(&c, &db, "ts", Some(&O::Timeseries { time_field: "t".into(), meta_field: Some("m".into()), granularity: Some("minutes".into()), expire_after_seconds: Some(3600) })).await.unwrap();
+    let st = c.database(&db).run_command(doc! { "collStats": "cap" }).await.unwrap();
+    assert_eq!(st.get_bool("capped").unwrap(), true);
+    assert!(mongo::create_collection(&c, &db, "bad", Some(&O::Capped { size_bytes: 10, max_docs: None })).await.is_err());
+    assert!(mongo::create_collection(&c, &db, "bad", Some(&O::Timeseries { time_field: "$t".into(), meta_field: None, granularity: None, expire_after_seconds: None })).await.is_err());
+    c.database(&db).drop().await.unwrap();
 }

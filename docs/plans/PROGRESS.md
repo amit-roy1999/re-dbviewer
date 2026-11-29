@@ -14,7 +14,7 @@ Legend: Planned · In progress · Done · Blocked · Deferred. Verification = ts
 | 08 Connectivity & security | **Done** | 2026-11-28 | 2026-11-28 | 2696055, a1414fc, 135bc1f | tsc clean · vitest 603 · build · cargo 133 + live PG/MySQL/Mongo/Redis · e2e 125/125 (7 new) · live `pg_password_it` (spaces/quotes/backslash/`x sslmode=disable` passwords) |
 | 07 Scheduler & Git | **Done** | 2026-11-29 | 2026-11-29 | see git log | tsc clean · vitest 719 · build · cargo 170 + live PG export job · e2e full run (5 new) · follow-ups: SQL field is a textarea not CodeMirror; no MySQL live scheduler test; ticker thread untested; app must be open for tasks to run |
 | 10 AI assistant | Planned | | | | |
-| 12 Mongo extras | Planned | | | | |
+| 12 Mongo extras | **Done** (T8 AI hook blocked on plan 10) | 2026-11-29 | 2026-11-29 | see git log | tsc clean · vitest 739 · build · cargo + live Mongo GridFS round-trip/cancel/create-collection · change streams verified on a temporary one-node replica set (seeded mongo is standalone) · e2e 156/156 (9 new) |
 | 11 New engines | Planned | | | | |
 | 13 Plugin API | Deferred (decision doc) | | | | |
 

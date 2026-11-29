@@ -285,9 +285,10 @@ pub async fn mongo_create_collection(
     connection_id: Option<String>,
     db: String,
     name: String,
+    options: Option<mongo::CreateCollectionOptions>,
 ) -> Result<(), String> {
     with_mongo(&state, connection_id, OpKind::Ddl, |c, _, _| async move {
-        mongo::create_collection(&c, &db, &name).await
+        mongo::create_collection(&c, &db, &name, options.as_ref()).await
     })
     .await
 }
@@ -328,7 +329,7 @@ pub async fn mongo_create_database(
     coll: String,
 ) -> Result<(), String> {
     with_mongo(&state, connection_id, OpKind::Ddl, |c, _, _| async move {
-        mongo::create_collection(&c, db.trim(), &coll).await
+        mongo::create_collection(&c, db.trim(), &coll, None).await
     })
     .await
 }

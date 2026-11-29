@@ -1,5 +1,6 @@
 import { IconTip } from "@/components/ui/tooltip";
 import { useMemo, useState } from "react";
+import { groupBuckets } from "@/lib/mongoGridfs";
 import { ChevronDown, ChevronRight, Database, Eye, FileBox, Folder, Plus, RefreshCw, Table2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,7 +23,8 @@ export type CollectionAction =
   | "drop"
   | "export"
   | "import"
-  | "stats";
+  | "stats"
+  | "watch";
 
 type Props = {
   databases: MongoDatabase[];
@@ -38,6 +40,9 @@ type Props = {
   onCreateDatabase: () => void;
   onDropDatabase: (db: string) => void;
   onDbStats: (db: string) => void;
+  onBucket?: (db: string, bucket: string) => void;
+  onNewBucket?: (db: string) => void;
+  onWatchDb?: (db: string) => void;
 };
 
 function fmtBytes(n: number) {
@@ -72,8 +77,12 @@ export function MongoSidebar({
   onCreateDatabase,
   onDropDatabase,
   onDbStats,
+  onBucket,
+  onNewBucket,
+  onWatchDb,
 }: Props) {
   const [q, setQ] = useState("");
+  const [showRaw, setShowRaw] = useState(false);
   const needle = q.trim().toLowerCase();
   const visible = useMemo(
     () =>
@@ -107,9 +116,10 @@ export function MongoSidebar({
       <div className="min-h-0 flex-1 overflow-auto py-1 text-xs">
         {visible.map((d) => {
           const open = expanded.has(d.name) || !!needle;
-          const colls = (collections[d.name] ?? []).filter(
-            (c) => !needle || c.name.toLowerCase().includes(needle) || d.name.toLowerCase().includes(needle),
-          );
+          const match = (n: string) => !needle || n.toLowerCase().includes(needle) || d.name.toLowerCase().includes(needle);
+          const grouped = groupBuckets(collections[d.name] ?? []);
+          const buckets = grouped.buckets.filter(match);
+          const colls = (showRaw ? (collections[d.name] ?? []) : grouped.rest).filter((c) => match(c.name));
           return (
             <div key={d.name}>
               <ContextMenu>
@@ -131,9 +141,14 @@ export function MongoSidebar({
                 </ContextMenuTrigger>
                 <ContextMenuContent className="w-48">
                   <ContextMenuItem onSelect={() => onDbStats(d.name)}>Database stats</ContextMenuItem>
+                  <ContextMenuItem onSelect={() => onWatchDb?.(d.name)}>Watch changes</ContextMenuItem>
+                  <ContextMenuItem onSelect={() => setShowRaw((v) => !v)}>
+                    {showRaw ? "Hide raw collections" : "Show raw collections"}
+                  </ContextMenuItem>
                   {canDdl ? (
                     <>
                       <ContextMenuItem onSelect={() => onCreateCollection(d.name)}>Create collection…</ContextMenuItem>
+                      <ContextMenuItem onSelect={() => onNewBucket?.(d.name)}>New bucket…</ContextMenuItem>
                       <ContextMenuSeparator />
                       <ContextMenuItem className="text-destructive" onSelect={() => onDropDatabase(d.name)}>
                         Drop database…
@@ -146,12 +161,31 @@ export function MongoSidebar({
                 <div className="pl-4">
                   {collections[d.name] === undefined ? (
                     <div className="px-2 py-0.5 text-muted-foreground">Loading…</div>
-                  ) : colls.length === 0 ? (
+                  ) : colls.length === 0 && buckets.length === 0 ? (
                     <div className="flex items-center gap-1 px-2 py-0.5 text-muted-foreground">
                       <Folder className="size-3.5" /> empty
                     </div>
                   ) : (
-                    colls.map((c) => (
+                    <>
+                    {buckets.length ? (
+                      <div className="px-2 pt-0.5 text-xs uppercase tracking-wide text-muted-foreground" data-testid={`mongo-buckets-${d.name}`}>
+                        GridFS buckets
+                      </div>
+                    ) : null}
+                    {buckets.map((b) => (
+                      <button
+                        key={`bucket:${b}`}
+                        type="button"
+                        data-testid={`mongo-bucket-${d.name}.${b}`}
+                        className="flex w-full items-center gap-1.5 px-2 py-0.5 text-left hover:bg-muted"
+                        title={`${d.name} GridFS bucket ${b}`}
+                        onClick={() => onBucket?.(d.name, b)}
+                      >
+                        <FileBox className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span className="truncate">{b}</span>
+                      </button>
+                    ))}
+                    {colls.map((c) => (
                       <ContextMenu key={c.name}>
                         <ContextMenuTrigger asChild>
                           <button
@@ -179,6 +213,7 @@ export function MongoSidebar({
                           <ContextMenuItem onSelect={() => onCollection("structure", d.name, c)}>Schema</ContextMenuItem>
                           <ContextMenuItem onSelect={() => onCollection("indexes", d.name, c)}>Indexes</ContextMenuItem>
                           <ContextMenuItem onSelect={() => onCollection("stats", d.name, c)}>Stats</ContextMenuItem>
+                          <ContextMenuItem onSelect={() => onCollection("watch", d.name, c)}>Watch changes</ContextMenuItem>
                           <ContextMenuSeparator />
                           <ContextMenuItem onSelect={() => onCollection("export", d.name, c)}>Export…</ContextMenuItem>
                           {c.kind !== "view" ? (
@@ -195,7 +230,8 @@ export function MongoSidebar({
                           ) : null}
                         </ContextMenuContent>
                       </ContextMenu>
-                    ))
+                    ))}
+                    </>
                   )}
                 </div>
               ) : null}
