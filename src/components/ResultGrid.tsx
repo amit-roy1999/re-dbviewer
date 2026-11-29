@@ -6,6 +6,7 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  Braces,
   Check,
   ExternalLink,
   KeyRound,
@@ -72,6 +73,8 @@ import {
 } from "@/lib/gridSelection";
 import { GridStatusStrip, type GridPanelState } from "@/components/grid/GridStatusStrip";
 import { RecordPanel } from "@/components/grid/RecordPanel";
+import { JsonCellDialog } from "@/components/grid/JsonCellDialog";
+import { isJsonColumn } from "@/lib/jsonCell";
 import { ValuePanel, prettyJson } from "@/components/grid/ValuePanel";
 import { ResizeHandle, clamp } from "@/components/ResizeHandle";
 
@@ -277,6 +280,7 @@ function ResultGridInner({
   const [editingCell, setEditingCell] = useState<CellEditState | null>(null);
   const [anchorRow, setAnchorRow] = useState<number | null>(null);
   const [jsonView, setJsonView] = useState<string | null>(null);
+  const [jsonCellView, setJsonCellView] = useState<{ title: string; value: unknown } | null>(null);
   const [hexView, setHexView] = useState<string | null>(null);
   const [imageView, setImageView] = useState<string | null>(null);
   const [geoView, setGeoView] = useState<string | null>(null);
@@ -445,8 +449,16 @@ function ResultGridInner({
     if (!r || (r.focus.row === pos.row && r.focus.col === pos.col)) return;
     commitRange({ anchor: r.anchor, focus: pos });
   };
+  const jsonCols = useMemo(
+    () =>
+      new Set(
+        result.columns.filter((n, i) => isJsonColumn(n, i, result.rows, columnsMeta ?? undefined)),
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [result, columnsMeta],
+  );
   const wStyle = (name: string) => {
-    const w = colWidths[name];
+    const w = colWidths[name] ?? (jsonCols.has(name) ? 220 : undefined);
     return w ? { width: w, minWidth: w, maxWidth: w } : undefined;
   };
   const fitWidth = (name: string) => {
@@ -960,7 +972,7 @@ function ResultGridInner({
                     )}
                     onMouseDown={(e) => {
                       if (e.button !== 0 || isEditing) return;
-                      if ((e.target as HTMLElement).closest("[data-fk-actions]")) return;
+                      if ((e.target as HTMLElement).closest("[data-fk-actions],[data-cell-action]")) return;
                       const pos = { row: i, col: ci };
                       const r = rangeRef.current;
                       commitRange(
@@ -1021,6 +1033,27 @@ function ResultGridInner({
                         <span className="min-w-0 flex-1 truncate">
                           {renderCellValue(queued ?? cell)}
                         </span>
+                        {jsonCols.has(c.name) && (queued ?? cell) != null ? (
+                          <IconTip label="Open JSON"><button
+                            type="button"
+                            data-cell-action="true"
+                            data-testid="json-cell-btn"
+                            data-json-col={c.name}
+                            tabIndex={-1}
+                            aria-label="Open JSON"
+                            className={cn("absolute right-1 top-1/2 z-10 -translate-y-1/2 rounded bg-popover p-0.5 text-muted-foreground opacity-0 shadow-sm hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring group-hover/fk:opacity-100", (isCur || isActive) && "opacity-100")}
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setJsonCellView({
+                                title: `${c.name} · row ${offset + i + 1}`,
+                                value: queued ?? cell,
+                              });
+                            }}
+                          >
+                            <Braces className="size-3.5" />
+                          </button></IconTip>
+                        ) : null}
                         {showFkActions ? (
                           <span
                             data-fk-actions="true"
@@ -1823,6 +1856,8 @@ function ResultGridInner({
           </pre>
         </DialogContent>
       </Dialog>
+
+      <JsonCellDialog target={jsonCellView} onClose={() => setJsonCellView(null)} />
 
       <Dialog open={hexView != null} onOpenChange={(o) => !o && setHexView(null)}>
         <DialogContent className="sm:max-w-2xl">

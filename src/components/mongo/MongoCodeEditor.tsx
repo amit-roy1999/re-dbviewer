@@ -6,6 +6,7 @@ import { json } from "@codemirror/lang-json";
 import { editorHighlightExt, isDomDark } from "@/lib/cmSqlHighlight";
 import { registerEditor } from "@/lib/clipboard";
 import { usePreferences } from "@/lib/preferences";
+import { foldLargeRanges } from "@/lib/jsonFold";
 import { cn } from "@/lib/utils";
 
 type Props = {
@@ -61,6 +62,7 @@ export function MongoCodeEditor({ value, onChange, onRun, readOnly, className, t
       }),
     });
     viewRef.current = view;
+    foldLargeRanges(view, { rootIsValue: true });
     const unregister = registerEditor(view);
     const obs = new MutationObserver(() => {
       view.dispatch({ effects: theme.current.reconfigure(editorHighlightExt(isDomDark())) });
@@ -80,6 +82,7 @@ export function MongoCodeEditor({ value, onChange, onRun, readOnly, className, t
     const view = viewRef.current;
     if (view && view.state.doc.toString() !== value) {
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: value } });
+      foldLargeRanges(view, { rootIsValue: true });
     }
   }, [value]);
 

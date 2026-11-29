@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { EditorView, basicSetup } from "codemirror";
 import { Compartment, EditorState } from "@codemirror/state";
 import { keymap } from "@codemirror/view";
@@ -13,6 +13,7 @@ import {
   diffJsonEdits,
   formatResultJson,
 } from "@/lib/jsonResultEdit";
+import { foldLargeRanges } from "@/lib/jsonFold";
 import { cn } from "@/lib/utils";
 
 type Props = {
@@ -39,7 +40,12 @@ export function JsonResultView({
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
 
-  const baselineText = formatResultJson(result, hiddenColumns, cellOverride);
+  const baselineText = useMemo(
+    () => formatResultJson(result, hiddenColumns, cellOverride),
+    [result, hiddenColumns, cellOverride],
+  );
+  const baselineRef = useRef(baselineText);
+  baselineRef.current = baselineText;
 
   function applyFromView(): boolean {
     const view = viewRef.current;
@@ -74,11 +80,7 @@ export function JsonResultView({
     if (!hostRef.current || viewRef.current) return;
 
     const view = new EditorView({
-      doc: formatResultJson(
-        propsRef.current.result,
-        propsRef.current.hiddenColumns,
-        propsRef.current.cellOverride,
-      ),
+      doc: baselineRef.current,
       parent: hostRef.current,
       extensions: [
         basicSetup,
@@ -112,6 +114,7 @@ export function JsonResultView({
       ],
     });
     viewRef.current = view;
+    foldLargeRanges(view);
 
     const themeObs = new MutationObserver(() => {
       view.dispatch({
@@ -148,7 +151,7 @@ export function JsonResultView({
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
-    const next = formatResultJson(result, hiddenColumns, cellOverride);
+    const next = baselineText;
     if (view.state.doc.toString() === next) return;
     if (
       dirtyRef.current &&
@@ -160,10 +163,11 @@ export function JsonResultView({
     view.dispatch({
       changes: { from: 0, to: view.state.doc.length, insert: next },
     });
+    foldLargeRanges(view);
     dirtyRef.current = false;
     setError("");
     setStatus("");
-  }, [result, hiddenColumns, cellOverride, baselineText]);
+  }, [baselineText]);
 
   if (result.rows.length === 0) {
     return (

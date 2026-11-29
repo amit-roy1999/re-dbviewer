@@ -36,6 +36,7 @@ Second release: new engines, a much deeper grid and editor, import and schedulin
   Queries that relied on either form on a read-only or safe-mode connection will now be refused.
 - `;` inside string literals no longer counts as a second statement; upsert needs UPDATE permission; MERGE needs INSERT and UPDATE; side-effect functions in SELECT need DDL permission.
 - Connection export omits passwords.
+- JSON cells: fixed-width JSON columns with an Open JSON modal (pretty, fold, expand/collapse, copy); the JSON view parses JSON cells into nested JSON and collapses large blocks by default.
 
 ## Known limits
 - SQL Server features and MCP on SQL Server are not verified against a live server; SQL Server has no read-only transaction for MCP.

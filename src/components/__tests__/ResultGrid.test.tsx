@@ -424,3 +424,35 @@ describe("ResultGrid cell selection, keyboard and panels", () => {
     expect(cellEl(1, 1)).toHaveAttribute("aria-selected", "true");
   });
 });
+
+describe("ResultGrid JSON columns", () => {
+  afterEach(cleanup);
+  const res = {
+    columns: ["id", "doc", "note"],
+    rows: [
+      [1, '{"a":{"b":[1,2]}}', "x"],
+      [2, null, "y"],
+    ],
+    rowsAffected: null,
+  };
+
+  it("detects value-based JSON column, fixed width, button only on non-null", () => {
+    render(<ResultGrid result={res} />);
+    expect(screen.getAllByTestId("json-cell-btn")).toHaveLength(1);
+    const cell = screen.getByTestId("json-cell-btn").closest("td")!;
+    expect(cell.style.width).toBe("220px");
+    expect(screen.getByTestId("json-cell-btn").className).toContain("opacity-0");
+  });
+
+  it("detects via columnsMeta and opens dialog with pretty JSON", async () => {
+    const r = { columns: ["doc"], rows: [['{"a":1}']], rowsAffected: null };
+    render(
+      <ResultGrid result={r} columnsMeta={[{ name: "doc", dataType: "json" } as never]} />,
+    );
+    fireEvent.click(screen.getByTestId("json-cell-btn"));
+    expect(await screen.findByTestId("json-cell-dialog")).toHaveTextContent("doc · row 1");
+    await waitFor(() =>
+      expect(screen.getByTestId("json-cell-editor")).toHaveTextContent('"a": 1'),
+    );
+  });
+});

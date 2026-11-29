@@ -295,7 +295,7 @@ Outcomes of actions (saved, copied, imported, failed…) appear as toasts at the
 - Preview loads **100 rows** per page by default; change **25 / 50 / 100 / 200 / 500 per page** in the footer.
 - Footer: previous / next page, page size, refresh, status text.
 - **Page size** — 25, 50, 100, 200, 500, 1000 or 5000 rows. **Load more** — scrolling to the end of a table's data grid loads the next page and appends it (up to the Result row cap in Preferences) instead of replacing the page.
-- **Grid | JSON** toggle (above table data and query results) — JSON shows the loaded page as a pretty-printed array of row objects (read-only; respects hidden columns / find filter).
+- **Grid | JSON** toggle (above table data and query results) — JSON shows the loaded page as a pretty-printed array of row objects (read-only; respects hidden columns / find filter). JSON cells (JSON-typed columns, or text columns holding a JSON object / array) are parsed into nested JSON instead of an escaped string, and any object / array longer than 20 lines is collapsed by default when the document exceeds 200 lines; expand with the fold gutter. Edits to such a cell are written back as compact JSON.
 - **Find in loaded rows** — client-side text filter over the rows currently loaded on this page (all columns). Edits and deletes still act on the right underlying row.
 
 ### Filters
@@ -327,6 +327,7 @@ Click a column header: ascending → descending → unsorted.
 - **Value panel:** the **Value panel** button, **Ctrl+Shift+V** or the cell menu **Open in value panel** shows the active cell in **Pretty**, **Raw**, **Tree** (JSON) or **Hex** (binary) with a **Wrap** toggle. Save goes through the normal edit path; invalid JSON asks before saving. Binary values are read-only. Panel size and tab are remembered.
 - **Value display:** PostgreSQL and SQL Server numeric / decimal / money, date / time / timestamp, uuid (and similar) types now show their real values instead of NULL. Binary values appear as `\x` hex and open in the hex / image viewers; blobs larger than 64 KiB are still shown as a `<blob N bytes>` placeholder.
 - **Foreign keys:** FK columns show a link icon. Hover a non-null FK cell for **Open referenced table** (opens that table with a matching filter) or **Peek referenced row** (expands the related row(s) under the current row). Same actions are on the cell context menu.
+- **JSON columns:** a column typed JSON / JSONB (or whose values are JSON objects / arrays) gets a fixed default width (220 px, resizable) and an **Open JSON** button in each non-null cell (shown on hover, on keyboard focus, or when the cell is selected). It opens a modal with the pretty-printed value in a read-only code view with a fold gutter, large inner objects / arrays collapsed by default, **Expand all** / **Collapse all**, **Copy** and **Wrap**, plus **Search in JSON** (live match count, Enter / Shift+Enter or the arrows for next / previous, case toggle, Esc clears; a match inside a collapsed block unfolds it; the count stops at 10,000). Note: in Mongo results the **JSON** mode is a plain text view and is not folded.
 - **Hide columns** via Settings → Hide columns.
 - **Inline edit:** change a cell (needs UPDATE + a primary key for WHERE).
 - **Add row:** footer **+** opens an editable draft row. **✓** or Enter saves; **✕** or Esc (or footer **✕**) cancels.

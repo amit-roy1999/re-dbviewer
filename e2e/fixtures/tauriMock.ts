@@ -180,6 +180,7 @@ export const DEMO_SCHEMA = [
     children: [
       { name: "users", kind: "table", children: [] },
       { name: "orders", kind: "table", children: [] },
+      { name: "prefs", kind: "table", children: [] },
       { name: "v_active", kind: "view", children: [] },
     ],
   },
@@ -228,6 +229,13 @@ export function tauriInitScriptSource(): string {
     const SCHEMA = ${schema};
     const QUERY = ${queryResult};
     const PREVIEW = ${preview};
+    // prefs: JSON column delivered as a string (like MySQL); "big" has >200 pretty lines
+    const PREFS_BIG = { theme: "dark", flags: { beta: true }, big: { items: Array.from({ length: 60 }, (_, i) => ({ id: i, label: "deep-item-" + i })) } };
+    const PREFS_PREVIEW = {
+      columns: ["id", "prefs"],
+      rows: [[1, JSON.stringify(PREFS_BIG)], [2, JSON.stringify({ theme: "light" })]],
+      rowsAffected: null,
+    };
     const MONGO = ${mongoConn};
     const REDIS = ${redisConn};
     const MSSQL = ${mssqlConn};
@@ -596,12 +604,21 @@ export function tauriInitScriptSource(): string {
           return {
             columns: [
               { name: "id", dataType: "INT", nullable: false, defaultValue: null, isPk: true },
+              ...(args && /(^|\\.)prefs$/.test(String(args.table))
+                ? [{ name: "prefs", dataType: "JSON", nullable: true, defaultValue: null, isPk: false }]
+                : []),
               { name: "name", dataType: "VARCHAR", nullable: true, defaultValue: null, isPk: false },
             ],
             foreignKeys: [],
             indexes: [],
           };
         case "preview_table": {
+          if (args && /(^|\\.)prefs$/.test(String(args.table))) {
+            const r = structuredClone(PREFS_PREVIEW);
+            // ~2 MB doc, thousands of "a" matches (flag hugePrefs)
+            if (flags.hugePrefs) r.rows = [[9, JSON.stringify({ rows: Array.from({ length: 12000 }, (_, i) => ({ id: i, name: "alpha-" + i, tags: ["a", "b"] })) })]];
+            return r;
+          }
           const total = Number(flags.bigPreview || 0);
           if (total > 0) {
             const off = Number(args.offset || 0);
