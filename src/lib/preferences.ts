@@ -90,10 +90,12 @@ export function applyPreferenceEffects(prefs: AppPreferences) {
   );
   const zoom = clampUiZoom(prefs.uiZoom) / 100;
   document.documentElement.style.setProperty("--ui-zoom", String(zoom));
-  // Scale #root with transform (not CSS zoom). Transform creates a containing
-  // block so portaled menus stay aligned and collision-detect correctly.
+  // Prefer the webview's own zoom (crisp text). A CSS transform scale re-rasterises text
+  // at fractional sizes, which looks blurry in WebKitGTK; keep it only as a fallback
+  // (browser / tests). Transform creates a containing block so portaled menus stay aligned.
   const root = document.getElementById("root");
-  if (root) {
+  const transformZoom = () => {
+    if (!root) return;
     const zs = root.style as CSSStyleDeclaration & { zoom?: string };
     zs.zoom = "";
     if (zoom === 1) {
@@ -107,6 +109,22 @@ export function applyPreferenceEffects(prefs: AppPreferences) {
       root.style.width = `${100 / zoom}%`;
       root.style.height = `${100 / zoom}%`;
     }
+  };
+  const clearTransform = () => {
+    if (!root) return;
+    root.style.transform = "";
+    root.style.transformOrigin = "";
+    root.style.width = "";
+    root.style.height = "";
+  };
+  const native = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+  if (native) {
+    import("@tauri-apps/api/webview")
+      .then(({ getCurrentWebview }) => getCurrentWebview().setZoom(zoom))
+      .then(clearTransform)
+      .catch(transformZoom);
+  } else {
+    transformZoom();
   }
   const html = document.documentElement.style as CSSStyleDeclaration & {
     zoom?: string;
