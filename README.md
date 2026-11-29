@@ -103,7 +103,7 @@ npm run tauri dev
 ```bash
 npm test              # Vitest
 npm run test:rust     # cargo test in src-tauri
-npm run test:e2e      # Playwright (mocked Tauri IPC)
+npm run test:e2e      # Playwright (mocked Tauri IPC) ; e2e uses 4 workers locally, override with --workers=N
 npm run test:all
 ```
 
