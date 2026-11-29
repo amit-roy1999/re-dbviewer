@@ -61,7 +61,9 @@ pub fn classify_sql(sql: &str) -> Result<SqlKind, String> {
     Ok(match first.as_str() {
         "select" | "with" | "values" | "show" | "describe" | "desc" | "explain" | "pragma"
         | "from" | "summarize" => {
-            if has_side_effect_call(sql) || is_pragma_write(sql) {
+            if let Some(k) = embedded_write(sql) {
+                k
+            } else if has_side_effect_call(sql) || is_pragma_write(sql) {
                 SqlKind::Ddl
             } else {
                 SqlKind::Select
@@ -240,6 +242,62 @@ fn has_side_effect_call(sql: &str) -> bool {
             })
         })
     })
+}
+
+/// Lowercased code with literals, quoted identifiers and comments blanked, under both
+/// readings (`[mysql, standard]`). Callers must check both.
+pub(crate) fn code_readings(sql: &str) -> [String; 2] {
+    [true, false].map(|m| mask_impl(sql, m, false).to_ascii_lowercase())
+}
+
+/// Like `code_readings` but quoted identifiers keep their text (quotes dropped), so
+/// `"pg_read_file"(x)` stays visible as a call.
+pub(crate) fn code_readings_keep_ident(sql: &str) -> [String; 2] {
+    [true, false].map(|m| mask_impl(sql, m, true).to_ascii_lowercase())
+}
+
+/// Identifier-like words of masked code: `(word, next non-space char)`; a word right after
+/// `@` (variable) is skipped.
+pub(crate) fn code_words(t: &str) -> Vec<(&str, Option<char>)> {
+    let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let mut out = Vec::new();
+    let mut start: Option<usize> = None;
+    for (i, c) in t.char_indices().chain(std::iter::once((t.len(), ' '))) {
+        match (start, ident(c)) {
+            (None, true) => start = Some(i),
+            (Some(s), false) => {
+                start = None;
+                if !t[..s].ends_with('@') {
+                    out.push((&t[s..i], t[i..].chars().find(|x| !x.is_whitespace())));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// A read statement (`SELECT`/`WITH`/`FROM`) that hides a write: data-modifying CTE
+/// (`WITH x AS (DELETE …)`), `FOR UPDATE` row locks, or `SELECT … INTO <table>` (creates one).
+fn embedded_write(sql: &str) -> Option<SqlKind> {
+    for t in code_readings(sql) {
+        let w = code_words(&t);
+        for (i, (word, next)) in w.iter().enumerate() {
+            let call = *next == Some('(');
+            match *word {
+                "delete" => return Some(SqlKind::Delete),
+                "update" if !call => return Some(SqlKind::Update),
+                "insert" if !call => return Some(SqlKind::Insert),
+                "merge" if !call => return Some(SqlKind::Merge),
+                _ => {}
+            }
+            // INTO @var / OUTFILE / DUMPFILE are not table creation (OUTFILE is Ddl elsewhere).
+            if *word == "into" && *next != Some('@') && !matches!(w.get(i + 1), Some(("outfile" | "dumpfile", _))) {
+                return Some(SqlKind::Ddl);
+            }
+        }
+    }
+    None
 }
 
 /// `PRAGMA x = v` (SQLite/DuckDB) changes settings; reading `PRAGMA x` / `PRAGMA f(t)` is fine.
@@ -584,6 +642,43 @@ mod tests {
         ] {
             assert_eq!(classify_sql(sql).unwrap(), SqlKind::Ddl, "{sql}");
             assert!(assert_sql_allowed(&ro, sql).is_err(), "{sql}");
+        }
+    }
+
+    #[test]
+    fn embedded_writes_classify_as_the_write() {
+        for (q, k) in [
+            ("WITH x AS (DELETE FROM t RETURNING *) SELECT * FROM x", SqlKind::Delete),
+            ("with x as (update t set a=1 returning *) select 1", SqlKind::Update),
+            ("WITH x AS (INSERT INTO t VALUES (1) RETURNING *) SELECT 1", SqlKind::Insert),
+            ("WITH x AS (MERGE INTO t USING s ON 1=1 WHEN MATCHED THEN DELETE RETURNING *) SELECT 1", SqlKind::Merge),
+            ("SELECT * FROM t FOR UPDATE", SqlKind::Update),
+            ("WITH a AS (SELECT 1) SELECT * FROM t FOR UPDATE", SqlKind::Update),
+            ("SELECT * INTO t2 FROM t", SqlKind::Ddl),
+            ("SELECT * INTO \"t2\" FROM t", SqlKind::Ddl),
+            ("SELECT * INTO #tmp FROM t", SqlKind::Ddl),
+            ("SELECT * INTO TEMP t2 FROM t", SqlKind::Ddl),
+            ("SELECT * FROM t INTO OUTFILE '/tmp/x'", SqlKind::Ddl),
+        ] {
+            assert_eq!(classify_sql(q).unwrap(), k, "{q}");
+        }
+        let ro = Permissions { allow_select: true, allow_insert: false, allow_update: false, allow_delete: false, allow_ddl: false };
+        assert!(assert_sql_allowed(&ro, "WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d").is_err());
+        assert!(assert_sql_allowed(&ro, "SELECT * INTO t2 FROM t").is_err());
+    }
+
+    #[test]
+    fn embedded_write_words_in_text_stay_select() {
+        for q in [
+            "SELECT updated_at, \"update\", `delete` FROM t",
+            "SELECT 'delete from t', 1 -- update\n",
+            "SELECT /* insert */ INSERT('abc', 1, 2, 'x')",
+            "SELECT 1 INTO @v",
+            "SELECT 1 INTO @a, @b",
+            "WITH a AS (SELECT 1) SELECT * FROM a",
+            "SELECT replace(name,'a','b') FROM t",
+        ] {
+            assert_eq!(classify_sql(q).unwrap(), SqlKind::Select, "{q}");
         }
     }
 

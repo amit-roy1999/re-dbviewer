@@ -101,6 +101,7 @@ function needsVaultUnlock(err: unknown): boolean {
 
 type Props = {
   onOpen: (conn: SavedConnection) => void;
+  mcpConnectionIds?: string[];
 };
 
 type Draft = {
@@ -166,7 +167,7 @@ function syncUrl(d: Draft): Draft {
   return { ...d, url: buildConnectionUrl(d.engine, d.config) };
 }
 
-export default function Home({ onOpen }: Props) {
+export default function Home({ onOpen, mcpConnectionIds = [] }: Props) {
   const [list, setList] = useState<SavedConnection[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [status, setStatus] = useState("");
@@ -580,6 +581,11 @@ export default function Home({ onOpen }: Props) {
               </Badge>
               {c.isFavorite ? (
                 <Star className="size-3.5 fill-amber-400 text-amber-400" />
+              ) : null}
+              {mcpConnectionIds.includes(c.id) ? (
+                <Badge variant="outline" className="text-xs" data-testid={`mcp-badge-${c.id}`}>
+                  MCP
+                </Badge>
               ) : null}
               {isRestricted(c.permissions) ? (
                 <Badge variant="outline" className="text-xs">

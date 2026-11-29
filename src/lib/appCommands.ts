@@ -29,6 +29,7 @@ export type CommandContext = {
   openPrefs: () => void;
   openShortcuts: () => void;
   openScheduler: () => void;
+  openMcp: () => void;
   setTool: (id: ToolId) => void;
   toggleTheme: () => void;
   bumpZoom: (delta: number) => void;
@@ -455,6 +456,14 @@ export function buildAppCommands(): AppCommand[] {
       when: "always",
       keywords: ["schedule", "cron", "backup", "export", "job"],
       run: (c) => c.openScheduler(),
+    }),
+    cmd({
+      id: "tools.mcp",
+      title: "MCP: Open settings…",
+      group: "Tools",
+      when: "always",
+      keywords: ["mcp", "ai", "claude", "cursor", "agent", "server"],
+      run: (c) => c.openMcp(),
     }),
   ];
 

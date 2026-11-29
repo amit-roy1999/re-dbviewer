@@ -19,6 +19,18 @@ pub fn open(config: &ConnectionConfig) -> Result<Connection, String> {
     Connection::open(config.path_or_err()?).map_err(|e| e.to_string())
 }
 
+/// MCP: file opened `SQLITE_OPEN_READ_ONLY` plus `PRAGMA query_only=ON` (§3.9).
+pub fn open_readonly(config: &ConnectionConfig) -> Result<Connection, String> {
+    use rusqlite::OpenFlags;
+    let c = Connection::open_with_flags(
+        config.path_or_err()?,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| e.to_string())?;
+    c.execute_batch("PRAGMA query_only=ON").map_err(|e| e.to_string())?;
+    Ok(c)
+}
+
 pub fn list_schema(db: &Connection) -> Result<Vec<SchemaNode>, String> {
     let mut stmt = db
         .prepare(

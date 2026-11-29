@@ -78,6 +78,7 @@ Refresh stills/GIF: `npx playwright test e2e/demo-media.spec.ts` then rebuild `d
 - **MongoDB workspace** — Compass-style filter / project / sort, Table & JSON views, document editor, mongosh console, aggregation pipeline builder with stage previews, schema sampling, indexes, validation, explain, import/export, server admin  
 - **Redis workspace** — key scan, string edit, and a redis-cli console  
 - **Workspace** — schema tree, paginated data grid, SQL editor, structure / relations  
+- **MCP server (read-only)** — opt-in per connection; lets Claude Code / Cursor / Claude Desktop read schema and up to 300 rows per call, no write tools  
 - **Relation query builder** — FK graph both directions, filters, open as SQL  
 - **Visualize Data** — query → Vega-Lite charts; Visual Query Builder for joins  
 - **Search Data** — find values across tables; command palette for actions  

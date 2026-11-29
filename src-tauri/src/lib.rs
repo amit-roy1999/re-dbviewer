@@ -8,6 +8,7 @@ mod redis_cmds;
 mod redis_jobs;
 mod scheduler;
 mod git;
+mod mcp;
 
 use db::{
     fake_data::{FakeDataPlan, FakeDataResult},
@@ -280,6 +281,7 @@ fn duplicate_connection(state: State<'_, AppState>, id: String) -> Result<SavedC
 #[tauri::command]
 fn update_connection(
     state: State<'_, AppState>,
+    mcp: State<'_, mcp::Mcp>,
     id: String,
     name: String,
     engine: String,
@@ -310,6 +312,7 @@ fn update_connection(
         cfg,
         &permissions,
     )?;
+    mcp.forget(&id);
     Ok(())
 }
 
@@ -327,7 +330,7 @@ fn set_favorite(
 }
 
 #[tauri::command]
-fn delete_connection(state: State<'_, AppState>, id: String) -> Result<(), String> {
+fn delete_connection(state: State<'_, AppState>, mcp: State<'_, mcp::Mcp>, id: String) -> Result<(), String> {
     for s in &SLOTS {
         let key = slot_key(&id, s);
         keyring_store::delete(&key);
@@ -338,6 +341,7 @@ fn delete_connection(state: State<'_, AppState>, id: String) -> Result<(), Strin
         });
     }
     let _ = state.session.close_id(Some(&id));
+    mcp.forget_deleted(&id);
     state.store.lock().map_err(|e| e.to_string())?.delete(&id)
 }
 
@@ -391,7 +395,8 @@ fn vault_unlock(master_password: String) -> Result<VaultStatus, String> {
 }
 
 #[tauri::command]
-fn vault_lock() -> Result<VaultStatus, String> {
+fn vault_lock(mcp: State<'_, mcp::Mcp>) -> Result<VaultStatus, String> {
+    mcp.close_all_sessions();
     vault::with_vault(|v| {
         v.lock();
         Ok(v.status(keyring_store::available()))
@@ -667,6 +672,11 @@ fn read_diagnostics() -> Result<String, String> {
     diagnostics::read_bundle()
 }
 
+/// `re-dbviewer --mcp-stdio`: relay for stdio-only MCP clients. Opens no window.
+pub fn mcp_stdio_main() -> i32 {
+    mcp::stdio::run_with_defs(mcp::tools::definitions())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -692,9 +702,19 @@ pub fn run() {
             let sched = scheduler::Scheduler::new(&data_dir.join("scheduler.sqlite"))?;
             app.manage(sched.clone());
             sched.start(app.handle().clone());
+            let mcp = mcp::Mcp::new(&data_dir.join("mcp.sqlite"))?;
+            app.manage(mcp.clone());
+            mcp.start(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            mcp::mcp_status,
+            mcp::mcp_get_settings,
+            mcp::mcp_save_settings,
+            mcp::mcp_client_config,
+            mcp::mcp_regenerate_token,
+            mcp::mcp_audit_list,
+            mcp::mcp_audit_clear,
             list_connections,
             save_connection,
             update_connection,

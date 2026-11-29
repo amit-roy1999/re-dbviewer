@@ -13,6 +13,7 @@ function ctx(partial: Partial<CommandContext> = {}): CommandContext {
     openPrefs: vi.fn(),
     openShortcuts: vi.fn(),
     openScheduler: vi.fn(),
+    openMcp: vi.fn(),
     setTool: vi.fn(),
     toggleTheme: vi.fn(),
     bumpZoom: vi.fn(),
@@ -140,5 +141,15 @@ describe("duckdb.query-file", () => {
     expect(duckdbFileQuery("/a/o'x.csv")).toBe("SELECT * FROM read_csv_auto('/a/o''x.csv') LIMIT 100;");
     expect(duckdbFileQuery("/a/b.json")).toContain("read_json_auto");
     expect(duckdbFileQuery("/a/b.parquet")).toContain("read_parquet");
+  });
+});
+
+describe("tools.mcp", () => {
+  it("is always available and opens MCP settings", () => {
+    const c = buildAppCommands().find((x) => x.id === "tools.mcp")!;
+    const cx = ctx();
+    expect(commandAvailable(c, cx)).toBe(true);
+    c.run(cx);
+    expect(cx.openMcp).toHaveBeenCalled();
   });
 });

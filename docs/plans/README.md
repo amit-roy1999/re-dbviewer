@@ -13,13 +13,14 @@ Written 2026-11-27 from a competitive review (DBeaver, DataGrip, TablePlus, Beek
 | 07 | [Scheduler & Git](07-scheduler-and-git.md) | P1/P2 | M |
 | 08 | [Connectivity & security](08-connectivity-and-security.md) (SSH, mTLS, cloud IAM; 2 security fixes) | P1/P2 | M |
 | 09 | [SQL Server & PostgreSQL depth](09-sqlserver-and-postgres-depth.md) (incl. permission-classifier fix) | P1 | M |
-| 10 | [AI assistant](10-ai-assistant.md) (opt-in, BYO key / Ollama) | P2 | M |
+| 10 | [AI assistant](10-ai-assistant.md) (opt-in, BYO key / Ollama) — **Dropped (replaced by 14)** | — | — |
 | 11 | [New engines: DuckDB, ClickHouse](11-new-engines-duckdb-clickhouse.md) | P2 | L |
 | 12 | [Mongo extras](12-mongo-extras.md) (GridFS, change streams) | P2 | M |
-| 13 | [Plugin API](13-plugin-api.md) (decision doc — **defer**) | P3 | — |
+| 13 | [Plugin API](13-plugin-api.md) (decision doc) — **Dropped (replaced by 14)** | — | — |
+| 14 | [MCP server](14-mcp-server.md) (read-only AI access for Claude / Cursor; per-connection opt-in, 300-row hard cap, no write tools) | P1 | M–L |
 
 ## Implementation order (one plan at a time, Sonnet agents, lead verifies and logs)
-`01 → 02 → 03 → 05 → 06 → 04 → 09 → 08 → 07 → 10 → 12 → 11`, plan 13 deferred.
+`01 → 02 → 03 → 05 → 06 → 04 → 09 → 08 → 07 → 12 → 11 → 14`; plans 10 and 13 dropped (replaced by 14).
 Rules driving the order: plans that edit `Workspace.tsx`/`ResultGrid.tsx` never run in parallel (02 before 06; 05 task 7 before 06 task 5; 01 before 03); 08 lands before 11 (`db/session.rs`); security fixes in 08/09 are small and may be pulled forward.
 
 ## Defaults adopted for the open decisions (owner may override)
@@ -32,7 +33,8 @@ Rules driving the order: plans that edit `Workspace.tsx`/`ResultGrid.tsx` never 
 - 07: in-app toasts only (no OS notifications); scheduled exports CSV / JSON Lines / SQL INSERT; headless CLI deferred.
 - 08: cloud auth via the `aws` / `az` / `gcloud` CLIs; MySQL client certs `.p12` only; connection export omits passwords.
 - 09: SQL Server admin read-only this round; side-effect functions in SELECT need DDL permission.
-- 10: Anthropic API as second provider; AI off by default with Ollama prefilled; string literals masked in prompts.
+- 10: dropped (replaced by 14).
 - 11: DuckDB on by default unless the measured installer growth exceeds ~40 MB.
 - 12: no sharding/CSFLE; replica-set Mongo + SQL Server service added to `re-dbviewer-seeds` as separate work.
-- 13: build no plugin API for now.
+- 13: dropped (replaced by 14).
+- 14: new connections share "schema and rows, max 100" once enabled; fixed port 47821 (editable); default masked-column patterns on; free read queries off per connection.

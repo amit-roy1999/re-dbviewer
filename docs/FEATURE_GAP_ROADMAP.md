@@ -53,6 +53,7 @@ Tracks competitive gaps vs DBeaver / DataGrip / TablePlus / Beekeeper / Workbenc
 | P2.3 | Pending-DDL code review diff | done |
 | P2.4 | Query notebooks | done |
 | P2.5 | AI SQL assistant (opt-in) | done |
+| P2.11 | Read-only MCP server for AI clients (plan 14) | done |
 | P2.6 | Backup scheduler | done |
 | P2.7 | Replication/topology view | done |
 | P2.8 | Git integration for SQL | done |

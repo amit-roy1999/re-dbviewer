@@ -344,6 +344,14 @@ export function tauriInitScriptSource(): string {
         "events:orders": { kind: "stream", ttlMs: -1, items: [{ id: "1-0", value: "", fields: [["sku", "x1"]] }] },
       },
       redisSlowlog: [{ id: 1, ts: 1700000000, durationUs: 1500, args: ["KEYS", "*"], client: "127.0.0.1:50000", name: "" }],
+      mcp: {
+        settings: { version: 1, enabled: false, port: 47821, connections: {} },
+        token: "redbv_e2etoken0001",
+        audit: [
+          { id: 2, at: 1700000060000, client: "claude-code", tool: "run_select", connectionId: "conn-mysql-1", connectionName: "Demo MySQL", target: "select * from users", rows: 3, truncated: false, durationMs: 12, status: "ok", message: "" },
+          { id: 1, at: 1700000000000, client: "cursor", tool: "list_tables", connectionId: "conn-mysql-1", connectionName: "Demo MySQL", target: "", rows: 2, truncated: false, durationMs: 4, status: "denied", message: "not enabled" },
+        ],
+      },
       jobs: [],
       runs: [],
       runSeq: 0,
@@ -448,6 +456,12 @@ export function tauriInitScriptSource(): string {
       return store.connections.find((c) => c.id === id) || null;
     }
 
+    function mcpStatus() {
+      const m = store.mcp.settings;
+      const ids = Object.entries(m.connections).filter(([, c]) => c.enabled).map(([id]) => id);
+      return { enabled: m.enabled, running: m.enabled, port: m.port, url: "http://127.0.0.1:" + m.port + "/mcp", error: null, tokenSet: true, enabledConnectionIds: ids, lastActivity: null, callsLastHour: store.mcp.audit.length };
+    }
+
     async function handleInvoke(cmd, args) {
       const e2e = window.__E2E__;
       e2e.lastInvokes.push({ cmd, args: args || {} });
@@ -472,7 +486,11 @@ export function tauriInitScriptSource(): string {
 
       switch (cmd) {
         case "list_connections":
-          return store.connections.map((c) => structuredClone(c));
+          return store.connections.map((c) => {
+            const o = structuredClone(c);
+            if (flags.mcpNoSelect && o.id === "conn-mysql-restricted") o.permissions.allowSelect = false;
+            return o;
+          });
         case "list_open_connections":
           return [...store.openIds];
         case "open_connection": {
@@ -1155,6 +1173,43 @@ export function tauriInitScriptSource(): string {
           setTimeout(() => emitEvent("scheduler://run", run), 50);
           return null;
         }
+        case "mcp_status":
+          return mcpStatus();
+        case "mcp_get_settings":
+          return structuredClone(store.mcp.settings);
+        case "mcp_save_settings": {
+          const st = args.settings;
+          for (const [id, c] of Object.entries(st.connections || {})) {
+            if (!(c.maxRows >= 1 && c.maxRows <= 300)) throw new Error("max rows must be 1..300");
+            if (c.allowQueries && (c.tableMode !== "all" || (c.maskedColumns || []).length)) throw new Error("free read queries cannot honour table lists or masked columns; clear them first");
+            const conn = findConn(id);
+            const noSelect = (flags.mcpNoSelect && id === "conn-mysql-restricted") || (conn && !conn.permissions.allowSelect);
+            if (c.enabled && noSelect) throw new Error("SELECT is disabled on this connection, so MCP cannot expose it");
+          }
+          store.mcp.settings = structuredClone(st);
+          const out = mcpStatus();
+          setTimeout(() => emitEvent("mcp://status", out), 20);
+          return out;
+        }
+        case "mcp_client_config":
+        case "mcp_regenerate_token": {
+          if (cmd === "mcp_regenerate_token") store.mcp.token = "redbv_regen" + (++idSeq);
+          const port = store.mcp.settings.port;
+          const url = "http://127.0.0.1:" + port + "/mcp";
+          const tok = flags.mcpTokenOnce && cmd === "mcp_client_config" ? null : store.mcp.token;
+          const t = tok || "<YOUR_TOKEN>";
+          return {
+            url, port, token: tok, tokenHint: "redbv_…" + store.mcp.token.slice(-4), keptSecurely: !flags.mcpTokenOnce,
+            claudeCode: "claude mcp add --transport http --scope user re-dbviewer " + url + " --header \\"Authorization: Bearer " + t + "\\"",
+            cursor: JSON.stringify({ mcpServers: { "re-dbviewer": { url, headers: { Authorization: "Bearer " + t } } } }),
+            claudeDesktop: JSON.stringify({ mcpServers: { "re-dbviewer": { command: "/opt/re-dbviewer", args: ["--mcp-stdio"], env: { REDBV_MCP_TOKEN: t, REDBV_MCP_PORT: String(port) } } } }),
+          };
+        }
+        case "mcp_audit_list":
+          return structuredClone(store.mcp.audit.filter((a) => !args.connectionId || a.connectionId === args.connectionId));
+        case "mcp_audit_clear":
+          store.mcp.audit = [];
+          return null;
         case "git_status":
           if (flags.gitNotRepo && !store.git.inited) return { isRepo: false, branch: null, upstream: null, ahead: 0, behind: 0, files: [] };
           return structuredClone(store.git);

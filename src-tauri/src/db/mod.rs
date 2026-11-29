@@ -3,7 +3,7 @@ mod cloud_auth;
 mod config;
 mod engines;
 pub mod fake_data;
-mod permissions;
+pub(crate) mod permissions;
 pub mod secrets;
 pub mod vault;
 mod session;

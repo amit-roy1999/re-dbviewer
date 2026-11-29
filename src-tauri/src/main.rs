@@ -35,6 +35,9 @@ fn main() {
             None => std::process::exit(1),
         }
     }
+    if std::env::args().nth(1).as_deref() == Some("--mcp-stdio") {
+        std::process::exit(re_dbviewer_lib::mcp_stdio_main());
+    }
     re_dbviewer_lib::run()
 }
 

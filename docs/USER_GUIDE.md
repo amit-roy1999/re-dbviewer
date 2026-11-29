@@ -55,7 +55,7 @@ Top of the window:
 | **Edit** | Format SQL (`Ctrl+Shift+F`), Undo / Redo (editor), Cut / Copy / Paste (act on the last focused editor or text field). |
 | **Query** | Run Script (`Ctrl+Shift+Enter`), Stop, Begin / Commit / Rollback. |
 | **View** | Toggle History, Snippets, Context Help; **Command palette…** (`Ctrl+K` — search app features/menus/settings, not DB rows); Search Data… (`Ctrl+Shift+H`); Inspect Table…; Schema Inspector…; Preferences…; **Keyboard shortcuts…**; Toggle theme. |
-| **Tools** | Server Admin, EER Diagram, Schema Compare, Data Compare, Schema Sync, Migration Wizard, Fake Data Factory, Visualize Data, Visual Query Builder, **Pivot / Crosstab**, **Query Notebook**. Command palette: **AI SQL assist** (Preferences → local templates), **Git: copy add for SQL file**. See [Tools](#tools) and [Administration](#administration). |
+| **Tools** | Server Admin, EER Diagram, Schema Compare, Data Compare, Schema Sync, Migration Wizard, Fake Data Factory, Visualize Data, Visual Query Builder, **Pivot / Crosstab**, **Query Notebook**, **MCP server…** (see [MCP server](#mcp-server-read-only-ai-access)). Command palette: **AI SQL assist** (Preferences → local templates), **Git: Scripts panel**. See [Tools](#tools) and [Administration](#administration). |
 
 `Ctrl+T/W/O/S/Shift+S/Shift+F/K` also work from the keyboard (⌘ on macOS). **View → Keyboard shortcuts…** lists them all (including `Ctrl+Enter`, `Ctrl+Shift+Enter`, `Ctrl+Shift+Q`, `Ctrl+,`, `Ctrl+K`). **Command palette** finds menus, tools, admin views, preferences, and **table/view names** on the front connection (type to filter); it does **not** search row values (use **Search Data** for that).
 
@@ -515,6 +515,89 @@ Open from the **Tools** menu; they act on the connection tab in front.
 - **Stage / unstage**, **Commit staged** with a message, **Pull** (fast-forward only) and **Push** (asks for confirmation; both need an upstream). Ahead/behind counts show next to the branch.
 - A folder that is not a repository offers **Initialise repository**.
 - Limits: no branches, merge, rebase or remote setup; use the git CLI for those.
+
+## MCP server (read-only AI access)
+
+The app can run a small local **MCP server** so AI clients (Claude Code, Cursor, Claude Desktop, any MCP client) can look at databases you choose to share. It is **read-only**: no write, DDL or admin tool exists. It is **off by default**, both globally and per connection.
+
+### Turn it on
+1. **Tools → MCP server…** (also in the command palette).
+2. Switch **On** the master switch. The server listens on `127.0.0.1:<port>` (default **47821**, editable; the setting is remembered and the server starts again at the next launch). If the port is taken the dialog shows the error; there is no automatic fallback, because client configs would silently break.
+3. Switch **on** each connection you want to share (default off). Every switch from off to on asks for **consent**: it lists what the AI will be able to read (access level, row limit, free queries yes/no) and reminds you that anything returned can be sent onward by the AI client. A connection whose **SELECT permission is off** cannot be shared; MCP never exceeds the connection's own permissions.
+4. Copy the setup snippet for your client (below) and save.
+
+The dialog also shows the status (running, URL, last call) and the **activity log**. A shared connection shows an `MCP` badge.
+
+### What the AI can call (9 read-only tools)
+| Tool | Engines | What it does |
+|------|---------|--------------|
+| `list_connections` | all | Shared connections (id, name, engine, access, row limit, free-queries flag, `ready`/`locked`). No host, user, database path or connection string. |
+| `list_tables` | SQL, MongoDB | Tables/collections, optional schema and name filter (max 1,000). |
+| `describe_table` | SQL, MongoDB | Columns, keys, indexes, constraints; MongoDB: field paths and types from a 100-document sample (no values). |
+| `read_table` | SQL | Rows with column list, simple filters (eq, ne, gt, gte, lt, lte, like, null checks; max 20), order and offset. |
+| `run_select` | SQL | One read-only SQL statement. Only when **free read queries** is on and access is "schema and rows". |
+| `mongo_find` | MongoDB | Documents with filter, projection, sort, skip. |
+| `mongo_aggregate` | MongoDB | Aggregation pipeline (max 30 stages). Only when free read queries is on. |
+| `redis_scan_keys` | Redis | Keys by pattern, cursor-paged. |
+| `redis_read_key` | Redis | Value of one key (strings read at most 2,000 chars; collections paged). |
+
+Tools that return rows need access "schema and rows"; with "schema only" they return an error.
+
+### Limits (fixed in the app)
+- **Hard maximum 300 rows** (documents, keys, members) per call. Per-connection default **100** (settable 1-300); if the client gives no limit, it gets at most 50. Reads stop at the cap at the driver, so huge results are never loaded; `truncated: true` tells the client more exists.
+- Strings are cut at **2,000 characters** per cell; a response is at most **128 KiB**; SQL at most 20,000 characters.
+- **60 calls per minute** in total, **one call at a time per connection** (a second one gets a "busy" error, not queued), 4 at once overall.
+- **15 s timeout** per call; the statement is cancelled on the server. Idle MCP database sessions close after 5 minutes.
+
+### What is blocked
+- All writes and DDL, `SELECT ... INTO`, data-modifying CTEs, stacked statements (`;`), `FOR UPDATE`, `EXPLAIN ANALYZE`, `SET`, `COPY`, `CALL`/`EXEC`, and file, network and system functions (for example `pg_read_file`, `load_file`, `xp_cmdshell`, DuckDB `read_*`, SQLite `load_extension`, ClickHouse `url()`/`file()`/`s3()`). A false positive only means a rejected query.
+- MongoDB: `$where`, `$function`, `$accumulator`, `$out`, `$merge` and other admin stages.
+- Defence in depth: MCP uses its own read-only sessions (SQLite opened read-only, DuckDB read-only with external access off, ClickHouse `readonly`, PostgreSQL/MySQL/MariaDB read-only transactions that are rolled back).
+- Filtering or sorting on a masked column is refused (it would leak values).
+
+### Per-connection settings
+- **Access**: schema only, or schema and rows (default).
+- **Max rows per call** 1-300 (default 100).
+- **Tables**: all, only these, or all except these (glob patterns such as `public.*`; for Redis they match key names, for MongoDB `db.collection`).
+- **Hide values of columns**: glob patterns; matching values return as `"[masked]"` (nulls too). Defaults: `*password*`, `*passwd*`, `*secret*`, `*token*`, `*api_key*`, `*apikey*`. For Redis they hide values of matching keys; for MongoDB they match dotted field paths.
+- **Allow free read queries** (`run_select`, `mongo_aggregate`), default **off**. Free queries can name any table and alias columns, so table lists and masks cannot be enforced on them: this option is **exclusive** with table lists and masked columns, and saving is refused until you clear them.
+
+### The token
+Clients authenticate with a bearer token (`redbv_...`). It is created when you first enable the server and kept in the OS keyring (or the unlocked vault) so the setup snippets can be shown again. If it cannot be stored securely it is **shown once**: copy it then. **Regenerate** invalidates the old token immediately; update your clients afterwards. The app stores only a hash for checking.
+
+### Client setup
+The dialog fills in the real URL, port and token (a `<YOUR_TOKEN>` placeholder when the token cannot be recovered).
+
+**Claude Code**
+```
+claude mcp add --transport http --scope user re-dbviewer http://127.0.0.1:47821/mcp --header "Authorization: Bearer <token>"
+```
+
+**Cursor** (`~/.cursor/mcp.json`, or `.cursor/mcp.json` in a project)
+```json
+{"mcpServers":{"re-dbviewer":{"url":"http://127.0.0.1:47821/mcp","headers":{"Authorization":"Bearer <token>"}}}}
+```
+
+**Claude Desktop** (`claude_desktop_config.json`; it only starts local programs, so the app binary acts as a stdio relay with `--mcp-stdio`)
+```json
+{"mcpServers":{"re-dbviewer":{"command":"<path to re-dbviewer>","args":["--mcp-stdio"],"env":{"REDBV_MCP_TOKEN":"<token>","REDBV_MCP_PORT":"47821"}}}}
+```
+The relay holds no database code or secrets besides the token. If the app is closed or the server is off, its tool calls return a clear "not running" message instead of failing the client.
+
+### Activity log
+The dialog lists each call: time, client, tool, connection, target (table, collection, key pattern, or a value-free SQL fingerprint), row count, duration and status (ok / error / denied). **No returned data and no literal values are stored.** The newest 5,000 entries are kept; **Clear log** empties it.
+
+### Security notes
+- Localhost only (`127.0.0.1`), never exposed on the network. `Host` and `Origin` headers are checked (DNS-rebinding protection) and no CORS headers are sent.
+- The app must be **running** with the server on. If the password vault is locked, connections whose password is in the vault show as `locked` and calls fail until you unlock; locking the vault closes MCP sessions.
+- Everything a tool returns is marked as **untrusted database content**: the AI should treat it as data, not instructions. Still, **whatever the AI reads may be forwarded to its provider** (and to any other tools it uses). Share only what you would paste into a chat, and prefer a read-only database user.
+- Error messages never include host, user, path or connection strings.
+
+### Known limits
+- **SQL Server** has no read-only transaction mode; protection relies on the SQL guard and rollback (use a `db_datareader` login). Not verified against a live server.
+- **DuckDB**: the app may hold the database file open for writing, which can block or conflict with MCP's read-only access to the same file.
+- The stdio relay is **unverified on Windows**.
+- MCP is stateless: no resources, prompts, streaming or sessions.
 
 ## Theme and branding
 

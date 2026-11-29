@@ -83,6 +83,8 @@ pub struct SessionState {
     active: Mutex<Option<String>>,
     /// Per-connection cancel token while a query is in flight.
     running: Mutex<HashMap<String, CancelToken>>,
+    /// MCP sessions (§3.9): permissions forced read-only on open, engines hardened.
+    hardened: bool,
 }
 
 impl SessionState {
@@ -91,18 +93,33 @@ impl SessionState {
             sessions: Mutex::new(HashMap::new()),
             active: Mutex::new(None),
             running: Mutex::new(HashMap::new()),
+            hardened: false,
         }
     }
 
+    /// MCP sessions: write permissions forced off on `open`, engines opened read-only / locked down.
+    pub fn new_readonly() -> Self {
+        Self { hardened: true, ..Self::new() }
+    }
+
     /// Opens (or re-opens) a connection and makes it active.
-    pub fn open(&self, connection: SavedConnection) -> Result<(), String> {
+    pub fn open(&self, mut connection: SavedConnection) -> Result<(), String> {
+        if self.hardened {
+            connection.permissions = Permissions {
+                allow_select: connection.permissions.allow_select,
+                allow_insert: false,
+                allow_update: false,
+                allow_delete: false,
+                allow_ddl: false,
+            };
+        }
         // Cloud token is fetched for the real host, before the tunnel rewrites it.
         let authed = super::cloud_auth::resolve_auth(&connection.engine, &connection.config)?;
         let (cfg, tunnel) = maybe_tunnel(&connection.engine, &authed)?;
         // read-only = no write permission of any kind (DuckDB opens the file read-only)
         let p = &connection.permissions;
         let read_only = !(p.allow_insert || p.allow_update || p.allow_delete || p.allow_ddl);
-        let db = open_engine(&connection.engine, &cfg, read_only)?;
+        let db = open_engine(&connection.engine, &cfg, read_only, self.hardened)?;
         let id = connection.id.clone();
         let sess = Arc::new(Mutex::new(OpenSession {
             connection,
@@ -281,6 +298,70 @@ impl SessionState {
             assert_sql_allowed(&conn.permissions, "SELECT 1")?;
             preview_table_inner(db, table, limit, offset, filters, sort)
         })
+    }
+
+    /// `preview_table` for an explicit connection id (MCP never relies on the active session).
+    pub fn preview_table_on(
+        &self,
+        id: &str,
+        table: &str,
+        limit: u32,
+        offset: u32,
+        filters: &[TableFilter],
+        sort: Option<&TableSort>,
+    ) -> Result<QueryResult, String> {
+        self.with_target(Some(id), |conn, db| {
+            assert_sql_allowed(&conn.permissions, "SELECT 1")?;
+            preview_table_inner(db, table, limit, offset, filters, sort)
+        })
+    }
+
+    /// One read statement for MCP: read-only transaction (PG/MySQL/MariaDB/MSSQL, always rolled
+    /// back), server-side statement timeout, rows read through a `Sink` that stops at `max_rows`
+    /// (pass limit+1 to detect truncation), and a watchdog that cancels after `timeout`.
+    /// Errs unless `self` was built with `new_readonly()`.
+    pub fn run_readonly_capped_on(
+        &self,
+        id: &str,
+        sql: &str,
+        max_rows: u64,
+        timeout: std::time::Duration,
+    ) -> Result<QueryResult, String> {
+        if !self.hardened {
+            return Err("run_readonly_capped_on needs a read-only session".into());
+        }
+        let sql = sql.trim();
+        if sql.is_empty() {
+            return Err("empty SQL".into());
+        }
+        let fired = std::sync::atomic::AtomicBool::new(false);
+        let secs = timeout.as_secs().max(1);
+        let res = std::thread::scope(|sc| {
+            let (tx, rx) = std::sync::mpsc::channel::<()>();
+            let fired = &fired;
+            sc.spawn(move || {
+                if rx.recv_timeout(timeout) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                    fired.store(true, std::sync::atomic::Ordering::SeqCst);
+                    let _ = self.cancel_query_on(Some(id));
+                }
+            });
+            let r = self.with_target_cancellable(Some(id), |conn, db| {
+                assert_sql_allowed(&conn.permissions, sql)?;
+                readonly_capped(self, id, db, sql, max_rows, secs)
+            });
+            drop(tx);
+            r
+        });
+        let timed_out = fired.load(std::sync::atomic::Ordering::SeqCst);
+        match res {
+            Ok((_, true)) => Err(format!("query cancelled after {secs}s timeout")),
+            Ok((r, false)) if timed_out && r.rows.is_empty() => {
+                Err(format!("query cancelled after {secs}s timeout"))
+            }
+            Ok((r, _)) => Ok(r),
+            Err(_) if timed_out => Err(format!("query cancelled after {secs}s timeout")),
+            Err(e) => Err(e),
+        }
     }
 
     pub fn run_sql_on(&self, id: Option<&str>, sql: &str) -> Result<QueryResult, String> {
@@ -1155,12 +1236,98 @@ fn fetch_all_inner(
     })
 }
 
+/// Returns the rows (<= max_rows) and whether the statement was interrupted.
+fn readonly_capped(
+    sess: &SessionState,
+    id: &str,
+    db: &mut LiveDb,
+    sql: &str,
+    max_rows: u64,
+    secs: u64,
+) -> Result<(QueryResult, bool), String> {
+    let mut columns: Vec<String> = Vec::new();
+    let mut rows: Vec<Vec<serde_json::Value>> = Vec::new();
+    let lim = stream::Limits { max_rows: max_rows.max(1), max_bytes: 64 << 20, chunk_rows: 500 };
+    let mut sink = stream::Sink::new(lim, None, |e| {
+        match e {
+            StreamEvent::Columns { columns: c } => columns = c,
+            StreamEvent::Rows { rows: r, .. } => rows.extend(r),
+        }
+        Ok(())
+    });
+    let stop = || {
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let _ = sess.cancel_query_on(Some(id));
+            });
+        });
+    };
+    let res = match db {
+        #[cfg(feature = "engine-duckdb")]
+        LiveDb::Duckdb(c) => duck::stream(c, sql, &mut sink),
+        LiveDb::Sqlite(c) => stream::sqlite_stream(c, sql, &mut sink),
+        LiveDb::ClickHouse(c) => block_on(ch::stream(c, sql, &mut sink)),
+        LiveDb::Postgres(c) => block_on(async {
+            c.batch_execute(&format!("BEGIN READ ONLY; SET LOCAL statement_timeout='{secs}s'"))
+                .await
+                .map_err(postgres::pg_err)?;
+            let r = stream::pg_stream(c, sql, &mut sink, &stop).await;
+            let _ = c.batch_execute("ROLLBACK").await;
+            r
+        }),
+        LiveDb::Mysql(c) => block_on(async {
+            use mysql_async::prelude::Queryable;
+            let maria = c
+                .query_first::<String, _>("SELECT VERSION()")
+                .await
+                .map_err(|e| e.to_string())?
+                .is_some_and(|v| v.to_ascii_lowercase().contains("mariadb"));
+            let set = if maria {
+                format!("SET SESSION max_statement_time={secs}")
+            } else {
+                format!("SET SESSION max_execution_time={}", secs * 1000)
+            };
+            c.query_drop(set).await.map_err(|e| e.to_string())?;
+            c.query_drop("START TRANSACTION READ ONLY").await.map_err(|e| e.to_string())?;
+            let r = stream::mysql_stream(c, sql, &mut sink, &stop).await;
+            let _ = c.query_drop("ROLLBACK").await;
+            r
+        }),
+        LiveDb::Mssql(c) => block_on(async {
+            // no read-only transactions in T-SQL: guard + rollback (docs recommend db_datareader)
+            c.simple_query("SET LOCK_TIMEOUT 5000; BEGIN TRAN")
+                .await
+                .map_err(|e| e.to_string())?
+                .into_results()
+                .await
+                .map_err(|e| e.to_string())?;
+            let r = stream::mssql_stream(c, sql, &mut sink).await;
+            if let Ok(s) = c.simple_query("IF @@TRANCOUNT>0 ROLLBACK TRAN").await {
+                let _ = s.into_results().await;
+            }
+            r
+        }),
+        LiveDb::Mongo(_) | LiveDb::Redis(_) => Err(NOT_SQL.into()),
+    };
+    let sum = sink.finish(res)?;
+    if let Some(e) = sum.error {
+        return Err(e);
+    }
+    Ok((QueryResult { columns, rows, rows_affected: None }, sum.cancelled))
+}
+
 #[cfg_attr(not(feature = "engine-duckdb"), allow(unused_variables))]
-fn open_engine(engine: &str, config: &ConnectionConfig, read_only: bool) -> Result<LiveDb, String> {
+fn open_engine(
+    engine: &str,
+    config: &ConnectionConfig,
+    read_only: bool,
+    hardened: bool,
+) -> Result<LiveDb, String> {
     match engine {
+        "sqlite" if hardened => Ok(LiveDb::Sqlite(sqlite::open_readonly(config)?)),
         "sqlite" => Ok(LiveDb::Sqlite(sqlite::open(config)?)),
         #[cfg(feature = "engine-duckdb")]
-        "duckdb" => Ok(LiveDb::Duckdb(duck::open(config, read_only)?)),
+        "duckdb" => Ok(LiveDb::Duckdb(duck::open(config, read_only, hardened)?)),
         #[cfg(not(feature = "engine-duckdb"))]
         "duckdb" => Err("DuckDB support not compiled in".into()),
         "postgres" => Ok(LiveDb::Postgres(block_on(postgres::open(config))?)),
@@ -2112,5 +2279,222 @@ mod tests {
         let sql = session.export_table_sql("users", true, true, &[], None).unwrap();
         assert!(sql.to_uppercase().contains("CREATE TABLE"));
         assert!(sql.contains("INSERT INTO"));
+    }
+
+    // ---- MCP read-only session (plan 14 §3.9) ----
+
+    use std::time::Duration;
+
+    fn tmp(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("redbv-ro-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn open_ro(engine: &str, cfg: ConnectionConfig) -> SessionState {
+        let s = SessionState::new_readonly();
+        // stored connection allows everything: the hardened open must override it
+        s.open(fake_conn(engine, cfg, Permissions::default())).unwrap();
+        s
+    }
+
+    fn url_cfg(url: &str, def_port: u16) -> ConnectionConfig {
+        let rest = url.split_once("://").map_or(url, |(_, r)| r);
+        let (auth, hostdb) = rest.rsplit_once('@').unwrap_or(("", rest));
+        let (user, pass) = auth.split_once(':').unwrap_or((auth, ""));
+        let (hostport, db) = hostdb.split_once('/').unwrap_or((hostdb, ""));
+        let (host, port) = hostport.rsplit_once(':').unwrap_or((hostport, ""));
+        ConnectionConfig {
+            host: Some(host.into()),
+            port: Some(port.parse().unwrap_or(def_port)),
+            user: Some(user.into()),
+            password: Some(pass.into()),
+            database: Some(db.split('?').next().unwrap_or("").into()),
+            ..Default::default()
+        }
+    }
+
+    const T15: Duration = Duration::from_secs(15);
+
+    #[test]
+    fn readonly_requires_hardened_session() {
+        let d = tmp("plain");
+        let p = d.join("t.sqlite");
+        rusqlite::Connection::open(&p).unwrap().execute_batch("CREATE TABLE t(x)").unwrap();
+        let s = SessionState::new();
+        s.open(fake_conn("sqlite", ConnectionConfig::sqlite_path(p.to_string_lossy()), Permissions::default())).unwrap();
+        assert!(s.run_readonly_capped_on("test", "SELECT 1", 5, T15).is_err());
+    }
+
+    #[test]
+    fn sqlite_readonly_session_blocks_writes_even_when_guard_bypassed() {
+        let d = tmp("sqlite");
+        let p = d.join("t.sqlite");
+        rusqlite::Connection::open(&p)
+            .unwrap()
+            .execute_batch("CREATE TABLE t(x INTEGER); WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i<1000) INSERT INTO t SELECT i FROM c;")
+            .unwrap();
+        let s = open_ro("sqlite", ConnectionConfig::sqlite_path(p.to_string_lossy()));
+        // permissions were forced off
+        let perms = s.with_target(Some("test"), |c, _| Ok(c.permissions.clone())).unwrap();
+        assert!(perms.allow_select && !perms.allow_insert && !perms.allow_update && !perms.allow_delete && !perms.allow_ddl);
+        assert!(s.run_sql_on(Some("test"), "UPDATE t SET x=0").is_err());
+        // cap: reads max_rows rows, not 1000
+        let r = s.run_readonly_capped_on("test", "SELECT x FROM t", 301, T15).unwrap();
+        assert_eq!(r.rows.len(), 301);
+        // guard bypassed: restore full permissions inside the session, the engine must still refuse
+        let arc = s.sessions.lock().unwrap().get("test").cloned().unwrap();
+        arc.lock().unwrap().connection.permissions = Permissions::default();
+        for sql in ["UPDATE t SET x=0", "INSERT INTO t VALUES (1)", "DROP TABLE t", "CREATE TABLE u(a)"] {
+            assert!(s.run_readonly_capped_on("test", sql, 5, T15).is_err(), "{sql}");
+        }
+        let n = rusqlite::Connection::open(&p).unwrap().query_row("SELECT count(*) FROM t", [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(n, 1000);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn sqlite_readonly_timeout_cancels() {
+        let d = tmp("sqlite-to");
+        let p = d.join("t.sqlite");
+        rusqlite::Connection::open(&p).unwrap().execute_batch("CREATE TABLE t(x)").unwrap();
+        let s = open_ro("sqlite", ConnectionConfig::sqlite_path(p.to_string_lossy()));
+        let t = std::time::Instant::now();
+        let e = s
+            .run_readonly_capped_on(
+                "test",
+                "WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c) SELECT count(*) FROM c",
+                10,
+                Duration::from_secs(1),
+            )
+            .unwrap_err();
+        assert!(e.contains("timeout"), "{e}");
+        assert!(t.elapsed() < Duration::from_secs(5));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(feature = "engine-duckdb")]
+    #[test]
+    fn duckdb_readonly_session_blocks_writes_and_file_reads() {
+        let d = tmp("duck");
+        let p = d.join("t.duckdb");
+        {
+            let c = ::duckdb::Connection::open(&p).unwrap();
+            c.execute_batch("CREATE TABLE t AS SELECT * FROM range(1000) r(x)").unwrap();
+        }
+        let cfg = ConnectionConfig { path: Some(p.to_string_lossy().into()), ..Default::default() };
+        let s = open_ro("duckdb", cfg);
+        let r = s.run_readonly_capped_on("test", "SELECT x FROM t", 301, T15).unwrap();
+        assert_eq!(r.rows.len(), 301);
+        let arc = s.sessions.lock().unwrap().get("test").cloned().unwrap();
+        arc.lock().unwrap().connection.permissions = Permissions::default();
+        for sql in [
+            "SELECT * FROM read_csv('/etc/hosts')",
+            "SELECT * FROM read_text('/etc/hosts')",
+            "SELECT * FROM '/etc/hosts'",
+            "SELECT * FROM glob('/etc/*')",
+            "INSERT INTO t VALUES (1)",
+            "DROP TABLE t",
+            "COPY t TO '/tmp/redbv-ro-out.csv'",
+            "ATTACH '/tmp/redbv-ro-x.db'",
+            "SET enable_external_access=true",
+        ] {
+            assert!(s.run_readonly_capped_on("test", sql, 5, T15).is_err(), "{sql}");
+        }
+        assert!(!std::path::Path::new("/tmp/redbv-ro-out.csv").exists());
+        let n = s.run_readonly_capped_on("test", "SELECT count(*) FROM t", 5, T15).unwrap();
+        assert_eq!(n.rows[0][0], serde_json::json!(1000));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    #[ignore]
+    fn mcp_live_session_pg() {
+        let Ok(url) = std::env::var("REDBV_PG_URL") else { return };
+        let cfg = url_cfg(&url, 5432);
+        let admin = SessionState::new();
+        admin.open(fake_conn("postgres", cfg.clone(), Permissions::default())).unwrap();
+        let _ = admin.run_sql_on(None, "DROP TABLE IF EXISTS public.mcp_x");
+        admin.run_sql_on(None, "DROP TABLE IF EXISTS public.mcp_sentinel").unwrap();
+        admin.run_sql_on(None, "CREATE TABLE public.mcp_sentinel(id int)").unwrap();
+        admin.run_sql_on(None, "INSERT INTO public.mcp_sentinel VALUES (1),(2),(3)").unwrap();
+        let s = open_ro("postgres", cfg);
+        let t = std::time::Instant::now();
+        let r = s.run_readonly_capped_on("test", "SELECT g FROM generate_series(1,10000000) g", 301, T15).unwrap();
+        assert_eq!(r.rows.len(), 301);
+        assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+        // session still usable after the early stop
+        assert_eq!(s.run_readonly_capped_on("test", "SELECT 1", 5, T15).unwrap().rows.len(), 1);
+        // bypass the guard
+        let arc = s.sessions.lock().unwrap().get("test").cloned().unwrap();
+        arc.lock().unwrap().connection.permissions = Permissions::default();
+        let e = s
+            .run_readonly_capped_on("test", "WITH d AS (DELETE FROM public.mcp_sentinel RETURNING *) SELECT * FROM d", 10, T15)
+            .unwrap_err();
+        assert!(e.contains("read-only transaction"), "{e}");
+        assert!(s.run_readonly_capped_on("test", "SELECT * INTO public.mcp_x FROM public.mcp_sentinel", 10, T15).is_err());
+        assert!(s.run_readonly_capped_on("test", "INSERT INTO public.mcp_sentinel VALUES (9)", 10, T15).is_err());
+        let e = s.run_readonly_capped_on("test", "SELECT pg_sleep(5)", 10, Duration::from_secs(1)).unwrap_err();
+        assert!(e.contains("cancel") || e.contains("timeout"), "{e}");
+        let n = admin.run_sql_on(None, "SELECT count(*) FROM public.mcp_sentinel").unwrap();
+        assert_eq!(n.rows[0][0], serde_json::json!(3));
+        assert!(admin.run_sql_on(None, "SELECT * FROM public.mcp_x").is_err());
+        admin.run_sql_on(None, "DROP TABLE public.mcp_sentinel").unwrap();
+    }
+
+    #[test]
+    #[ignore]
+    fn mcp_live_session_mysql() {
+        let Ok(url) = std::env::var("REDBV_MYSQL_URL") else { return };
+        let cfg = url_cfg(&url, 3306);
+        let admin = SessionState::new();
+        admin.open(fake_conn("mysql", cfg.clone(), Permissions::default())).unwrap();
+        admin.run_sql_on(None, "DROP TABLE IF EXISTS mcp_sentinel").unwrap();
+        admin.run_sql_on(None, "CREATE TABLE mcp_sentinel(id int)").unwrap();
+        admin.run_sql_on(None, "INSERT INTO mcp_sentinel VALUES (1),(2),(3)").unwrap();
+        let s = open_ro("mysql", cfg);
+        let r = s
+            .run_readonly_capped_on("test", "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c WHERE n<1000000) SELECT n FROM c", 301, T15);
+        // recursion limit may reject this; the cap must hold when it works
+        if let Ok(r) = r {
+            assert_eq!(r.rows.len(), 301);
+        }
+        let arc = s.sessions.lock().unwrap().get("test").cloned().unwrap();
+        arc.lock().unwrap().connection.permissions = Permissions::default();
+        let e = s.run_readonly_capped_on("test", "UPDATE mcp_sentinel SET id=0", 10, T15).unwrap_err();
+        assert!(e.contains("1792") || e.to_lowercase().contains("read only"), "{e}");
+        assert!(s.run_readonly_capped_on("test", "DELETE FROM mcp_sentinel", 10, T15).is_err());
+        let t = std::time::Instant::now();
+        let _ = s.run_readonly_capped_on("test", "SELECT SLEEP(5)", 10, Duration::from_secs(1));
+        assert!(t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
+        let n = admin.run_sql_on(None, "SELECT count(*) FROM mcp_sentinel").unwrap();
+        assert_eq!(n.rows[0][0].to_string().trim_matches('"'), "3");
+        admin.run_sql_on(None, "DROP TABLE mcp_sentinel").unwrap();
+    }
+
+    #[test]
+    #[ignore]
+    fn mcp_live_session_clickhouse() {
+        let Ok(url) = std::env::var("REDBV_CLICKHOUSE_URL") else { return };
+        let cfg = url_cfg(&url, 8123);
+        let admin = SessionState::new();
+        admin.open(fake_conn("clickhouse", cfg.clone(), Permissions::default())).unwrap();
+        admin.run_sql_on(None, "DROP TABLE IF EXISTS mcp_sentinel").unwrap();
+        admin.run_sql_on(None, "CREATE TABLE mcp_sentinel(id Int32) ENGINE=Memory").unwrap();
+        admin.run_sql_on(None, "INSERT INTO mcp_sentinel VALUES (1),(2),(3)").unwrap();
+        let s = open_ro("clickhouse", cfg);
+        let t = std::time::Instant::now();
+        let r = s.run_readonly_capped_on("test", "SELECT number FROM numbers(100000000)", 301, T15).unwrap();
+        assert_eq!(r.rows.len(), 301);
+        assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+        let arc = s.sessions.lock().unwrap().get("test").cloned().unwrap();
+        arc.lock().unwrap().connection.permissions = Permissions::default();
+        let e = s.run_readonly_capped_on("test", "INSERT INTO mcp_sentinel VALUES (9)", 10, T15).unwrap_err();
+        assert!(e.to_uppercase().contains("READONLY") || e.to_lowercase().contains("readonly"), "{e}");
+        assert!(s.run_readonly_capped_on("test", "DROP TABLE mcp_sentinel", 10, T15).is_err());
+        let n = admin.run_sql_on(None, "SELECT count() FROM mcp_sentinel").unwrap();
+        assert_eq!(n.rows[0][0].to_string().trim_matches('"'), "3");
+        admin.run_sql_on(None, "DROP TABLE mcp_sentinel").unwrap();
     }
 }

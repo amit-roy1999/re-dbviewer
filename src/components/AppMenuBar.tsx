@@ -33,6 +33,7 @@ type Props = {
   onPreferences: () => void;
   onShortcuts?: () => void;
   onScheduler?: () => void;
+  onMcp?: () => void;
   onCommandPalette?: () => void;
   /** Open an admin / modeling tool dialog for the front connection. */
   onTool?: (tool: ToolId) => void;
@@ -50,6 +51,7 @@ export function AppMenuBar({
   onPreferences,
   onShortcuts,
   onScheduler,
+  onMcp,
   onCommandPalette,
   onTool,
   engine,
@@ -400,6 +402,9 @@ export function AppMenuBar({
         <DropdownMenuContent align="start" className="min-w-48">
           <DropdownMenuItem onSelect={() => onScheduler?.()}>
             Scheduler…
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => onMcp?.()}>
+            MCP server…
           </DropdownMenuItem>
           <DropdownMenuItem
             disabled={!ws}

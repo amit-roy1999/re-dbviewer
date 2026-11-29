@@ -31,9 +31,13 @@ fn mem_path(config: &ConnectionConfig) -> Option<&str> {
 }
 
 /// `read_only` opens a file DB read-only (second line of defence behind `assert_sql_allowed`).
-pub fn open(config: &ConnectionConfig, read_only: bool) -> Result<Connection, String> {
+/// `no_external` (MCP) also blocks local file reads / ATTACH / INSTALL and locks the config.
+pub fn open(config: &ConnectionConfig, read_only: bool, no_external: bool) -> Result<Connection, String> {
     // no autoinstall/autoload: DuckDB never downloads anything
-    let cfg = Config::default().enable_autoload_extension(false).map_err(err)?;
+    let mut cfg = Config::default().enable_autoload_extension(false).map_err(err)?;
+    if no_external {
+        cfg = cfg.enable_external_access(false).map_err(err)?.with("lock_configuration", "true").map_err(err)?;
+    }
     match mem_path(config) {
         None => Connection::open_in_memory_with_flags(cfg).map_err(err),
         Some(p) => {
@@ -44,7 +48,7 @@ pub fn open(config: &ConnectionConfig, read_only: bool) -> Result<Connection, St
 }
 
 pub fn test(config: &ConnectionConfig) -> Result<String, String> {
-    let db = open(config, true)?;
+    let db = open(config, true, false)?;
     let v: String = db.query_row("SELECT version()", [], |r| r.get(0)).map_err(err)?;
     Ok(format!("ok (duckdb {v})"))
 }
@@ -362,7 +366,7 @@ mod tests {
     use crate::db::permissions::{assert_sql_allowed, Permissions};
 
     fn mem() -> Connection {
-        open(&ConnectionConfig::default(), false).unwrap()
+        open(&ConnectionConfig::default(), false, false).unwrap()
     }
 
     fn one(db: &Connection, sql: &str) -> serde_json::Value {
@@ -467,12 +471,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let cfg = ConnectionConfig { path: Some(dir.join("x.duckdb").to_string_lossy().into()), ..Default::default() };
         {
-            let db = open(&cfg, false).unwrap();
+            let db = open(&cfg, false, false).unwrap();
             run_sql(&db, "CREATE TABLE t(x INTEGER)").unwrap();
             run_sql(&db, "INSERT INTO t VALUES (7)").unwrap();
         }
         assert!(test(&cfg).unwrap().starts_with("ok (duckdb "));
-        let ro = open(&cfg, true).unwrap();
+        let ro = open(&cfg, true, false).unwrap();
         assert_eq!(one(&ro, "SELECT x FROM t"), 7);
         assert!(run_sql(&ro, "CREATE TABLE u(y INTEGER)").is_err());
         assert!(run_sql(&ro, "INSERT INTO t VALUES (8)").is_err());

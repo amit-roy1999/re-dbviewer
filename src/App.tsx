@@ -1,11 +1,14 @@
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
-import { Home as HomeIcon, X } from "lucide-react";
+import { Bot, Home as HomeIcon, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import Home from "@/pages/Home";
 import { engineFamily } from "@/lib/engineCaps";
 import { AppMenuBar } from "@/components/AppMenuBar";
 import { PreferencesDialog } from "@/components/PreferencesDialog";
 import { SchedulerDialog } from "@/components/SchedulerDialog";
+import { McpDialog } from "@/components/McpDialog";
+import { mcpStatus, onMcpStatus } from "@/lib/mcpApi";
+import { IconTip } from "@/components/ui/tooltip";
 import { onSchedulerRun } from "@/lib/schedulerApi";
 import { notify } from "@/lib/notify";
 import { ShortcutsDialog } from "@/components/ShortcutsDialog";
@@ -58,14 +61,30 @@ export default function App() {
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [schedulerOpen, setSchedulerOpen] = useState(false);
+  const [mcpOpen, setMcpOpen] = useState(false);
+  const [mcpConnId, setMcpConnId] = useState<string | undefined>();
+  const [mcpIds, setMcpIds] = useState<string[]>([]);
   const [savedConns, setSavedConns] = useState<SavedConnection[]>([]);
 
   useEffect(() => {
-    if (!schedulerOpen) return;
+    if (!schedulerOpen && !mcpOpen) return;
     invoke<SavedConnection[]>("list_connections")
       .then(setSavedConns)
       .catch(() => setSavedConns([]));
-  }, [schedulerOpen]);
+  }, [schedulerOpen, mcpOpen]);
+
+  useEffect(() => {
+    mcpStatus().then((s) => setMcpIds(s.enabledConnectionIds)).catch(() => {});
+    const un = onMcpStatus((s) => setMcpIds(s.enabledConnectionIds));
+    return () => {
+      void un.then((f) => f()).catch(() => {});
+    };
+  }, []);
+
+  const openMcp = (id?: string) => {
+    setMcpConnId(id);
+    setMcpOpen(true);
+  };
 
   useEffect(() => {
     const un = onSchedulerRun((r) => {
@@ -226,6 +245,7 @@ export default function App() {
     openPrefs: () => setPrefsOpen(true),
     openShortcuts: () => setShortcutsOpen(true),
     openScheduler: () => setSchedulerOpen(true),
+    openMcp: () => openMcp(open?.id),
     setTool: (id) => setTool(id),
     toggleTheme: () => {
       toggleTheme();
@@ -255,6 +275,7 @@ export default function App() {
           onPreferences={() => setPrefsOpen(true)}
           onShortcuts={() => setShortcutsOpen(true)}
           onScheduler={() => setSchedulerOpen(true)}
+          onMcp={() => openMcp(open?.id)}
           onCommandPalette={() => setCommandPaletteOpen(true)}
           onTool={setTool}
           engine={open?.engine}
@@ -300,6 +321,15 @@ export default function App() {
                     >
                       {c.name}
                     </button>
+                    {mcpIds.includes(c.id) ? (
+                      <IconTip label="MCP is sharing this connection read-only">
+                        <Bot
+                          className="size-3.5 text-primary"
+                          data-testid={`mcp-indicator-${c.id}`}
+                          aria-label="MCP is sharing this connection read-only"
+                        />
+                      </IconTip>
+                    ) : null}
                     <button
                       type="button"
                       title="Disconnect"
@@ -319,6 +349,9 @@ export default function App() {
                     onSelect={() => void closeOtherConns(c.id)}
                   >
                     Close others
+                  </ContextMenuItem>
+                  <ContextMenuItem onSelect={() => openMcp(c.id)}>
+                    MCP settings…
                   </ContextMenuItem>
                   <ContextMenuSeparator />
                   <ContextMenuItem onSelect={() => void closeAllConns()}>
@@ -374,7 +407,7 @@ export default function App() {
             </div>
           ))}
           </Suspense>
-          {activeId === null ? <Home onOpen={onOpen} /> : null}
+          {activeId === null ? <Home onOpen={onOpen} mcpConnectionIds={mcpIds} /> : null}
         </div>
       </div>
       <ToolsHost
@@ -388,6 +421,12 @@ export default function App() {
         onClose={() => setSchedulerOpen(false)}
         connections={savedConns}
         defaultConnectionId={open?.id}
+      />
+      <McpDialog
+        open={mcpOpen}
+        onClose={() => setMcpOpen(false)}
+        connections={savedConns}
+        initialConnectionId={mcpConnId}
       />
       <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       <CommandPalette
