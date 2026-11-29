@@ -565,6 +565,8 @@ The app can run a small local **MCP server** so AI clients (Claude Code, Cursor,
 
 The dialog also shows the status (running, URL, last call) and the **activity log**. A shared connection shows an `MCP` badge.
 
+To stop sharing one connection quickly, open its **Edit connection** dialog (Access section) and turn **MCP access** off, then Save. Turning it on is done only here in the MCP dialog, because it needs the consent step.
+
 ### What the AI can call (9 read-only tools)
 | Tool | Engines | What it does |
 |------|---------|--------------|

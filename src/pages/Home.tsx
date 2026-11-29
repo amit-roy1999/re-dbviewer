@@ -46,6 +46,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
+import { mcpGetSettings, mcpSaveSettings } from "@/lib/mcpApi";
 import {
   Collapsible,
   CollapsibleContent,
@@ -170,6 +171,19 @@ function syncUrl(d: Draft): Draft {
 export default function Home({ onOpen, mcpConnectionIds = [] }: Props) {
   const [list, setList] = useState<SavedConnection[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
+  // MCP access for the connection being edited (null = unknown / new connection). Can only be turned off here.
+  const [mcp, setMcp] = useState<{ was: boolean; on: boolean } | null>(null);
+  const draftId = draft?.id;
+  useEffect(() => {
+    setMcp(null);
+    if (!draftId) return;
+    let off = false;
+    mcpGetSettings().then((st) => {
+      const on = !!st.connections[draftId]?.enabled;
+      if (!off) setMcp({ was: on, on });
+    }).catch(() => {});
+    return () => { off = true; };
+  }, [draftId]);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [dialogStatus, setDialogStatus] = useState("");
@@ -337,6 +351,11 @@ export default function Home({ onOpen, mcpConnectionIds = [] }: Props) {
       };
       if (draft.id) {
         await invoke("update_connection", { id: draft.id, ...payload });
+        if (mcp?.was && !mcp.on) {
+          const st = await mcpGetSettings();
+          const c = st.connections[draft.id];
+          if (c) await mcpSaveSettings({ ...st, connections: { ...st.connections, [draft.id]: { ...c, enabled: false } } });
+        }
       } else {
         await invoke("save_connection", payload);
       }
@@ -1257,6 +1276,20 @@ export default function Home({ onOpen, mcpConnectionIds = [] }: Props) {
                         setDraft({ ...draft, config: { ...draft.config, safeMode: v } })
                       }
                     />
+                  </div>
+                ) : null}
+                {mcp ? (
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="grid gap-0.5">
+                      <Label htmlFor="conn-mcp">MCP access</Label>
+                      <p className="text-xs text-muted-foreground">
+                        {mcp.was
+                          ? "AI tools can read this connection through the MCP server. Turn off to block them."
+                          : "Off. Enable it in Tools → MCP server."}
+                      </p>
+                    </div>
+                    <Switch id="conn-mcp" data-testid="conn-mcp-switch" checked={mcp.on} disabled={!mcp.was}
+                      onCheckedChange={(v) => setMcp({ ...mcp, on: v })} />
                   </div>
                 ) : null}
                 <Collapsible data-testid="custom-access" className="rounded-md border border-border">

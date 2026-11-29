@@ -122,3 +122,23 @@ run("enabled connection shows card badge and tab indicator", async ({ page }) =>
   await page.getByRole("button", { name: "Connections" }).first().click();
   await expect(page.getByTestId(`mcp-badge-${ID}`)).toBeVisible();
 });
+
+test("connection dialog can turn MCP off for that connection", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId(`btn-conn-menu-${ID}`)).toBeVisible();
+  await page.evaluate(async (id) => {
+    const inv = (window as any).__TAURI_INTERNALS__.invoke;
+    const st = await inv("mcp_get_settings");
+    st.connections[id] = { enabled: true, access: "data", maxRows: 100, allowQueries: false, tableMode: "all", tables: [], maskedColumns: [] };
+    await inv("mcp_save_settings", { settings: st });
+  }, ID);
+  await page.getByTestId(`btn-conn-menu-${ID}`).click();
+  await page.getByRole("menuitem", { name: "Edit" }).click();
+  const sw = page.getByTestId("conn-mcp-switch");
+  await expect(sw).toHaveAttribute("aria-checked", "true");
+  await sw.click();
+  await expect(sw).toHaveAttribute("aria-checked", "false");
+  await page.getByRole("dialog").getByRole("button", { name: /^Save/ }).click();
+  const off = await page.evaluate(async (id) => (await (window as any).__TAURI_INTERNALS__.invoke("mcp_get_settings")).connections[id].enabled, ID);
+  expect(off).toBe(false);
+});
