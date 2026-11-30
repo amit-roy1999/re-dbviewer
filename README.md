@@ -1,8 +1,8 @@
-# re-dbviewer
+# re-dbviewer — a fast, lightweight database GUI
 
-**A fast, low-resource database workbench** for SQLite, PostgreSQL, MySQL, MariaDB, SQL Server, DuckDB, ClickHouse, MongoDB, and Redis — built with Tauri 2 + React.
+**A free, open-source database client and SQL editor for Linux, Windows and macOS.** Connect to PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, ClickHouse, MongoDB and Redis (DuckDB optional) from one small native app built with Tauri 2 (Rust) + React — no Java runtime, no Electron.
 
-Browse schema, edit data, write SQL, explore relationships, and chart results without a heavy IDE.
+Browse schema, edit data, write SQL with autocomplete, build queries visually, explore relationships, chart results and let AI tools read your schema through a read-only MCP server — without a heavy IDE. If you are looking for a lightweight alternative to DBeaver, DataGrip, TablePlus, MySQL Workbench, pgAdmin, MongoDB Compass or Redis Insight, this is built for that.
 
 <p align="center">
   <a href="https://github.com/amit-roy1999/re-dbviewer/releases/latest"><img src="https://img.shields.io/github/v/release/amit-roy1999/re-dbviewer?style=for-the-badge&label=Download" alt="Latest release" /></a>
@@ -12,6 +12,7 @@ Browse schema, edit data, write SQL, explore relationships, and chart results wi
 
 <p align="center">
   <a href="#download"><b>Download</b></a> ·
+  <a href="#why-re-dbviewer">Why</a> ·
   <a href="#demo">Demo</a> ·
   <a href="#features">Features</a> ·
   <a href="#develop">Develop</a> ·
@@ -73,6 +74,16 @@ npm run tauri build -- --bundles appimage,deb,rpm
 </details>
 
 ---
+
+## Why re-dbviewer
+
+- **One app, many databases** — SQL engines plus dedicated MongoDB and Redis workspaces, instead of a separate tool per database.
+- **Light by design** — a native Tauri/Rust binary with an optimised release profile; installers are small (the Linux `.deb` is about 14 MB).
+- **Visual Query Builder** — click tables on a graph, add joins, relations (including custom/polymorphic ones), "has / doesn't have / count" conditions, and save queries per connection.
+- **Charts from any query** — group, aggregate, sort and chart results in the database, export PNG / SVG / CSV.
+- **AI-ready, safely** — an opt-in, read-only MCP server so Claude Code, Cursor or Claude Desktop can read your schema and a few rows. No write tools.
+- **Safe to point at production** — safe mode, per-connection permissions, server-side query cancel, credentials in the OS keyring or an encrypted vault.
+- **Easy install** — one-line installer for Linux (pacman, apt, dnf, zypper, AppImage), plus Windows and macOS installers.
 
 ## Demo
 
