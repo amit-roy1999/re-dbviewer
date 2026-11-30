@@ -286,7 +286,7 @@ One statement at a time for permission checks; use **Import SQL file** for multi
 
 ## Preferences, scripts and productivity
 
-- **Preferences** (File / View, `Ctrl+,`): app zoom (%), editor font size (applies live to the SQL editor), tab size, soft wrap, live SQL syntax check, default LIMIT (initial rows per page), confirm DELETE / DROP / TRUNCATE, detect query parameters, high contrast, and **Export diagnostics…**. Stored locally.
+- **Preferences** (File / View, `Ctrl+,`): app zoom (%), editor font size (applies live to the SQL editor), **sidebar font size** (12–20 px, the object browser on the left), tab size, soft wrap, live SQL syntax check, default LIMIT (initial rows per page), confirm DELETE / DROP / TRUNCATE, detect query parameters, high contrast, and **Export diagnostics…**. Stored locally.
 - **Zoom** — `Ctrl/⌘ + +` zoom in, `Ctrl/⌘ + -` zoom out, `Ctrl/⌘ + 0` reset (also under View). Scales the whole UI (50–200%).
 - **Confirm destructive** — with the preference on, running `DROP` / `TRUNCATE` / `DELETE` from the editor (or deleting rows from the grid) asks first.
 - **Run script** (`Script` button, `Ctrl+Shift+Enter`) — runs every statement in the selection (or whole editor), continuing after errors. Results appear as **Result 1..N** tabs under the editor (✓ / ✗ per statement).

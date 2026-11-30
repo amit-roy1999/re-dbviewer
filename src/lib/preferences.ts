@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 
 export type AppPreferences = {
   editorFontSize: number;
+  /** Font size (px) of the left object browser / sidebar. */
+  sidebarFontSize: number;
   editorTabSize: number;
   editorSoftWrap: boolean;
   /** Server-side syntax check of the statement under the cursor. */
@@ -29,6 +31,7 @@ const KEY = "re-dbviewer:preferences";
 
 export const DEFAULT_PREFS: AppPreferences = {
   editorFontSize: 13,
+  sidebarFontSize: 12,
   editorTabSize: 2,
   editorSoftWrap: false,
   editorLiveCheck: true,
@@ -87,6 +90,10 @@ export function applyPreferenceEffects(prefs: AppPreferences) {
   document.documentElement.style.setProperty(
     "--editor-font-size",
     `${prefs.editorFontSize}px`,
+  );
+  document.documentElement.style.setProperty(
+    "--sidebar-font-size",
+    `${Math.min(20, Math.max(12, Number(prefs.sidebarFontSize) || 12))}px`,
   );
   const zoom = clampUiZoom(prefs.uiZoom) / 100;
   document.documentElement.style.setProperty("--ui-zoom", String(zoom));

@@ -202,7 +202,8 @@ pub async fn describe_table(
 
     let idx_rows: Vec<(String, i64, String)> = conn
         .exec(
-            "SELECT INDEX_NAME, NON_UNIQUE, COLUMN_NAME
+            // COLUMN_NAME is NULL for functional key parts (MySQL 8.0.13+ / Aurora v3): never decode it as a plain String.
+            "SELECT INDEX_NAME, NON_UNIQUE, COALESCE(COLUMN_NAME, '(expression)')
              FROM information_schema.STATISTICS
              WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
              ORDER BY INDEX_NAME, SEQ_IN_INDEX",
