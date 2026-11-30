@@ -1,0 +1,22 @@
+pkgbase = re-dbviewer-bin
+	pkgdesc = Fast, lightweight database GUI: SQL editor, visual query builder, charts (PostgreSQL, MySQL, SQLite, SQL Server, ClickHouse, MongoDB, Redis)
+	pkgver = 0.2.2
+	pkgrel = 1
+	url = https://github.com/amit-roy1999/re-dbviewer
+	arch = x86_64
+	license = MIT
+	depends = webkit2gtk-4.1
+	depends = gtk3
+	depends = openssl
+	depends = zlib
+	depends = dbus
+	provides = re-dbviewer=0.2.2
+	conflicts = re-dbviewer
+	options = !strip
+	options = !debug
+	source = re-dbviewer-0.2.2-linux-x86_64.tar.gz::https://github.com/amit-roy1999/re-dbviewer/releases/download/v0.2.2/re-dbviewer-0.2.2-linux-x86_64.tar.gz
+	source = LICENSE-0.2.2::https://github.com/amit-roy1999/re-dbviewer/raw/v0.2.2/LICENSE
+	sha256sums = 8e02a4020aca7891105707acaf36b9d63c268b86805b3d08d03450d7ee6d6b40
+	sha256sums = SKIP
+
+pkgname = re-dbviewer-bin

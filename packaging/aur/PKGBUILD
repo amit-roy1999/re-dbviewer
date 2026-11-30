@@ -1,0 +1,23 @@
+# Maintainer: amit-roy1999 <54204674+amit-roy1999@users.noreply.github.com>
+pkgname=re-dbviewer-bin
+_pkgname=re-dbviewer
+pkgver=0.2.2
+pkgrel=1
+pkgdesc="Fast, lightweight database GUI: SQL editor, visual query builder, charts (PostgreSQL, MySQL, SQLite, SQL Server, ClickHouse, MongoDB, Redis)"
+arch=('x86_64')
+url="https://github.com/amit-roy1999/re-dbviewer"
+license=('MIT')
+depends=('webkit2gtk-4.1' 'gtk3' 'openssl' 'zlib' 'dbus')
+provides=("$_pkgname=$pkgver")
+conflicts=("$_pkgname")
+options=('!strip' '!debug')
+source=("$_pkgname-$pkgver-linux-x86_64.tar.gz::$url/releases/download/v$pkgver/$_pkgname-$pkgver-linux-x86_64.tar.gz"
+        "LICENSE-$pkgver::$url/raw/v$pkgver/LICENSE")
+sha256sums=('8e02a4020aca7891105707acaf36b9d63c268b86805b3d08d03450d7ee6d6b40'
+            'SKIP')
+
+package() {
+  cp -a "$srcdir/usr" "$pkgdir/usr"
+  chmod 755 "$pkgdir/usr/bin/$_pkgname"
+  install -Dm644 "$srcdir/LICENSE-$pkgver" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
