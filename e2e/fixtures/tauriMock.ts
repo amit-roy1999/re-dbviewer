@@ -1239,6 +1239,8 @@ export function tauriInitScriptSource(): string {
           setTimeout(() => emitEvent("scheduler://run", run), 50);
           return null;
         }
+        case "engine_support":
+          return { duckdb: !flags.noDuckdb };
         case "mcp_status":
           return mcpStatus();
         case "mcp_get_settings":

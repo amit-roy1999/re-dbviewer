@@ -47,6 +47,7 @@ import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { mcpGetSettings, mcpSaveSettings } from "@/lib/mcpApi";
+import { engineSupport } from "@/lib/dbApi";
 import {
   Collapsible,
   CollapsibleContent,
@@ -171,6 +172,11 @@ function syncUrl(d: Draft): Draft {
 export default function Home({ onOpen, mcpConnectionIds = [] }: Props) {
   const [list, setList] = useState<SavedConnection[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
+  // Optional engines compiled into this build; assume present until the backend answers (older mocks / browser).
+  const [support, setSupport] = useState({ duckdb: true });
+  useEffect(() => {
+    engineSupport().then((s) => { if (s && typeof s.duckdb === "boolean") setSupport(s); }).catch(() => {});
+  }, []);
   // MCP access for the connection being edited (null = unknown / new connection). Can only be turned off here.
   const [mcp, setMcp] = useState<{ was: boolean; on: boolean } | null>(null);
   const draftId = draft?.id;
@@ -1014,7 +1020,7 @@ export default function Home({ onOpen, mcpConnectionIds = [] }: Props) {
                     value={draft.engine}
                     onChange={(e) => setEngine(e.target.value as Engine)}
                   >
-                    {ENGINES.map((engine) => (
+                    {ENGINES.filter((e) => e.id !== "duckdb" || support.duckdb || draft.engine === "duckdb").map((engine) => (
                       <option key={engine.id} value={engine.id} className="bg-popover text-popover-foreground">
                         {engine.label}
                       </option>

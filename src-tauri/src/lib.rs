@@ -221,6 +221,12 @@ fn migrate_legacy_plaintext(
     }
 }
 
+/// Optional engines compiled into this build (the UI hides engines that are missing).
+#[tauri::command]
+fn engine_support() -> serde_json::Value {
+    serde_json::json!({ "duckdb": cfg!(feature = "engine-duckdb") })
+}
+
 #[tauri::command]
 fn list_connections(state: State<'_, AppState>) -> Result<Vec<SavedConnection>, String> {
     let store = state.store.lock().map_err(|e| e.to_string())?;
@@ -712,6 +718,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            engine_support,
             mcp::mcp_status,
             mcp::mcp_get_settings,
             mcp::mcp_save_settings,

@@ -7,6 +7,7 @@
 | [VISION_FAKE_DATA_FACTORY.md](VISION_FAKE_DATA_FACTORY.md) | Contributors / product | Vision for Tools → Fake Data Factory |
 | [WORKBENCH_PARITY.md](WORKBENCH_PARITY.md) | Contributors | Workbench-inspired gap checklist (Phases 1–3 done) |
 | [FEATURE_GAP_ROADMAP.md](FEATURE_GAP_ROADMAP.md) | Contributors | Competitive feature gaps (P0–P2) with status |
+| [RELEASE_NOTES_v0.2.2.md](RELEASE_NOTES_v0.2.2.md) | Everyone | What is new in v0.2.2 |
 | [RELEASE_NOTES_v0.2.1.md](RELEASE_NOTES_v0.2.1.md) | Everyone | What is new in v0.2.1 |
 | [RELEASE_NOTES_v0.2.0.md](RELEASE_NOTES_v0.2.0.md) | Everyone | What is new in v0.2.0 |
 | [RELEASE_NOTES_v0.1.0.md](RELEASE_NOTES_v0.1.0.md) | Everyone | v0.1.0 release notes |

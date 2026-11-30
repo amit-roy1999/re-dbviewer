@@ -19,6 +19,9 @@ export const checkSql = (sql: string, connectionId?: string | null) =>
 export const runScript = (sql: string, connectionId?: string | null) =>
   invoke<number>("run_sql_script", { sql, connectionId: connectionId ?? null });
 
+/** Optional engines compiled into this build (DuckDB is opt-in: --features engine-duckdb). */
+export const engineSupport = () => invoke<{ duckdb: boolean }>("engine_support");
+
 export const listSchema = (connectionId?: string | null) =>
   invoke<SchemaNode[]>("list_schema", { connectionId: connectionId ?? null });
 
