@@ -3836,7 +3836,7 @@ const [dataExhausted, setDataExhausted] = useState(false);
       <div className="flex min-h-0 flex-1">
         {/* Entity browser */}
         <aside
-          className="flex min-w-0 shrink-0 flex-col overflow-hidden border-r border-border bg-card"
+          className="sidebar-font flex min-w-0 shrink-0 flex-col overflow-hidden border-r border-border bg-card"
           style={{ width: sidebarW }}
         >
           <div className="flex items-center gap-1 border-b border-border px-2 py-1.5">
@@ -5813,7 +5813,7 @@ const [dataExhausted, setDataExhausted] = useState(false);
       </div>
 
       <footer className="relative flex h-8 shrink-0 items-center border-t border-border bg-card px-2 text-xs">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div className="flex min-w-0 flex-1 basis-0 items-center gap-2">
           <span
             data-testid="connection-health"
             title={
@@ -5907,8 +5907,8 @@ const [dataExhausted, setDataExhausted] = useState(false);
         </div>
 
         {activeTab?.kind === "data" ? (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <div className="pointer-events-auto flex items-center gap-0.5">
+          <div className="flex shrink-0 items-center justify-center px-2">
+            <div className="flex items-center gap-0.5">
               <Button
                 size="sm"
                 variant="ghost"
@@ -5946,7 +5946,7 @@ const [dataExhausted, setDataExhausted] = useState(false);
           </div>
         ) : null}
 
-        <div className="relative z-10 ml-auto flex max-w-[50%] items-center gap-2">
+        <div className="relative z-10 ml-auto flex min-w-0 flex-1 basis-0 items-center justify-end gap-2">
           {connection.config.safeMode ? (
             <span
               data-testid="safe-mode-badge"
@@ -5961,7 +5961,7 @@ const [dataExhausted, setDataExhausted] = useState(false);
             database={selectedSchema || connection.config.database}
           />
           {activeTab?.kind === "data" ? (
-          <div className="flex items-center gap-0.5">
+          <div className="flex shrink-0 items-center gap-0.5">
             <NativeSelect
               className="mr-1 h-6 px-1"
               value={pageSize}

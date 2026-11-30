@@ -1,6 +1,6 @@
 [package]
 name = "re-dbviewer"
-version = "0.2.0"
+version = "0.2.1"
 description = "Fast, low-resource SQL viewer"
 authors = ["you"]
 edition = "2021"
@@ -54,5 +54,5 @@ engine-duckdb = ["dep:duckdb"]
 codegen-units = 1
 lto = true
 opt-level = 3
-panic = "abort"
+# panic = "unwind" (default): a panic inside an async command fails that command instead of aborting the whole app.
 strip = true

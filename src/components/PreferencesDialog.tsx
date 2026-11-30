@@ -80,6 +80,23 @@ export function PreferencesDialog({ open, onClose, onSaved }: Props) {
             />
           </label>
           <label className="flex items-center justify-between gap-3">
+            <span>Sidebar font size</span>
+            <Input
+              type="number"
+              data-testid="pref-sidebar-font"
+              className="h-7 w-20"
+              min={12}
+              max={20}
+              value={prefs.sidebarFontSize ?? 12}
+              onChange={(e) =>
+                setPrefs((p) => ({
+                  ...p,
+                  sidebarFontSize: Math.min(20, Math.max(12, Number(e.target.value) || 12)),
+                }))
+              }
+            />
+          </label>
+          <label className="flex items-center justify-between gap-3">
             <span>Tab size</span>
             <Input
               type="number"

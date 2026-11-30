@@ -141,6 +141,10 @@
   --sidebar-ring: #2dd4bf;
 }
 
+/* Sidebar text follows Preferences → Sidebar font size (never below the 12px app minimum). */
+.sidebar-font .text-xs { font-size: var(--sidebar-font-size, 12px); }
+.sidebar-font .text-sm { font-size: calc(var(--sidebar-font-size, 12px) + 1px); }
+
 /* CodeMirror densetool theme — font size from Preferences (--editor-font-size). */
 .cm-editor {
   height: 100%;

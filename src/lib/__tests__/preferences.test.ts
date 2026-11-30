@@ -31,6 +31,17 @@ describe("preferences", () => {
     expect(loadPreferences().editorFontSize).toBe(15);
   });
 
+  it("sidebar font size is applied as a CSS variable and clamped to 12-20px", () => {
+    savePreferences({ ...DEFAULT_PREFS, sidebarFontSize: 16 });
+    expect(document.documentElement.style.getPropertyValue("--sidebar-font-size")).toBe("16px");
+    savePreferences({ ...DEFAULT_PREFS, sidebarFontSize: 40 });
+    expect(document.documentElement.style.getPropertyValue("--sidebar-font-size")).toBe("20px");
+    savePreferences({ ...DEFAULT_PREFS, sidebarFontSize: 5 });
+    expect(document.documentElement.style.getPropertyValue("--sidebar-font-size")).toBe("12px");
+    localStorage.setItem("re-dbviewer:preferences", JSON.stringify({ uiZoom: 90 }));
+    expect(loadPreferences().sidebarFontSize).toBe(12);
+  });
+
   it("editorLiveCheck defaults on and old stored prefs merge", () => {
     expect(DEFAULT_PREFS.editorLiveCheck).toBe(true);
     localStorage.setItem("re-dbviewer:preferences", JSON.stringify({ uiZoom: 90 }));
