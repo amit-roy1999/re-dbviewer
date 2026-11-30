@@ -50,9 +50,9 @@ jobs:
       REDBV_MONGO_URL: mongodb://root:redev@localhost:27017/?authSource=admin
       REDBV_REDIS_URL: redis://127.0.0.1:6379/0
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: lts/*
           cache: npm
