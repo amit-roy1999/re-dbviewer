@@ -131,6 +131,8 @@ test("capture demo media for README", async ({ page }) => {
   await shot(page, "08-mcp-server.png");
 
   await page.keyboard.press("Escape").catch(() => {});
+  await page.evaluate(() => { (window as unknown as { __E2E__: { flags: Record<string, unknown> } }).__E2E__.flags.vqb = false; });
+  await openDemoWorkspace(page);
   await page.getByTestId("schema-open-prefs").click();
   const jsonBtn = page.getByTestId("json-cell-btn").first();
   await jsonBtn.locator("xpath=ancestor::td").hover();

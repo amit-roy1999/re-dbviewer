@@ -46,7 +46,7 @@ No release needed — compile it yourself and let pacman own the result:
 curl -fsSL https://raw.githubusercontent.com/amit-roy1999/re-dbviewer/main/build-from-source.sh | sh
 ```
 
-It installs the build dependencies, clones the newest `v*` tag (or `--ref main`, a branch, or a commit), builds with `npm` + `cargo`, and installs a local pacman package (`pacman -Qi re-dbviewer`, remove with `sudo pacman -Rns re-dbviewer` or `… | sh -s -- --uninstall`). Takes 10–25 minutes and about 8 GB of disk; use `--jobs N` to limit CPU use, `--dry-run` to preview.
+It installs the build dependencies, clones the newest `v*` tag (or `--ref main`, a branch, or a commit), builds with `npm` + `cargo`, and installs a local pacman package (`pacman -Qi re-dbviewer`, remove with `sudo pacman -Rns re-dbviewer` or `… | sh -s -- --uninstall`). Takes about 5–10 minutes and 6 GB of disk; add `--with-duckdb` for the optional DuckDB engine (+~10 minutes), `--jobs N` to limit CPU use, `--dry-run` to preview.
 
 ### Get the latest build
 
@@ -92,13 +92,17 @@ Quick tour (home → data grid → relation builder → Visualize Data → Visua
 |----------------------|--------------------------------|
 | ![Visual Query Builder](docs/media/03-visual-query-builder.png) | ![MCP server settings](docs/media/08-mcp-server.png) |
 
+| JSON cell viewer |
+|------------------|
+| ![JSON cell viewer](docs/media/09-json-cell.png) |
+
 Refresh stills/GIF: `npx playwright test e2e/demo-media.spec.ts` then rebuild `docs/media/demo-tour.gif` if needed.
 
 ---
 
 ## Features
 
-- **Multi-engine** — SQLite · PostgreSQL · MySQL · MariaDB · SQL Server · DuckDB · ClickHouse · MongoDB · Redis  
+- **Multi-engine** — SQLite · PostgreSQL · MySQL · MariaDB · SQL Server · ClickHouse · MongoDB · Redis · DuckDB (optional build feature)  
 - **MongoDB workspace** — Compass-style filter / project / sort, Table & JSON views, document editor, mongosh console, aggregation pipeline builder with stage previews, schema sampling, indexes, validation, explain, import/export, server admin  
 - **Redis workspace** — key scan, string edit, and a redis-cli console  
 - **Workspace** — schema tree, paginated data grid, SQL editor, structure / relations  

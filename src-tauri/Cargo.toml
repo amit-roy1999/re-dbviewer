@@ -1,6 +1,6 @@
 [package]
 name = "re-dbviewer"
-version = "0.2.1"
+version = "0.2.2"
 description = "Fast, low-resource SQL viewer"
 authors = ["you"]
 edition = "2021"
@@ -47,7 +47,9 @@ reqwest = { version = "0.12", default-features = false, features = ["native-tls"
 duckdb = { version = "=1.20001.0", features = ["bundled", "parquet", "json"], optional = true }
 
 [features]
-default = ["engine-duckdb"]
+# DuckDB compiles a large bundled C++ engine (slow build, bigger installers), so it is opt-in:
+#   npm run tauri build -- --features engine-duckdb      (or: cargo build --features engine-duckdb)
+default = []
 engine-duckdb = ["dep:duckdb"]
 
 [profile.release]

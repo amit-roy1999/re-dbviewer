@@ -1316,6 +1316,10 @@ fn readonly_capped(
     Ok((QueryResult { columns, rows, rows_affected: None }, sum.cancelled))
 }
 
+/// Shown when a saved DuckDB connection is used in a build without the `engine-duckdb` feature.
+#[cfg(not(feature = "engine-duckdb"))]
+const DUCKDB_MISSING: &str = "DuckDB is not included in this build (it is an optional feature because it makes the app much larger and slower to compile). Install a build that includes it, or rebuild with `--features engine-duckdb`.";
+
 #[cfg_attr(not(feature = "engine-duckdb"), allow(unused_variables))]
 fn open_engine(
     engine: &str,
@@ -1329,7 +1333,7 @@ fn open_engine(
         #[cfg(feature = "engine-duckdb")]
         "duckdb" => Ok(LiveDb::Duckdb(duck::open(config, read_only, hardened)?)),
         #[cfg(not(feature = "engine-duckdb"))]
-        "duckdb" => Err("DuckDB support not compiled in".into()),
+        "duckdb" => Err(DUCKDB_MISSING.into()),
         "postgres" => Ok(LiveDb::Postgres(block_on(postgres::open(config))?)),
         "mysql" | "mariadb" => Ok(LiveDb::Mysql(block_on(mysql::open(config))?)),
         "mssql" => Ok(LiveDb::Mssql(block_on(mssql::connect(config))?)),
@@ -1349,7 +1353,7 @@ pub fn test_engine(engine: &str, config: &ConnectionConfig) -> Result<String, St
         #[cfg(feature = "engine-duckdb")]
         "duckdb" => duck::test(config),
         #[cfg(not(feature = "engine-duckdb"))]
-        "duckdb" => Err("DuckDB support not compiled in".into()),
+        "duckdb" => Err(DUCKDB_MISSING.into()),
         "postgres" => block_on(postgres::test(config)),
         "mysql" | "mariadb" => block_on(mysql::test(config)),
         "mssql" => block_on(mssql::test(config)),

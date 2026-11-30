@@ -49,7 +49,7 @@ curl -fsSL https://raw.githubusercontent.com/amit-roy1999/re-dbviewer/main/build
 # options: --ref v0.2.0 | main | <commit>   --jobs N   --keep-build   --dry-run   --uninstall
 ```
 
-It runs `sudo pacman -S --needed` for the build dependencies (base-devel, git, nodejs, npm, webkit2gtk-4.1, gtk3, librsvg, openssl, and `rust` unless you already have `cargo`, for example from rustup), clones the repository, runs `npm ci` and `tauri build --no-bundle`, then `makepkg -si`. Run it as your normal user. Needs about 8 GB of free disk and 10–25 minutes (the bundled DuckDB is the slow part). Remove with `sudo pacman -Rns re-dbviewer`. Other distros: use the one-line installer above, or build by hand with `npm ci && npm run tauri build`.
+It runs `sudo pacman -S --needed` for the build dependencies (base-devel, git, nodejs, npm, webkit2gtk-4.1, gtk3, librsvg, openssl, and `rust` unless you already have `cargo`, for example from rustup), clones the repository, runs `npm ci` and `tauri build --no-bundle`, then `makepkg -si`. Run it as your normal user. Needs about 6 GB of free disk and 5–10 minutes. Add `--with-duckdb` to include the optional DuckDB engine (+~10 minutes of C++ compile). Remove with `sudo pacman -Rns re-dbviewer`. Other distros: use the one-line installer above, or build by hand with `npm ci && npm run tauri build`.
 
 ### Linux AppImage (local)
 
@@ -707,6 +707,8 @@ re-dbviewer writes a **local-only** error log while you use the app. Nothing is 
 ## DuckDB
 
 An embedded analytical database. Pick **DuckDB** as the engine.
+
+> **Optional feature.** DuckDB is not in the standard installers or the default source build, because compiling its bundled C++ engine adds about 10 minutes and a lot of size. The **DuckDB** entry only appears in the engine list when your build includes it. To get it, build from source with the feature: `npm run tauri build -- --features engine-duckdb`, or on Arch / Omarchy `build-from-source.sh --with-duckdb`. A saved DuckDB connection opened in a build without it shows a clear "not included in this build" message. SQLite covers ordinary local files.
 
 - **File or in-memory** — set a `.duckdb` / `.db` file (Browse), or leave the path empty for an in-memory database (a hint under the field says so). In-memory data is gone when you close the connection.
 - **Query files directly** — `SELECT * FROM 'orders.parquet'`, `read_csv('x.csv')`, `read_json_auto('x.json')`. Command palette: **DuckDB: Query a file...** picks a Parquet / CSV / JSON file and opens `SELECT * FROM read_parquet('<path>') LIMIT 100;` in a new SQL tab (CSV and JSON use `read_csv_auto` / `read_json_auto`).

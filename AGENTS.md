@@ -13,6 +13,7 @@ Single source of truth for every coding agent (Claude Code, Cursor, Codex, Copil
 - Dev: `npm run tauri dev` · Typecheck/build: `npm run build`
 - Test DBs: `../re-dbviewer-seeds` (`bin/start.sh`, `bin/seed.sh`, `bin/destroy.sh`) — MySQL, PostgreSQL, MongoDB, Redis with fake data; use `REDBV_MONGO_URL` / `REDBV_REDIS_URL` for live Rust tests (see README)
 - Test: `npm test` (vitest) · `npm run test:rust` · `npm run test:e2e` (4 workers locally; override with `--workers=N`; `PW_GPU=1` = NVIDIA GPU chromium, opt-in) · all: `npm run test:all`
+- DuckDB is an **opt-in** Cargo feature (`engine-duckdb`, off by default: slow C++ compile). Use `npm run test:rust:full` / `npm run tauri build -- --features engine-duckdb` when touching DuckDB code.
 
 ## Rules
 **General**
